@@ -820,7 +820,7 @@ export function parseCursorAboutOutput(result: CommandResult): CursorAboutResult
         version,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: "Cursor Agent is not authenticated. Run `agent login` and try again.",
+        message: "Cursor Agent is not authenticated. Run `cursor-agent login` and try again.",
       };
     }
 
@@ -853,7 +853,7 @@ export function parseCursorAboutOutput(result: CommandResult): CursorAboutResult
         version,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: "Cursor Agent is not authenticated. Run `agent login` and try again.",
+        message: "Cursor Agent is not authenticated. Run `cursor-agent login` and try again.",
       };
     }
 
@@ -913,7 +913,7 @@ export function parseCursorAboutOutput(result: CommandResult): CursorAboutResult
       version,
       status: "error",
       auth: { status: "unauthenticated" },
-      message: "Cursor Agent is not authenticated. Run `agent login` and try again.",
+      message: "Cursor Agent is not authenticated. Run `cursor-agent login` and try again.",
     };
   }
 
