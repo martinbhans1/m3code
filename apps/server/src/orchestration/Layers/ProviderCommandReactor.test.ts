@@ -1581,6 +1581,88 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  // A thread answered on one Claude login, moved to another (usage-limit
+  // failover). The accounts keep separate transcripts, so the new one starts
+  // fresh with memory rebuilt from the thread instead of refusing the turn.
+  it("moves an answered thread to another Claude account by rebuilding its memory", async () => {
+    const harness = await createHarness({
+      threadModelSelection: {
+        instanceId: ProviderInstanceId.make("claude_personal"),
+        model: "claude-opus-4-6",
+      },
+    });
+    const now = "2026-01-01T00:00:00.000Z";
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-account-switch-1"),
+        threadId: ThreadId.make("thread-1"),
+        message: {
+          messageId: asMessageId("user-message-account-switch-1"),
+          role: "user",
+          text: "first",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.make("cmd-assistant-reply-account-switch"),
+        threadId: ThreadId.make("thread-1"),
+        messageId: asMessageId("assistant-reply-account-switch"),
+        delta: "hello",
+        createdAt: now,
+      }),
+    );
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.make("cmd-assistant-complete-account-switch"),
+        threadId: ThreadId.make("thread-1"),
+        messageId: asMessageId("assistant-reply-account-switch"),
+        createdAt: now,
+      }),
+    );
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-account-switch-2"),
+        threadId: ThreadId.make("thread-1"),
+        message: {
+          messageId: asMessageId("user-message-account-switch-2"),
+          role: "user",
+          text: "second",
+          attachments: [],
+        },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-4-6",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+
+    expect(harness.startSession.mock.calls.length).toBe(2);
+    const restart = harness.startSession.mock.calls[1]?.[1] as
+      | { providerInstanceId?: string; resumeCursor?: unknown; seedHistory?: string }
+      | undefined;
+    expect(restart?.providerInstanceId).toBe("claudeAgent");
+    expect(restart?.resumeCursor).toBeUndefined();
+    expect(restart?.seedHistory).toEqual(expect.stringContaining("hello"));
+  });
+
   it("rejects cross-driver provider changes after the existing thread session has stopped", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

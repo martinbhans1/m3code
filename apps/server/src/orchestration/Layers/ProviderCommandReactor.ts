@@ -499,16 +499,12 @@ const make = Effect.gen(function* () {
           detail: `Thread '${threadId}' is bound to driver '${currentInfo.driverKind}' and cannot switch to '${desiredInfo.driverKind}'.`,
         });
       }
-      if (
-        currentInfo.continuationIdentity.continuationKey !==
-        desiredInfo.continuationIdentity.continuationKey
-      ) {
-        return yield* new ProviderAdapterRequestError({
-          provider: preferredProvider,
-          method: "thread.turn.start",
-          detail: `Thread '${threadId}' cannot switch from instance '${currentInstanceId}' to '${desiredInstanceId}' because their provider resume state is incompatible.`,
-        });
-      }
+      // Same driver, different account (two Claude logins with separate
+      // config dirs): the new account cannot resume the old one's transcript,
+      // so the session below starts without a resume cursor and the agent's
+      // memory is rebuilt from the thread's own messages. The two accounts'
+      // stores stay separate. Refusing here stranded every answered thread
+      // when its account hit a usage limit and the turn was routed elsewhere.
     }
     const project = yield* resolveProject(thread.projectId);
     const effectiveCwd = resolveThreadWorkspaceCwd({
