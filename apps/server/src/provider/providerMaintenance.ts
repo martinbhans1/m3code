@@ -41,6 +41,21 @@ export interface ProviderMaintenanceCapabilities {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
+  /**
+   * Where to learn the newest release when the CLI is not published to npm
+   * (Cursor ships its own installer). Takes precedence over `packageName`.
+   */
+  readonly latestVersionSource?: ProviderLatestVersionSource;
+}
+
+export interface ProviderLatestVersionSource {
+  /** Key for the shared latest-version cache. */
+  readonly cacheKey: string;
+  /** A plain-text document that names the newest release. */
+  readonly url: string;
+  readonly extractVersion: (body: string) => string | null;
+  /** Negative when `current` is older than `latest`. Defaults to semver. */
+  readonly compareVersions?: (current: string, latest: string) => number;
 }
 
 export interface ProviderMaintenanceCommandAction {
@@ -100,6 +115,7 @@ export function makeProviderMaintenanceCapabilities(input: {
   readonly updateExecutable: string | null;
   readonly updateArgs: ReadonlyArray<string>;
   readonly updateLockKey: string | null;
+  readonly latestVersionSource?: ProviderLatestVersionSource;
 }): ProviderMaintenanceCapabilities {
   const update =
     input.updateExecutable === null || input.updateLockKey === null
@@ -114,6 +130,7 @@ export function makeProviderMaintenanceCapabilities(input: {
     provider: input.provider,
     packageName: input.packageName,
     update,
+    ...(input.latestVersionSource ? { latestVersionSource: input.latestVersionSource } : {}),
   };
 }
 
@@ -378,6 +395,7 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
 function deriveVersionAdvisory(input: {
   readonly currentVersion: string | null;
   readonly latestVersion: string | null;
+  readonly compareVersions?: (current: string, latest: string) => number;
 }): Pick<ServerProviderVersionAdvisory, "status" | "message"> {
   if (!input.currentVersion) {
     return { status: "unknown", message: null };
@@ -385,7 +403,8 @@ function deriveVersionAdvisory(input: {
   if (!input.latestVersion) {
     return { status: "unknown", message: null };
   }
-  if (compareSemverVersions(input.currentVersion, input.latestVersion) < 0) {
+  const compare = input.compareVersions ?? compareSemverVersions;
+  if (compare(input.currentVersion, input.latestVersion) < 0) {
     return {
       status: "behind_latest",
       message: PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
@@ -407,6 +426,9 @@ export function createProviderVersionAdvisory(input: {
   const advisory = deriveVersionAdvisory({
     currentVersion: input.currentVersion,
     latestVersion,
+    ...(capabilities.latestVersionSource?.compareVersions
+      ? { compareVersions: capabilities.latestVersionSource.compareVersions }
+      : {}),
   });
 
   return {
@@ -443,23 +465,48 @@ const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (pack
   return payload ? nonEmptyString(payload.version) : null;
 });
 
+const fetchLatestVersionFromSource = Effect.fn("fetchLatestVersionFromSource")(function* (
+  source: ProviderLatestVersionSource,
+) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.execute(HttpClientRequest.get(source.url)).pipe(
+    Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  if (Option.isNone(response)) {
+    return null;
+  }
+  const httpResponse = response.value;
+  if (httpResponse.status < 200 || httpResponse.status >= 300) {
+    return null;
+  }
+  const body = yield* httpResponse.text.pipe(Effect.orElseSucceed(() => null));
+  return body === null ? null : nonEmptyString(source.extractVersion(body));
+});
+
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
 ) {
+  const source = maintenanceCapabilities.latestVersionSource;
   const packageName = maintenanceCapabilities.packageName;
-  if (!packageName) {
+  const cacheKey = source?.cacheKey ?? packageName;
+  if (!cacheKey) {
     return null;
   }
 
   const latestVersionCache = yield* ProviderVersionCache;
-  const cached = latestVersionCache.get(packageName);
+  const cached = latestVersionCache.get(cacheKey);
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   if (cached && cached.expiresAt > now) {
     return cached.version;
   }
 
-  const version = yield* fetchNpmLatestVersion(packageName);
-  latestVersionCache.set(packageName, {
+  const version = source
+    ? yield* fetchLatestVersionFromSource(source)
+    : packageName
+      ? yield* fetchNpmLatestVersion(packageName)
+      : null;
+  latestVersionCache.set(cacheKey, {
     expiresAt: now + LATEST_VERSION_CACHE_TTL_MS,
     version,
   });
