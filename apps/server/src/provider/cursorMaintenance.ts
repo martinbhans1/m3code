@@ -14,7 +14,8 @@ const DEFAULT_CURSOR_BINARY = "cursor-agent";
  * in the download URL, e.g. `downloads.cursor.com/lab/2026.11.19-f005e9d/...`.
  */
 const CURSOR_INSTALLER_URL = "https://cursor.com/install";
-const CURSOR_RELEASE_IN_URL = /downloads\.cursor\.com\/lab\/(\d{4}\.\d{1,2}\.\d{1,2}(?:-[0-9A-Za-z-]+)?)\//;
+const CURSOR_RELEASE_IN_URL =
+  /downloads\.cursor\.com\/lab\/(\d{4}\.\d{1,2}\.\d{1,2}(?:-[0-9A-Za-z-]+)?)\//;
 
 export function extractCursorLatestVersion(installerScript: string): string | null {
   return CURSOR_RELEASE_IN_URL.exec(installerScript)?.[1] ?? null;

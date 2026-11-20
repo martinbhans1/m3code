@@ -2307,7 +2307,7 @@ export function ProviderSettingsPanel() {
               }
               isUpdating={showInlineUpdateButton ? isDriverUpdateRunning : undefined}
               onAuthenticate={
-                row.driver === "claudeAgent" && liveProvider?.installed
+                (row.driver === "claudeAgent" || row.driver === "cursor") && liveProvider?.installed
                   ? () => void authenticateProvider(row.instanceId)
                   : undefined
               }

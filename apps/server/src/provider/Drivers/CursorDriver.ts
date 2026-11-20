@@ -28,6 +28,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { makeCursorAdapter } from "../Layers/CursorAdapter.ts";
 import {
   buildInitialCursorProviderSnapshot,
+  authenticateCursor,
   checkCursorProviderStatus,
   enrichCursorSnapshot,
 } from "../Layers/CursorProvider.ts";
@@ -119,6 +120,10 @@ export const CursorDriver: ProviderDriver<CursorSettings, CursorDriverEnv> = {
         Effect.provideService(Path.Path, path),
       );
 
+      const authenticate = authenticateCursor(effectiveConfig, processEnv).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
       const snapshot = yield* makeManagedServerProvider<CursorSettings>({
         maintenanceCapabilities,
         getSettings: Effect.succeed(effectiveConfig),
@@ -161,6 +166,7 @@ export const CursorDriver: ProviderDriver<CursorSettings, CursorDriverEnv> = {
         snapshot,
         adapter,
         textGeneration,
+        authenticate,
       } satisfies ProviderInstance;
     }),
 };

@@ -743,7 +743,8 @@ export function ProviderInstanceCard({
                   }
                 />
                 <TooltipPopup side="top">
-                  Opens Claude Code's secure browser sign-in for this account
+                  Opens {liveProvider?.driver === "cursor" ? "Cursor" : "Claude Code"}'s secure
+                  browser sign-in for this account
                 </TooltipPopup>
               </Tooltip>
             ) : null}

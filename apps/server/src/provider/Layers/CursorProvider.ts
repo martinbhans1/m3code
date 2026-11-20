@@ -44,6 +44,7 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "../providerMaintenance.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
+import { ProviderAuthenticationActionError } from "../Errors.ts";
 import { CursorListAvailableModelsResponse } from "../acp/CursorAcpExtension.ts";
 
 const decodeCursorListAvailableModelsResponse = Schema.decodeUnknownEffect(
@@ -967,6 +968,38 @@ const runCursorAboutCommand = (cursorSettings: CursorSettings, environment?: Nod
     }
     return yield* runCursorCommand(cursorSettings, ["about"], environment);
   });
+
+/**
+ * Sign in through Cursor's browser flow, the way Claude's settings button does.
+ *
+ * Signs out first: a stale saved token makes `status` report "Logged in" while
+ * every request fails with "Authentication required", and `login` alone does
+ * not always replace it.
+ */
+export const authenticateCursor = Effect.fn("authenticateCursor")(function* (
+  cursorSettings: CursorSettings,
+  environment?: NodeJS.ProcessEnv,
+) {
+  const toActionError = (cause: { readonly message: string }) =>
+    new ProviderAuthenticationActionError({ detail: cause.message, cause });
+
+  yield* runCursorCommand(cursorSettings, ["logout"], environment).pipe(Effect.ignore);
+
+  const result = yield* runCursorCommand(cursorSettings, ["login"], environment).pipe(
+    Effect.mapError(toActionError),
+  );
+  if (result.code !== 0) {
+    const detail = [result.stderr, result.stdout]
+      .join("\n")
+      .trim()
+      .split(/\r?\n/)
+      .slice(-3)
+      .join(" ");
+    return yield* new ProviderAuthenticationActionError({
+      detail: detail ? `Cursor sign-in failed. ${detail}` : "Cursor sign-in failed.",
+    });
+  }
+});
 
 export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(function* (
   cursorSettings: CursorSettings,
