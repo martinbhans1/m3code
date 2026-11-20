@@ -5154,8 +5154,11 @@ export const V2McpServerStatusUpdatedNotification__McpServerStartupState = Schem
   "cancelled",
 ]);
 
-export type V2ModelListResponse__InputModality = "text" | "image";
-export const V2ModelListResponse__InputModality = Schema.Literals(["text", "image"]).annotate({
+// Hand-widened: Codex 0.169 started advertising "audio" before the published
+// protocol listed it, and one unknown tag failed the whole model list, taking
+// the Codex provider down. Accept any tag; nothing here branches on it.
+export type V2ModelListResponse__InputModality = "text" | "image" | "audio" | (string & {});
+export const V2ModelListResponse__InputModality = Schema.String.annotate({
   description: "Canonical user-input modality tags advertised by a model.",
 });
 
