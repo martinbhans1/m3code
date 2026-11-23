@@ -336,7 +336,7 @@ export function ThreadRouteScreen() {
         selectedThreadDetail.title,
       );
     if (Platform.OS !== "ios") {
-      // Android has no text prompt, so the goal is shown but edited on desktop.
+      // Android has no text prompt; the goal line above the feed edits it there.
       Alert.alert(selectedThreadDetail.title, goal ? `Goal: ${goal}` : "No goal yet", [
         {
           text: isCompleted ? "Reopen" : "Mark completed",
@@ -458,6 +458,9 @@ export function ThreadRouteScreen() {
           selectedThreadQueueCount={composer.selectedThreadQueueCount}
           pendingFollowupCount={followups.length}
           onOpenFollowups={() => router.push(buildThreadFollowupsRoutePath(selectedThread))}
+          isCompleted={isCompleted}
+          onSetThreadGoal={(text) => void commands.onSetThreadGoal(text)}
+          onSetThreadCompleted={(completed) => void commands.onSetThreadCompleted(completed)}
           onOpenDrawer={handleOpenDrawer}
           onOpenConnectionEditor={handleOpenConnectionEditor}
           onChangeDraftMessage={composer.onChangeDraftMessage}

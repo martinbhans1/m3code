@@ -41,6 +41,7 @@ import {
   ThreadComposer,
 } from "./ThreadComposer";
 import { ThreadFeed } from "./ThreadFeed";
+import { ThreadGoalBar } from "./ThreadGoalBar";
 
 export interface ThreadDetailScreenProps {
   readonly selectedThread: OrchestrationThread;
@@ -65,6 +66,10 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadQueueCount: number;
   readonly pendingFollowupCount: number;
   readonly onOpenFollowups: () => void;
+  /** Whether the user has marked the conversation completed. */
+  readonly isCompleted: boolean;
+  readonly onSetThreadGoal: (goal: string) => void;
+  readonly onSetThreadCompleted: (completed: boolean) => void;
   readonly serverConfig: T3ServerConfig | null;
   readonly layoutVariant?: MobileLayoutVariant;
   readonly onOpenDrawer: () => void;
@@ -241,6 +246,12 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
     props.activeWorkStartedAt || props.pendingFollowupCount > 0 ? WORKING_INDICATOR_HEIGHT : 0;
   const estimatedOverlayHeight = composerOverlapHeight + activeWorkIndicatorHeight;
   const [measuredOverlayHeight, setMeasuredOverlayHeight] = useState(0);
+  // The goal line floats under the header, so the feed starts below it.
+  const [goalBarHeight, setGoalBarHeight] = useState(0);
+  const handleGoalBarLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = Math.ceil(event.nativeEvent.layout.height);
+    setGoalBarHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
+  }, []);
   const showContent = props.showContent ?? true;
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant === "split";
@@ -341,7 +352,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               bearerToken={props.bearerToken}
               agentLabel={agentLabel}
               latestTurn={props.selectedThread.latestTurn}
-              contentTopInset={headerHeight}
+              contentTopInset={headerHeight + goalBarHeight}
               contentBottomInset={feedBottomInset}
               layoutVariant={layoutVariant}
               composerExpanded={composerExpanded}
@@ -352,6 +363,18 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
         ) : (
           <View style={{ flex: 1 }} />
         )}
+
+        {showContent ? (
+          <ThreadGoalBar
+            key={props.selectedThread.id}
+            goal={props.selectedThread.goal}
+            isCompleted={props.isCompleted}
+            top={headerHeight}
+            onSetGoal={props.onSetThreadGoal}
+            onSetCompleted={props.onSetThreadCompleted}
+            onLayout={handleGoalBarLayout}
+          />
+        ) : null}
 
         {/* Floating composer — sticks to keyboard via KeyboardStickyView */}
         {showContent ? (
