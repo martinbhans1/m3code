@@ -282,7 +282,11 @@ const ThreadTagEntry = Schema.Struct({
 export const ListTagsTool = Tool.make("list_tags", {
   description:
     "Read this project's tag vocabulary — every tag a conversation here may carry, with what belongs under each — and the tags this conversation already has. Always read it before set_tags.",
-  parameters: Schema.Struct({}),
+  // No `parameters` on purpose. `Schema.Struct({})` renders as
+  // `{anyOf: [{type: "object"}, {type: "array"}]}`, which MCP clients reject
+  // because a tool's input schema must be `type: "object"` — and the Claude
+  // client then drops the WHOLE server's tool list, not just this tool.
+  // Omitting it renders `{type: "object", additionalProperties: false}`.
   success: Schema.Struct({
     vocabulary: Schema.Array(ThreadTagEntry),
     threadTags: Schema.Array(Schema.String),

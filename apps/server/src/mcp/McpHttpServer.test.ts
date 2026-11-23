@@ -122,7 +122,14 @@ const OrchestratorStubServicesLive = Layer.mergeAll(
 const ToolListResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
-      tools: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+      tools: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            inputSchema: Schema.Struct({ type: Schema.optional(Schema.String) }),
+          }),
+        ),
+      ),
     }),
   ),
 });
@@ -160,7 +167,16 @@ const listToolNames = (path: string, token: string) =>
     // Streamable HTTP may answer as an SSE frame; take the data line when it does.
     const text = yield* listed.text;
     const payload = yield* decodeToolListResponse(text.replace(/^event:.*\ndata: /m, ""));
-    return (payload.result?.tools ?? []).map((tool) => tool.name);
+    const tools = payload.result?.tools ?? [];
+    // MCP clients (the Claude CLI included) validate every tool's inputSchema
+    // as `type: "object"` and throw away the server's ENTIRE tool list when one
+    // fails — one bad tool silently removes every follow-up/goal/tag tool.
+    for (const tool of tools) {
+      expect(tool.inputSchema.type, `${tool.name} inputSchema must be type "object"`).toBe(
+        "object",
+      );
+    }
+    return tools.map((tool) => tool.name);
   });
 
 it.effect(
