@@ -550,6 +550,38 @@ describe("resolveThreadStatusPill", () => {
     expect(pill?.detail).toBe("Run the migration on staging");
   });
 
+  it("marks a thread whose last turn failed, with the error, even after it was read", () => {
+    const pill = resolveThreadStatusPill({
+      thread: {
+        ...baseThread,
+        interactionMode: "default",
+        latestTurn: { ...makeLatestTurn(), state: "error" },
+        lastVisitedAt: "2026-03-09T10:10:00.000Z",
+        session: {
+          ...baseThread.session,
+          status: "error",
+          orchestrationStatus: "error",
+          lastError: "Failed to authenticate",
+        },
+      },
+    });
+    expect(pill?.label).toBe("Failed");
+    expect(pill?.detail).toBe("Failed to authenticate");
+  });
+
+  it("does not mark a thread failed while a new turn is running", () => {
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...baseThread,
+          interactionMode: "default",
+          latestTurn: { ...makeLatestTurn(), state: "error" },
+        },
+        now: Date.parse("2026-03-09T10:01:00.000Z"),
+      })?.label,
+    ).toBe("Working");
+  });
+
   it("lets a running turn win over a needs-you flag", () => {
     expect(
       resolveThreadStatusPill({

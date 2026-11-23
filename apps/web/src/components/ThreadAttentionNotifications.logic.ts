@@ -97,6 +97,14 @@ export function resolveThreadAttentionSignal(
         headline: "Waiting for your answer",
         signature: `input:${turnKey}`,
       };
+    // An error the server kept after the turn ended, without marking the
+    // session or turn as errored; the cases above cover the rest.
+    case "Failed":
+      return {
+        kind: "failed",
+        headline: "Agent failed",
+        signature: `failed:${turnKey || (thread.session?.updatedAt ?? "")}`,
+      };
     case "Waiting on You":
       return {
         kind: "input-needed",

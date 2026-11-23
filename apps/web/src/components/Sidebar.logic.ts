@@ -36,7 +36,8 @@ export interface ThreadStatusPill {
     | "Plan Ready"
     | "Stalled"
     | "Waiting on You"
-    | "Subagents Working";
+    | "Subagents Working"
+    | "Failed";
   colorClass: string;
   dotClass: string;
   pulse: boolean;
@@ -45,6 +46,9 @@ export interface ThreadStatusPill {
 }
 
 const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
+  // A broken thread is the most urgent thing on the list: nothing moves in it
+  // until someone looks.
+  Failed: 8,
   "Pending Approval": 7,
   "Awaiting Input": 6,
   // Outranks Working: in a collapsed project, one thread stuck on the user
@@ -200,6 +204,7 @@ const UNREAD_THREAD_STATUS_LABELS: ReadonlySet<ThreadStatusPill["label"]> = new 
   "Pending Approval",
   "Awaiting Input",
   "Waiting on You",
+  "Failed",
   "Plan Ready",
   "Completed",
 ]);
@@ -437,6 +442,27 @@ export function resolveThreadStatusPill(input: {
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
+    };
+  }
+
+  // Sticky like the "waiting on you" flag, not gated on unread: the thread
+  // stays red until a later turn succeeds, which is when the server clears
+  // the error. Checked after the blocking prompts (an open approval is the
+  // more specific thing to do) and before running, because a session that
+  // errored is not running whatever its turn row last said.
+  if (
+    thread.session?.status !== "running" &&
+    thread.session?.status !== "connecting" &&
+    (thread.session?.status === "error" ||
+      thread.latestTurn?.state === "error" ||
+      thread.session?.lastError !== undefined)
+  ) {
+    return {
+      label: "Failed",
+      colorClass: "text-red-600 dark:text-red-400/90",
+      dotClass: "bg-red-500 dark:bg-red-400/90",
+      pulse: false,
+      detail: thread.session?.lastError,
     };
   }
 

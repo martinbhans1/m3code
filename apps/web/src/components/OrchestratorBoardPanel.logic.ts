@@ -49,6 +49,7 @@ const GROUP_BY_PILL_LABEL: Record<ThreadStatusPill["label"], BoardGroupId> = {
   "Pending Approval": "needsYou",
   "Awaiting Input": "needsYou",
   "Waiting on You": "needsYou",
+  Failed: "needsYou",
   "Plan Ready": "needsYou",
   Stalled: "stalled",
   Working: "working",
