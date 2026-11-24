@@ -265,6 +265,56 @@ it.effect(
     ),
 );
 
+it.effect("answers a stream-opening GET with 405, not the web app's catch-all page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // Stand-in for the real server's `GET *` static route, which used to
+      // swallow these and make the CLI reconnect in a tight loop.
+      const CatchAllLive = HttpRouter.add(
+        "GET",
+        "*",
+        Effect.succeed(HttpServerResponse.html("<html></html>")),
+      );
+      yield* HttpRouter.serve(Layer.mergeAll(McpHttpServer.layer, CatchAllLive), {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+
+      for (const path of [
+        McpSessionRegistry.MCP_PATH,
+        McpSessionRegistry.MCP_ORCHESTRATOR_PATH,
+      ]) {
+        const response = yield* httpClient.get(path, {
+          headers: {
+            accept: "text/event-stream",
+            authorization: `Bearer ${ORCHESTRATOR_TOKEN}`,
+          },
+        });
+        expect(response.status, `GET ${path}`).toBe(405);
+        expect(response.headers.allow).toBe("POST");
+      }
+
+      // POST still reaches the MCP server.
+      expect(yield* listToolNames(McpSessionRegistry.MCP_PATH, ORDINARY_TOKEN)).toContain(
+        "suggest_followup",
+      );
+      // And the catch-all still serves everything else.
+      const page = yield* httpClient.get("/some/app/route");
+      expect(page.status).toBe(200);
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeHttpServer.layerTest,
+        StubRegistryLive,
+        OrchestratorStubServicesLive,
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
+
 it("normalizes empty successful notification responses to accepted", () => {
   const notificationResponse = McpHttpServer.normalizeMcpHttpResponse(
     HttpServerResponse.text("", { status: 200, contentType: "application/json" }),

@@ -256,4 +256,30 @@ const OrchestratorMcpServerLive = Layer.fresh(
   ),
 );
 
-export const layer = Layer.mergeAll(SharedMcpServerLive, OrchestratorMcpServerLive);
+// The Effect MCP transport only mounts POST. Streamable-HTTP clients (the
+// Claude CLI included) also GET the endpoint to open a server-to-client SSE
+// stream, and without a route here that GET fell through to the web app's
+// `GET *` catch-all, which answers 200 with index.html. The client read that
+// as a stream that opened and immediately ended, and reconnected — thousands
+// of times a minute per live session. 405 is the spec's "this server offers
+// no standalone stream" answer, after which clients stop asking. Only GET:
+// the transport already serves DELETE (session teardown, see the patched
+// effect package), and a second DELETE route on the same path collides with
+// it and hangs the POST handshake.
+const methodNotAllowed = HttpServerResponse.empty({
+  status: 405,
+  headers: { allow: "POST", "cache-control": "no-store" },
+});
+
+const refuseStreamGet = Effect.succeed(methodNotAllowed);
+
+export const McpMethodNotAllowedRoutesLive = Layer.mergeAll(
+  HttpRouter.add("GET", McpSessionRegistry.MCP_PATH, refuseStreamGet),
+  HttpRouter.add("GET", McpSessionRegistry.MCP_ORCHESTRATOR_PATH, refuseStreamGet),
+);
+
+export const layer = Layer.mergeAll(
+  SharedMcpServerLive,
+  OrchestratorMcpServerLive,
+  McpMethodNotAllowedRoutesLive,
+);
