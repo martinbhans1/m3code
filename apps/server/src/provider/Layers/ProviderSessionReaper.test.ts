@@ -17,6 +17,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { ProviderSessionRuntimeRepositoryLive } from "../../persistence/Layers/ProviderSessionRuntime.ts";
@@ -150,7 +151,10 @@ describe("ProviderSessionReaper", () => {
       readonly threadId: ThreadId;
     }) => ReturnType<ProviderServiceShape["stopSession"]>;
     readonly pendingBackgroundTaskCount?: number;
+    /** Overrides what the provider processes report. */
+    readonly listSessions?: ProviderServiceShape["listSessions"];
   }) {
+    const dispatched: Array<unknown> = [];
     const stoppedThreadIds = new Set<ThreadId>();
     const stopSession = vi.fn<ProviderServiceShape["stopSession"]>(
       (request) =>
@@ -168,18 +172,20 @@ describe("ProviderSessionReaper", () => {
       respondToRequest: () => unsupported(),
       respondToUserInput: () => unsupported(),
       stopSession,
-      listSessions: () =>
-        Effect.succeed(
-          input.readModel.threads.map((thread) => ({
-            provider: ProviderDriverKind.make("claudeAgent"),
-            status: "ready" as const,
-            runtimeMode: "full-access" as const,
-            threadId: thread.id,
-            createdAt: thread.createdAt,
-            updatedAt: thread.updatedAt,
-            pendingBackgroundTaskCount: input.pendingBackgroundTaskCount ?? 0,
-          })),
-        ),
+      listSessions:
+        input.listSessions ??
+        (() =>
+          Effect.succeed(
+            input.readModel.threads.map((thread) => ({
+              provider: ProviderDriverKind.make("claudeAgent"),
+              status: "ready" as const,
+              runtimeMode: "full-access" as const,
+              threadId: thread.id,
+              createdAt: thread.createdAt,
+              updatedAt: thread.updatedAt,
+              pendingBackgroundTaskCount: input.pendingBackgroundTaskCount ?? 0,
+            })),
+          )),
       getCapabilities: () => Effect.succeed({ sessionModelSwitch: "in-session" }),
       getInstanceInfo: (instanceId) => {
         const driverKind = ProviderDriverKind.make(String(instanceId));
@@ -211,6 +217,15 @@ describe("ProviderSessionReaper", () => {
       Layer.provideMerge(providerSessionDirectoryLayer),
       Layer.provideMerge(runtimeRepositoryLayer),
       Layer.provideMerge(Layer.succeed(ProviderService, providerService)),
+      Layer.provideMerge(
+        Layer.mock(OrchestrationEngineService)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: 1 };
+            }),
+        }),
+      ),
       Layer.provideMerge(
         Layer.succeed(ProjectionSnapshotQuery, {
           getCommandReadModel: () => Effect.die("unused"),
@@ -251,7 +266,7 @@ describe("ProviderSessionReaper", () => {
     );
 
     runtime = ManagedRuntime.make(layer);
-    return { stopSession, stoppedThreadIds };
+    return { stopSession, stoppedThreadIds, dispatched };
   }
 
   // Each case is a session the user has not written to for hours; they differ
@@ -311,6 +326,123 @@ describe("ProviderSessionReaper", () => {
     await runtime!.runPromise(reaper.start().pipe(Scope.provide(scope)));
     await runtime!.runPromise(Effect.sleep("300 millis"));
     expect(harness.stopSession.mock.calls.length).toBe(reaped ? 1 : 0);
+  });
+
+  it.each([
+    {
+      name: "records helpers a previous run left behind as stopped",
+      live: false,
+      agoMs: 60_000,
+      settled: true,
+    },
+    {
+      name: "leaves a conversation whose process is alive",
+      live: true,
+      agoMs: 60_000,
+      settled: false,
+    },
+    {
+      name: "leaves conversations too old to be believed",
+      live: false,
+      agoMs: 18_000_000,
+      settled: false,
+    },
+  ])("$name", async ({ live, agoMs, settled }) => {
+    const threadId = ThreadId.make("thread-reaper-abandoned");
+    const ago = DateTime.formatIso(DateTime.makeUnsafe(Date.now() - agoMs));
+    const readModel = makeReadModel([
+      {
+        id: threadId,
+        session: {
+          threadId,
+          status: "ready",
+          providerName: "claudeAgent",
+          runtimeMode: "full-access",
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: ago,
+        },
+      },
+    ]);
+    readModel.threads[0]!.updatedAt = ago;
+    readModel.threads[0]!.runningSubagentCount = 2;
+    const harness = await createHarness({
+      readModel,
+      pendingBackgroundTaskCount: 2,
+      ...(live ? {} : { listSessions: () => Effect.succeed([]) }),
+    });
+    const repository = await runtime!.runPromise(Effect.service(ProviderSessionRuntimeRepository));
+    await runtime!.runPromise(
+      repository.upsert({
+        threadId,
+        providerName: "claudeAgent",
+        providerInstanceId: null,
+        adapterKey: "claudeAgent",
+        runtimeMode: "full-access",
+        status: "stopped",
+        lastSeenAt: ago,
+        resumeCursor: null,
+        runtimePayload: null,
+      }),
+    );
+    const reaper = await runtime!.runPromise(Effect.service(ProviderSessionReaper));
+    scope = await runtime!.runPromise(Scope.make("sequential"));
+    await runtime!.runPromise(reaper.start().pipe(Scope.provide(scope)));
+    expect(harness.dispatched).toHaveLength(settled ? 1 : 0);
+    if (settled) {
+      expect(harness.dispatched[0]).toMatchObject({
+        type: "thread.session.set",
+        threadId,
+        session: { status: "stopped", activeTurnId: null },
+      });
+    }
+  });
+
+  it("keeps helpers alive and goes on sweeping when sessions cannot be listed", async () => {
+    const busy = ThreadId.make("thread-reaper-busy");
+    const idle = ThreadId.make("thread-reaper-idle");
+    const ago = DateTime.formatIso(DateTime.makeUnsafe(Date.now() - 60_000));
+    const readModel = makeReadModel(
+      [busy, idle].map((id) => ({
+        id,
+        session: {
+          threadId: id,
+          status: "ready" as const,
+          providerName: "claudeAgent" as const,
+          runtimeMode: "full-access" as const,
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: ago,
+        },
+      })),
+    );
+    readModel.threads[0]!.updatedAt = ago;
+    readModel.threads[0]!.runningSubagentCount = 1;
+    const harness = await createHarness({
+      readModel,
+      listSessions: () => Effect.die(new Error("mismatched binding")),
+    });
+    const repository = await runtime!.runPromise(Effect.service(ProviderSessionRuntimeRepository));
+    for (const threadId of [busy, idle]) {
+      await runtime!.runPromise(
+        repository.upsert({
+          threadId,
+          providerName: "claudeAgent",
+          providerInstanceId: null,
+          adapterKey: "claudeAgent",
+          runtimeMode: "full-access",
+          status: "running",
+          lastSeenAt: ago,
+          resumeCursor: null,
+          runtimePayload: null,
+        }),
+      );
+    }
+    const reaper = await runtime!.runPromise(Effect.service(ProviderSessionReaper));
+    scope = await runtime!.runPromise(Scope.make("sequential"));
+    await runtime!.runPromise(reaper.start().pipe(Scope.provide(scope)));
+    await waitFor(() => harness.stopSession.mock.calls.length === 1);
+    expect([...harness.stoppedThreadIds]).toEqual([idle]);
   });
 
   it("reaps stale persisted sessions without active turns", async () => {

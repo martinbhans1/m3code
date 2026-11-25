@@ -56,6 +56,25 @@ describe("deriveRunningSubagentCountFromActivities", () => {
     ).toBe(0);
   });
 
+  it("counts a subagent resumed under the id it already finished with", () => {
+    expect(
+      deriveRunningSubagentCountFromActivities([
+        activity("task.started", { taskId: "a", taskType: "local_agent" }),
+        activity("task.completed", { taskId: "a", status: "completed" }),
+        activity("task.started", { taskId: "a", taskType: "local_agent" }),
+      ]),
+    ).toBe(1);
+  });
+
+  it("does not leave a phantom when the only start lands after its completion", () => {
+    expect(
+      deriveRunningSubagentCountFromActivities([
+        activity("task.completed", { taskId: "a", status: "completed" }),
+        activity("task.started", { taskId: "a", taskType: "local_agent" }),
+      ]),
+    ).toBe(0);
+  });
+
   it("is listed as a kind the summary recomputes on, or it would never update", () => {
     expect(SHELL_SUMMARY_ACTIVITY_KINDS).toContain("task.started");
     expect(SHELL_SUMMARY_ACTIVITY_KINDS).toContain("task.completed");

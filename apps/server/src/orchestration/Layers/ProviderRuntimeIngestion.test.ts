@@ -3037,7 +3037,13 @@ describe("ProviderRuntimeIngestion", () => {
       (entry) => endedBySession(entry).length > 0,
     );
     expect(endedBySession(thread)).toEqual([
-      { taskId: "agent-lost", taskType: "local_agent", status: "stopped", endedBy: "session" },
+      {
+        taskId: "agent-lost",
+        taskType: "local_agent",
+        status: "stopped",
+        endedBy: "session",
+        endedOn: "session.exited",
+      },
     ]);
   });
 

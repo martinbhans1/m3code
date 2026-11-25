@@ -1820,6 +1820,7 @@ const make = Effect.gen(function* () {
                     ...(taskType ? { taskType } : {}),
                     status: "stopped",
                     endedBy: "session",
+                    endedOn: event.type,
                   },
                   turnId: null,
                 },

@@ -224,9 +224,10 @@ export function derivePendingUserInputCountFromActivities(
 }
 
 /**
- * Background work started and not yet ended, oldest first. A completion matches
- * its start by task id whatever order the two arrive in, so a completion that
- * lands first (or a start replayed late) cannot leave a phantom running.
+ * Background work started and not yet ended, from activities oldest first. A
+ * resumed agent starts again under the id it already finished with, so a later
+ * start reopens it. A completion that lands before its only start still closes
+ * it, so a start recorded late cannot leave a phantom running.
  */
 export function deriveOpenTasksFromActivities(
   activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
@@ -249,7 +250,11 @@ export function deriveOpenTasksFromActivities(
       completedTaskIds.add(taskId);
       continue;
     }
-    started.set(taskId, typeof payload?.taskType === "string" ? payload.taskType : null);
+    const taskType = typeof payload?.taskType === "string" ? payload.taskType : null;
+    if (started.has(taskId)) {
+      completedTaskIds.delete(taskId);
+    }
+    started.set(taskId, taskType ?? started.get(taskId) ?? null);
   }
   return [...started]
     .filter(([taskId]) => !completedTaskIds.has(taskId))

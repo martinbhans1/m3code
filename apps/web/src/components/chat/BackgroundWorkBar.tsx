@@ -53,8 +53,15 @@ function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string })
   );
 }
 
+/**
+ * Claude reports every shell command as a task, foreground ones included, and
+ * nearly all end within seconds of starting. Only a command that has outlived
+ * that, and the turn, is something to wait for.
+ */
+const COMMAND_MIN_AGE_MS = 30_000;
+
 function RunningWork({
-  tasks,
+  tasks: allTasks,
   turnIsRunning,
 }: {
   tasks: ReadonlyArray<BackgroundTask>;
@@ -66,6 +73,13 @@ function RunningWork({
     const timer = setInterval(() => setNow(new Date().toISOString()), 1_000);
     return () => clearInterval(timer);
   }, []);
+
+  const tasks = allTasks.filter(
+    (task) =>
+      task.kind === "agent" ||
+      (!turnIsRunning && Date.parse(now) - Date.parse(task.startedAt) >= COMMAND_MIN_AGE_MS),
+  );
+  if (tasks.length === 0) return null;
 
   const hasAgents = tasks.some((task) => task.kind === "agent");
   const lastActivityAt = tasks.reduce(
@@ -130,7 +144,10 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
   if (work.running.length === 0 && !showInterrupted) return null;
 
   return (
-    <div data-testid="background-work-bar" className="mx-auto mb-2 max-w-208 space-y-2">
+    <div
+      data-testid="background-work-bar"
+      className="mx-auto mb-2 max-w-208 space-y-2 empty:hidden"
+    >
       {work.running.length > 0 ? (
         <RunningWork tasks={work.running} turnIsRunning={turnIsRunning} />
       ) : null}

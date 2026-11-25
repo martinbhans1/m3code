@@ -87,6 +87,15 @@ export const STALE_RUNNING_TURN_MS = 60 * 60 * 1000;
  * Takes the timestamps rather than a thread so the web can reuse it against
  * its own sidebar summaries.
  */
+/**
+ * How long background work (subagents, background commands) may go without a
+ * single event and still count as running. Long, because a CI watch or a slow
+ * build says nothing until it ends; finite, because a forgotten dev server
+ * never does. The sidebar, the chat and the session reaper share it so they
+ * cannot disagree about the same conversation.
+ */
+export const BACKGROUND_WORK_SILENCE_LIMIT_MS = 4 * 60 * 60 * 1000;
+
 export function isStaleRunningTurn(input: {
   readonly isRunning: boolean;
   /** Latest sign of life: the session's own timestamp, else the thread's. */

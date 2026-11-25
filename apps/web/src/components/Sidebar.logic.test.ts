@@ -1247,11 +1247,13 @@ describe("subagents still working after the turn ended", () => {
     ).toBe("Completed");
   });
 
-  it("stops claiming work after an hour of silence from them", () => {
+  it("keeps claiming work through a slow build, but not after hours of silence", () => {
+    const silentFor = (hours: number) => Date.parse(settledAt) + hours * 60 * 60 * 1000;
+    expect(resolveThreadStatusPill({ thread, now: silentFor(2) })?.label).toBe("Subagents Working");
     expect(
       resolveThreadStatusPill({
         thread,
-        now: Date.parse(settledAt) + 60 * 60 * 1000,
+        now: silentFor(4),
       })?.label,
     ).toBe("Completed");
   });

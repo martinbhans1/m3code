@@ -1,4 +1,5 @@
 import type { OrchestrationSessionStatus, OrchestrationThreadActivity } from "@t3tools/contracts";
+import { BACKGROUND_WORK_SILENCE_LIMIT_MS } from "@t3tools/shared/agentAwareness";
 
 /**
  * What a conversation has running behind its replies: subagents and background
@@ -23,14 +24,18 @@ export interface BackgroundWork {
 
 const EMPTY_BACKGROUND_WORK: BackgroundWork = { running: [], interrupted: [] };
 const MAX_STEPS = 30;
+/** Past this, cut-off work is history rather than something to pick up. */
+const INTERRUPTED_NOTICE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
 // Background work lives inside the provider process, so none of it can be
-// running once the process is gone, whatever the last event said.
+// running once the process is gone, whatever the last event said. "error" is
+// a failed turn, which the process and its helpers survive.
 const LIVE_SESSION_STATUSES: ReadonlySet<OrchestrationSessionStatus> = new Set([
   "starting",
   "running",
   "ready",
   "interrupted",
+  "error",
 ]);
 
 function taskKind(taskType: unknown): BackgroundTask["kind"] | null {
@@ -49,6 +54,7 @@ export function deriveBackgroundWork(input: {
   readonly activities: ReadonlyArray<OrchestrationThreadActivity>;
   readonly sessionStatus: OrchestrationSessionStatus | null;
   readonly latestUserMessageAt: string | null;
+  readonly now: number;
 }): BackgroundWork {
   const tasks = new Map<
     string,
@@ -57,7 +63,7 @@ export function deriveBackgroundWork(input: {
       steps: Array<{ at: string; text: string }>;
     }
   >();
-  const ended = new Map<string, "normal" | "session">();
+  const ended = new Map<string, { bySession: boolean; at: string; exit: boolean }>();
 
   for (const activity of input.activities) {
     if (!activity.kind.startsWith("task.")) continue;
@@ -67,8 +73,11 @@ export function deriveBackgroundWork(input: {
     const detail = typeof payload?.detail === "string" ? payload.detail : null;
 
     if (activity.kind === "task.started") {
-      const kind = taskKind(payload?.taskType);
+      const previous = tasks.get(taskId);
+      const kind = taskKind(payload?.taskType) ?? previous?.kind ?? null;
       if (kind === null) continue;
+      // A resumed agent starts again under the id it already finished with.
+      if (previous) ended.delete(taskId);
       tasks.set(taskId, {
         taskId,
         kind,
@@ -86,7 +95,11 @@ export function deriveBackgroundWork(input: {
         if (task.steps.length > MAX_STEPS) task.steps.shift();
       }
     } else if (activity.kind === "task.completed") {
-      ended.set(taskId, isSessionEndedTask(activity) ? "session" : "normal");
+      ended.set(taskId, {
+        bySession: isSessionEndedTask(activity),
+        at: activity.createdAt,
+        exit: payload?.endedOn === "session.exited",
+      });
     }
   }
 
@@ -96,16 +109,21 @@ export function deriveBackgroundWork(input: {
   const interrupted: BackgroundTask[] = [];
   for (const task of tasks.values()) {
     const end = ended.get(task.taskId);
-    if (end === "normal") continue;
-    if (end === undefined && sessionIsLive) {
+    if (end && !end.bySession) continue;
+    const isSilent =
+      input.now - Date.parse(task.lastActivityAt) >= BACKGROUND_WORK_SILENCE_LIMIT_MS;
+    if (end === undefined && sessionIsLive && !isSilent) {
       running.push(task);
-    } else if (
-      task.kind === "agent" &&
-      // Once the user has written again they have dealt with it.
-      (input.latestUserMessageAt === null || task.startedAt > input.latestUserMessageAt)
-    ) {
-      interrupted.push(task);
+      continue;
     }
+    if (task.kind !== "agent") continue;
+    // Once the user has written after the cut-off they have dealt with it. A
+    // close recorded when the next session started says nothing about when the
+    // work really stopped, so the last thing it reported stands in for that.
+    const cutOffAt = end?.exit ? end.at : task.lastActivityAt;
+    if (input.now - Date.parse(cutOffAt) > INTERRUPTED_NOTICE_MAX_AGE_MS) continue;
+    if (input.latestUserMessageAt !== null && cutOffAt <= input.latestUserMessageAt) continue;
+    interrupted.push(task);
   }
   if (running.length === 0 && interrupted.length === 0) return EMPTY_BACKGROUND_WORK;
   const rank = (task: BackgroundTask) => (task.kind === "agent" ? 0 : 1);

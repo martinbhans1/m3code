@@ -24,9 +24,10 @@ const started = (taskId: string, minute: number, taskType = "local_agent") =>
 describe("deriveBackgroundWork", () => {
   const derive = (
     activities: OrchestrationThreadActivity[],
-    sessionStatus: "ready" | "stopped" = "ready",
+    sessionStatus: "ready" | "stopped" | "error" = "ready",
     latestUserMessageAt: string | null = at(0),
-  ) => deriveBackgroundWork({ activities, sessionStatus, latestUserMessageAt });
+    now = Date.parse(at(30)),
+  ) => deriveBackgroundWork({ activities, sessionStatus, latestUserMessageAt, now });
 
   it("lists what is still running, agents first, with the latest step", () => {
     const work = derive([
@@ -56,6 +57,55 @@ describe("deriveBackgroundWork", () => {
     ]);
     expect(work.running).toEqual([]);
     expect(work.interrupted).toHaveLength(1);
+  });
+
+  it("counts an agent that was resumed under the id it already finished with", () => {
+    const done = activity("task.completed", at(3), { taskId: "a1", status: "completed" });
+    expect(derive([started("a1", 2), done, started("a1", 4)]).running).toHaveLength(1);
+    const lost = activity("task.completed", at(3), {
+      taskId: "a1",
+      status: "stopped",
+      endedBy: "session",
+    });
+    const resumed = derive([started("a1", 2), lost, started("a1", 4)]);
+    expect(resumed.running).toHaveLength(1);
+    expect(resumed.interrupted).toEqual([]);
+  });
+
+  it("keeps helpers running through a failed turn", () => {
+    expect(derive([started("a1", 2)], "error").running).toHaveLength(1);
+  });
+
+  it("stops believing work that has been silent past the limit", () => {
+    const work = derive([started("a1", 2)], "ready", at(0), Date.parse(at(2)) + 5 * 3_600_000);
+    expect(work.running).toEqual([]);
+    expect(work.interrupted).toHaveLength(1);
+  });
+
+  it("drops a command lost long ago while newer work is running", () => {
+    const now = Date.parse("2026-11-25T14:10:00.000Z");
+    const fresh = {
+      ...started("a1", 2),
+      createdAt: "2026-11-25T14:00:00.000Z",
+    };
+    const work = derive([started("b1", 1, "local_bash"), fresh], "ready", at(0), now);
+    expect(work.running.map((task) => task.taskId)).toEqual(["a1"]);
+  });
+
+  it("still reports a cut-off that came after the user asked how it was going", () => {
+    const exit = activity("task.completed", at(25), {
+      taskId: "a1",
+      status: "stopped",
+      endedBy: "session",
+      endedOn: "session.exited",
+    });
+    expect(derive([started("a1", 2), exit], "stopped", at(20)).interrupted).toHaveLength(1);
+    expect(derive([started("a1", 2), exit], "stopped", at(26)).interrupted).toEqual([]);
+  });
+
+  it("does not raise work that was lost days ago", () => {
+    const now = Date.parse(at(2)) + 4 * 24 * 3_600_000;
+    expect(derive([started("a1", 2)], "stopped", at(0), now).interrupted).toEqual([]);
   });
 
   it("drops the notice once the user has written again", () => {

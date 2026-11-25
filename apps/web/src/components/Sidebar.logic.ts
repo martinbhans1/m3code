@@ -7,7 +7,10 @@ import {
   type ThreadSortInput,
 } from "../lib/threadSort";
 import type { SidebarThreadSummary, Thread } from "../types";
-import { isStaleRunningTurn } from "@t3tools/shared/agentAwareness";
+import {
+  BACKGROUND_WORK_SILENCE_LIMIT_MS,
+  isStaleRunningTurn,
+} from "@t3tools/shared/agentAwareness";
 import { cn } from "../lib/utils";
 import { isLatestTurnSettled } from "../session-logic";
 
@@ -167,18 +170,22 @@ export function useThreadJumpHintVisibility(): {
  * The agent's turn has ended but subagents it started are still out. Only
  * counted while the session is alive (a stopped or crashed session took its
  * subagents with it) and while the thread is still hearing from them: every
- * subagent progress update bumps the thread's `updatedAt`, so an hour of
- * silence means the "finished" report was lost, not that work is happening.
+ * subagent progress update bumps the thread's `updatedAt`, so hours of
+ * silence mean the "finished" report was lost, not that work is happening.
  */
 export function hasLiveSubagents(thread: ThreadStatusInput, now: number): boolean {
   if ((thread.runningSubagentCount ?? 0) <= 0) return false;
   const status = thread.session?.orchestrationStatus;
-  if (status !== "ready" && status !== "running" && status !== "starting") return false;
-  return !isStaleRunningTurn({
-    isRunning: true,
-    lastActivityAt: thread.updatedAt ?? thread.session?.updatedAt,
-    now,
-  });
+  if (
+    status !== "ready" &&
+    status !== "running" &&
+    status !== "starting" &&
+    status !== "interrupted"
+  ) {
+    return false;
+  }
+  const lastActivityAt = Date.parse(thread.updatedAt ?? thread.session?.updatedAt ?? "");
+  return !(now - lastActivityAt >= BACKGROUND_WORK_SILENCE_LIMIT_MS);
 }
 
 export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {

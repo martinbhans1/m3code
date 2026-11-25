@@ -217,6 +217,7 @@ import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
 import { buildResumeInterruptedPrompt, deriveBackgroundWork } from "../backgroundWork";
+import { isIdleCompactionMessageId } from "@t3tools/shared/idleCompaction";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import {
   buildComposerMessageText,
@@ -1962,13 +1963,17 @@ function ChatViewContent(props: ChatViewProps) {
   const workLogEntries = useMemo(() => deriveWorkLogEntries(threadActivities), [threadActivities]);
   const backgroundSessionStatus = activeThread?.session?.orchestrationStatus ?? null;
   const latestUserMessageAt =
-    activeThread?.messages.findLast((message) => message.role === "user")?.createdAt ?? null;
+    activeThread?.messages.findLast(
+      // The server's own `/compact` is not the user dealing with anything.
+      (message) => message.role === "user" && !isIdleCompactionMessageId(message.id),
+    )?.createdAt ?? null;
   const backgroundWork = useMemo(
     () =>
       deriveBackgroundWork({
         activities: threadActivities,
         sessionStatus: backgroundSessionStatus,
         latestUserMessageAt,
+        now: Date.now(),
       }),
     [backgroundSessionStatus, latestUserMessageAt, threadActivities],
   );
@@ -5337,6 +5342,14 @@ function ChatViewContent(props: ChatViewProps) {
     sendInFlightRef.current = true;
     beginLocalDispatch({ preparingWorktree: false });
     try {
+      const createdAt = new Date().toISOString();
+      await persistThreadSettingsForNextTurn({
+        threadId: activeThread.id,
+        createdAt,
+        modelSelection: sendCtx.selectedModelSelection,
+        runtimeMode,
+        interactionMode,
+      });
       await api.orchestration.dispatchCommand({
         type: "thread.turn.start",
         commandId: newCommandId(),
@@ -5356,8 +5369,8 @@ function ChatViewContent(props: ChatViewProps) {
         modelSelection: sendCtx.selectedModelSelection,
         titleSeed: activeThread.title,
         runtimeMode,
-        interactionMode: "default",
-        createdAt: new Date().toISOString(),
+        interactionMode,
+        createdAt,
       });
     } catch (err) {
       setThreadError(

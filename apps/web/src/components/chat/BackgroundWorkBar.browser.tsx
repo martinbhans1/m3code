@@ -37,6 +37,25 @@ describe("BackgroundWorkBar", () => {
     await expect.element(page.getByText("Reading the failing test")).toBeVisible();
   });
 
+  it("ignores short and foreground commands", async () => {
+    const command = { ...task("b1", "Run checks"), kind: "command" as const };
+    const fresh = { ...command, taskId: "b2", startedAt: new Date().toISOString() };
+    const bar = (running: BackgroundTask[], turnIsRunning: boolean) => (
+      <BackgroundWorkBar
+        work={{ running, interrupted: [] }}
+        turnIsRunning={turnIsRunning}
+        canResume
+        onResume={() => {}}
+      />
+    );
+    const view = await render(bar([fresh], false));
+    expect(document.querySelector("button")).toBeNull();
+    await view.rerender(bar([command], true));
+    expect(document.querySelector("button")).toBeNull();
+    await view.rerender(bar([command], false));
+    await expect.element(page.getByText("1 command running in the background")).toBeVisible();
+  });
+
   it("says nothing is running after a cut-off and offers to pick it up", async () => {
     const onResume = vi.fn();
     await render(
