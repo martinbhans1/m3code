@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProjectId,
+  type ProjectThreadTag,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationCommand,
@@ -207,7 +208,7 @@ const followupToolCallActivities: Array<OrchestrationThreadActivity> = [
 
 /** The calling conversation's goal and tags, as the projection would return them. */
 const callingThread: { goal: string | null; tags: string[] } = { goal: null, tags: [] };
-let projectVocabulary: Array<{ name: string; description: string }> = [];
+let projectVocabulary: ProjectThreadTag[] = [];
 
 const dispatched: OrchestrationCommand[] = [];
 /** Kinds the handler asked the projection for, so the narrow read stays narrow. */
@@ -507,58 +508,60 @@ it.effect("sets the goal once, and leaves every later change to the user", () =>
   ).pipe(Effect.provide(TestLayer)),
 );
 
-it.effect("tags only from the vocabulary, and refuses a spelling variant of an existing tag", () =>
+it.effect("tags only from the approved list, and records anything else as a proposal", () =>
   Effect.scoped(
     Effect.gen(function* () {
       dispatched.length = 0;
       callingThread.tags = [];
-      projectVocabulary = [{ name: "tickets", description: "Support tickets: list, detail, SLA" }];
+      projectVocabulary = [
+        { name: "tickets", description: "Support tickets", aliases: ["support"] },
+        { name: "voice", description: "Calls", proposed: true },
+      ];
 
-      // A name that is not in the vocabulary is refused, with the vocabulary named.
-      const unknown = yield* callTool("set_tags", { tags: ["support"] });
-      expect(unknown.isError).toBe(true);
-      expect(unknown.content).toEqual([
-        expect.objectContaining({ text: expect.stringContaining("Existing tags: tickets") }),
-      ]);
-
-      // "Ticket" is the same tag as "tickets", so it may not be created...
-      const variant = yield* callTool("set_tags", {
-        tags: ["ticket"],
-        newTags: [{ name: "Ticket", description: "Tickets" }],
+      const listed = yield* callTool("list_tags", {});
+      expect(listed.structuredContent).toMatchObject({
+        vocabulary: [{ name: "tickets" }],
+        proposals: [{ name: "voice" }],
       });
-      expect(variant.isError).toBe(true);
+
+      // Neither an unknown name nor an unapproved proposal can be used.
+      for (const name of ["imports", "voice"]) {
+        const refused = yield* callTool("set_tags", { tags: [name] });
+        expect(refused.isError).toBe(true);
+        expect(refused.content).toEqual([
+          expect.objectContaining({ text: expect.stringContaining("Approved tags: tickets") }),
+        ]);
+      }
+      // A synonym cannot be proposed as a tag of its own...
+      const synonym = yield* callTool("set_tags", {
+        tags: [],
+        proposeTags: [{ name: "Support", description: "Customer support" }],
+      });
+      expect(synonym.isError).toBe(true);
       expect(dispatched).toHaveLength(0);
 
-      // ...but using it resolves to the canonical name.
-      const reuse = yield* callTool("set_tags", { tags: ["Ticket"] });
-      expect(reuse.isError).toBe(false);
-      expect(reuse.structuredContent).toEqual({ tags: ["tickets"], created: [] });
+      // ...but using it lands on the tag it means.
+      const reuse = yield* callTool("set_tags", { tags: ["Support"] });
+      expect(reuse.structuredContent).toEqual({ tags: ["tickets"], proposed: [] });
       expect(dispatched).toEqual([
         expect.objectContaining({ type: "thread.meta.update", threadId, tags: ["tickets"] }),
       ]);
 
-      // A genuinely new area is added to the project, then used.
+      // Nothing fits: the conversation stays untagged and waits for the user.
       dispatched.length = 0;
-      const created = yield* callTool("set_tags", {
-        tags: ["tickets", "Opportunity Detail"],
-        newTags: [{ name: "Opportunity Detail", description: "The single-opportunity page" }],
+      const proposed = yield* callTool("set_tags", {
+        tags: [],
+        proposeTags: [{ name: "Importer", description: "CSV imports" }],
       });
-      expect(created.isError).toBe(false);
-      expect(created.structuredContent).toEqual({
-        tags: ["tickets", "opportunity-detail"],
-        created: ["opportunity-detail"],
-      });
-      expect(dispatched[0]).toMatchObject({
-        type: "project.meta.update",
-        projectId,
-        appendThreadTags: [
-          { name: "opportunity-detail", description: "The single-opportunity page" },
-        ],
-      });
-      expect(dispatched[1]).toMatchObject({
-        type: "thread.meta.update",
-        tags: ["tickets", "opportunity-detail"],
-      });
+      expect(proposed.structuredContent).toEqual({ tags: [], proposed: ["importer"] });
+      expect(dispatched).toEqual([
+        expect.objectContaining({
+          type: "project.meta.update",
+          appendThreadTags: [
+            expect.objectContaining({ name: "importer", proposed: true, proposedFor: [threadId] }),
+          ],
+        }),
+      ]);
       projectVocabulary = [];
     }),
   ).pipe(Effect.provide(TestLayer)),

@@ -248,6 +248,12 @@ export type ProjectScript = typeof ProjectScript.Type;
 export const ProjectThreadTag = Schema.Struct({
   name: TrimmedNonEmptyString,
   description: Schema.String,
+  /** Other names for the same area ("support" for "tickets"). Each resolves to `name`. */
+  aliases: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** An agent's suggestion the user has not ruled on. Not usable until approved. */
+  proposed: Schema.optional(Schema.Boolean),
+  /** Conversations waiting for a proposal; they get the tag when it is approved. */
+  proposedFor: Schema.optional(Schema.Array(ThreadId)),
 });
 export type ProjectThreadTag = typeof ProjectThreadTag.Type;
 

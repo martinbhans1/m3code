@@ -93,6 +93,8 @@ const makeShell = (
     pinnedAt: null,
     doneAt: null,
     attention: null,
+    goal: null,
+    tags: [],
     session: null,
     latestUserMessageAt: "2026-08-05T09:00:00.000Z",
     hasPendingApprovals: false,
@@ -207,6 +209,10 @@ const projects: ReadonlyArray<OrchestrationProjectShell> = [
     workspaceRoot: "C:/repos/dealjourney",
     defaultModelSelection: null,
     scripts: [],
+    threadTags: [
+      { name: "tickets", description: "Support tickets", aliases: ["support"] },
+      { name: "voice", description: "Calls", proposed: true },
+    ],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-08-05T09:04:00.000Z",
   },
@@ -216,6 +222,7 @@ const projects: ReadonlyArray<OrchestrationProjectShell> = [
     workspaceRoot: "C:/repos/mission-control",
     defaultModelSelection: null,
     scripts: [],
+    threadTags: [],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-08-05T09:20:00.000Z",
   },
@@ -1178,6 +1185,9 @@ it.effect("refuses every cross-thread tool without the orchestrator capability",
         ["read_thread", { threadId: idleThreadId }],
         ["list_pending", {}],
         ["send_to_thread", { threadId: idleThreadId, message: "hello" }],
+        ["list_project_tags", { projectTitle: "dealjourney" }],
+        ["tag_threads", { assignments: [{ threadId: idleThreadId, tags: ["tickets"] }] }],
+        ["propose_tags", { projectTitle: "dealjourney", tags: [{ name: "x", description: "y" }] }],
       ] as const) {
         const result = yield* callTool(name, args, ordinaryInvocation);
         expect(result.isError, `${name} must reject an uncapable thread`).toBe(true);
@@ -3602,6 +3612,90 @@ it.effect("narrows to a single account when asked", () =>
 
       expect(accounts).toHaveLength(1);
       expect(accounts[0]?.instanceId).toBe("claude_roomy");
+    }),
+  ).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("files conversations under approved tags, row by row", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      resetAccess();
+      accessOverride = "control-all";
+      dispatched.length = 0;
+
+      const listed = yield* callTool("list_project_tags", { projectTitle: "dealjourney" });
+      expect(listed.structuredContent).toMatchObject({
+        vocabulary: [{ name: "tickets" }],
+        proposals: [{ name: "voice" }],
+      });
+
+      const result = yield* callTool("tag_threads", {
+        assignments: [
+          { threadId: idleThreadId, tags: ["Support"] },
+          { threadId: archivedThreadId, tags: ["tickets"] },
+          { threadId: busyThreadId, tags: ["voice"] },
+          { threadId: siblingMetaThreadId, tags: ["tickets"] },
+          { threadId: "thread-nowhere", tags: ["tickets"] },
+        ],
+      });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        tagged: [
+          { threadId: idleThreadId, tags: ["tickets"] },
+          { threadId: archivedThreadId, tags: ["tickets"] },
+        ],
+        failed: [
+          { threadId: busyThreadId },
+          { threadId: siblingMetaThreadId },
+          { threadId: "thread-nowhere" },
+        ],
+      });
+      expect(dispatched.map((command) => command.type)).toEqual([
+        "thread.meta.update",
+        "thread.meta.update",
+      ]);
+
+      dispatched.length = 0;
+      accessOverride = "read-all";
+      const readOnly = yield* callTool("tag_threads", {
+        assignments: [{ threadId: idleThreadId, tags: ["tickets"] }],
+      });
+      expect(readOnly.structuredContent).toMatchObject({ tagged: [] });
+      expect(dispatched).toHaveLength(0);
+      resetAccess();
+    }),
+  ).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("proposes tags without creating them, and refuses a synonym", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      resetAccess();
+      dispatched.length = 0;
+      const synonym = yield* callTool("propose_tags", {
+        projectTitle: "dealjourney",
+        tags: [{ name: "support", description: "x" }],
+      });
+      expect(synonym.isError).toBe(true);
+      const ok = yield* callTool("propose_tags", {
+        projectTitle: "dealjourney",
+        tags: [{ name: "Imports", description: "CSV imports", threadIds: [idleThreadId] }],
+      });
+      expect(ok.structuredContent).toEqual({ proposed: ["imports"] });
+      expect(dispatched).toEqual([
+        expect.objectContaining({
+          type: "project.meta.update",
+          projectId: workProjectId,
+          appendThreadTags: [
+            expect.objectContaining({
+              name: "imports",
+              proposed: true,
+              proposedFor: [idleThreadId],
+            }),
+          ],
+        }),
+      ]);
+      dispatched.length = 0;
     }),
   ).pipe(Effect.provide(TestLayer)),
 );

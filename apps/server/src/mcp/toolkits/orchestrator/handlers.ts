@@ -31,6 +31,14 @@ import {
 import { resolveOrchestratorThreadAccess } from "@t3tools/shared/orchestratorAccess";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import { isThreadCold, threadQuietDays } from "@t3tools/shared/threadDisposition";
+import {
+  approvedThreadTags,
+  canonicalizeThreadTags,
+  findMatchingThreadTag,
+  prepareThreadTagProposals,
+  proposedThreadTags,
+  THREAD_TAG_MAX_PER_THREAD,
+} from "@t3tools/shared/threadTags";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -729,6 +737,8 @@ function summarizeThread(input: {
     archived: thread.archivedAt !== null,
     pinned: thread.pinnedAt !== null,
     done: thread.doneAt !== null,
+    goal: thread.goal,
+    tags: thread.tags,
     cold: isThreadCold(
       {
         archivedAt: thread.archivedAt,
@@ -948,6 +958,14 @@ const resolveTargetProject = Effect.fn("OrchestratorToolkit.resolveTargetProject
   });
 });
 
+const loadActiveProjects = Effect.fn("OrchestratorToolkit.loadActiveProjects")(function* () {
+  const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
+  const snapshot = yield* projectionSnapshotQuery
+    .getShellSnapshot()
+    .pipe(Effect.mapError(snapshotError("read the projects")));
+  return snapshot.projects;
+});
+
 const handlers = {
   list_threads: (input) =>
     Effect.gen(function* () {
@@ -960,8 +978,25 @@ const handlers = {
         orchestratorProjectId,
         callerThreadId: invocation.threadId,
       });
+      // Each project has its own list, so an alias is resolved per project.
+      const tagByProject = new Map<ProjectId, string | undefined>();
+      if (input.tag !== undefined) {
+        const projects = yield* loadActiveProjects();
+        for (const project of projects) {
+          tagByProject.set(
+            project.id,
+            findMatchingThreadTag(approvedThreadTags(project.threadTags), input.tag)?.name,
+          );
+        }
+      }
       const matched = threads
         .filter((thread) => matchesProject(thread, input.projectTitle))
+        .filter((thread) => {
+          if (input.tag === undefined) return true;
+          const name = tagByProject.get(thread.projectId);
+          return name !== undefined && thread.tags.includes(name);
+        })
+        .filter((thread) => input.onlyUntagged !== true || thread.tags.length === 0)
         .filter((thread) => input.onlyNeedingAttention !== true || needsAttention(thread))
         .filter((thread) => input.onlyCold !== true || thread.cold)
         // Settled threads are hidden by default: the user has ruled on them, so
@@ -2951,6 +2986,143 @@ const handlers = {
       }).map((choice) => ({ instanceId: choice.instanceId, model: choice.model }));
 
       return { accounts, selectableModels };
+    }),
+
+  list_project_tags: (input) =>
+    Effect.gen(function* () {
+      const { invocation, orchestratorProjectId, accessFor } = yield* requireOrchestrator();
+      const project = yield* resolveTargetProject(yield* loadActiveProjects(), input.projectTitle);
+      const threads = (yield* loadThreadSummaries({
+        environmentId: invocation.environmentId,
+        includeArchived: false,
+        accessFor,
+        orchestratorProjectId,
+        callerThreadId: invocation.threadId,
+      })).filter((thread) => thread.projectId === project.id);
+      return {
+        projectTitle: project.title,
+        vocabulary: approvedThreadTags(project.threadTags),
+        proposals: proposedThreadTags(project.threadTags),
+        untaggedConversations: threads.filter((thread) => thread.tags.length === 0).length,
+        totalConversations: threads.length,
+      };
+    }),
+
+  tag_threads: (input) =>
+    Effect.gen(function* () {
+      const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
+      const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
+      const orchestrationEngine = yield* OrchestrationEngineService;
+      const startup = yield* ServerRuntimeStartup;
+      const crypto = yield* Crypto.Crypto;
+      const active = yield* projectionSnapshotQuery
+        .getShellSnapshot()
+        .pipe(Effect.mapError(snapshotError("read the conversations")));
+      const archived = yield* projectionSnapshotQuery
+        .getArchivedShellSnapshot()
+        .pipe(Effect.mapError(snapshotError("read archived conversations")));
+      const threads = new Map(
+        [...active.threads, ...archived.threads].map((thread) => [thread.id, thread]),
+      );
+      const projects = new Map(
+        [...archived.projects, ...active.projects].map((project) => [project.id, project]),
+      );
+
+      const tagged: Array<{ threadId: ThreadId; tags: string[] }> = [];
+      const failed: Array<{ threadId: ThreadId; reason: string }> = [];
+      for (const { threadId, tags: names } of input.assignments) {
+        const fail = (reason: string) => failed.push({ threadId, reason });
+        const access = accessFor(threadId);
+        const thread = threads.get(threadId);
+        const project = thread && projects.get(thread.projectId);
+        if (access === "none") {
+          fail("Not shared with you.");
+          continue;
+        }
+        if (!thread || !project) {
+          fail("No such conversation.");
+          continue;
+        }
+        if (thread.projectId === orchestratorProjectId) {
+          fail("Orchestrator conversations are not tagged from here.");
+          continue;
+        }
+        // Filing is still a write to the conversation, so watching is not enough.
+        if (access !== "control") {
+          fail(`Read-only. ${raiseToControlHint(accessOverride)}`);
+          continue;
+        }
+        const { tags, unknown } = canonicalizeThreadTags(project.threadTags, names);
+        if (unknown.length > 0) {
+          fail(`Not approved tags in ${project.title}: ${unknown.join(", ")}.`);
+          continue;
+        }
+        if (tags.length === 0) {
+          fail("No tags given. Propose one with propose_tags if nothing fits.");
+          continue;
+        }
+        if (tags.length > THREAD_TAG_MAX_PER_THREAD) {
+          fail(`At most ${THREAD_TAG_MAX_PER_THREAD} tags per conversation.`);
+          continue;
+        }
+        const unchanged =
+          tags.length === thread.tags.length && tags.every((tag) => thread.tags.includes(tag));
+        if (!unchanged) {
+          const commandUuid = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
+          const error = yield* startup
+            .enqueueCommand(
+              orchestrationEngine.dispatch({
+                type: "thread.meta.update",
+                commandId: CommandId.make(`orchestrator-tags:${commandUuid}`),
+                threadId,
+                tags,
+              }),
+            )
+            .pipe(
+              Effect.as(null),
+              Effect.catch((cause) => Effect.succeed(snapshotError("tag it")(cause).message)),
+            );
+          if (error !== null) {
+            fail(error);
+            continue;
+          }
+        }
+        tagged.push({ threadId, tags });
+      }
+      return { tagged, failed };
+    }),
+
+  propose_tags: (input) =>
+    Effect.gen(function* () {
+      const { accessFor } = yield* requireOrchestrator();
+      const orchestrationEngine = yield* OrchestrationEngineService;
+      const startup = yield* ServerRuntimeStartup;
+      const crypto = yield* Crypto.Crypto;
+      const project = yield* resolveTargetProject(yield* loadActiveProjects(), input.projectTitle);
+      const proposals = [];
+      for (const tag of input.tags) {
+        const prepared = prepareThreadTagProposals(
+          project.threadTags,
+          [tag],
+          (tag.threadIds ?? []).filter((threadId) => accessFor(threadId) !== "none"),
+        );
+        if ("error" in prepared) {
+          return yield* new OrchestratorToolError({ message: prepared.error });
+        }
+        proposals.push(...prepared.proposals);
+      }
+      const commandUuid = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
+      yield* startup
+        .enqueueCommand(
+          orchestrationEngine.dispatch({
+            type: "project.meta.update",
+            commandId: CommandId.make(`orchestrator-tag-proposal:${commandUuid}`),
+            projectId: project.id,
+            appendThreadTags: proposals,
+          }),
+        )
+        .pipe(Effect.mapError(snapshotError("record the proposals")));
+      return { proposed: proposals.map((tag) => tag.name) };
     }),
 } satisfies Parameters<typeof OrchestratorToolkit.toLayer>[0];
 

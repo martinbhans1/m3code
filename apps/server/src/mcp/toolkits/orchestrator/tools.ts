@@ -107,6 +107,10 @@ export const OrchestratorThreadSummary = Schema.Struct({
    * Clears itself as soon as they send into the thread again.
    */
   done: Schema.Boolean,
+  /** What finished looks like here, as the user has it. Null when none is set. */
+  goal: Schema.NullOr(Schema.String),
+  /** Areas of the product, from the project's approved tags. */
+  tags: Schema.Array(Schema.String),
   /**
    * Nobody has ruled on this one and it has gone quiet: untouched for days,
    * not running, not blocking the user, and still carrying follow-ups its own
@@ -390,6 +394,18 @@ export const ListThreadsInput = Schema.Struct({
     Schema.Boolean.annotate({
       description:
         "Return only conversations that have gone cold: quiet for days, not running, not blocking on the user, not stamped done, and still holding follow-ups their own agent left open. This is the 'what am I losing track of?' filter, and it is the one that finds work nothing else reminds the user about.",
+    }),
+  ),
+  tag: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "Return only conversations carrying this tag. Aliases work: 'support' finds 'tickets'.",
+    }),
+  ),
+  onlyUntagged: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Return only conversations with no tags, for a tagging sweep. Combine with includeDone to cover the backlog.",
     }),
   ),
   includeDone: Schema.optional(
@@ -1180,6 +1196,81 @@ export const ReadPlanLimitsTool = Tool.make("read_plan_limits", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const OrchestratorTagEntry = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  aliases: Schema.optional(Schema.Array(Schema.String)),
+});
+
+const TagProjectTitle = Schema.String.annotate({
+  description: "Title of the project, or an unambiguous part of it.",
+});
+
+export const ListProjectTagsTool = Tool.make("list_project_tags", {
+  description:
+    "Read a project's approved tags, the proposals waiting for the user, and how many of the conversations you can see there are still untagged. Read it before tagging anything.",
+  parameters: Schema.Struct({ projectTitle: TagProjectTitle }),
+  success: Schema.Struct({
+    projectTitle: Schema.String,
+    vocabulary: Schema.Array(OrchestratorTagEntry),
+    proposals: Schema.Array(OrchestratorTagEntry),
+    untaggedConversations: Schema.Int,
+    totalConversations: Schema.Int,
+  }),
+  failure: OrchestratorToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Read a project's tags")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const TagThreadsTool = Tool.make("tag_threads", {
+  description:
+    "Set the tags on up to 50 conversations at once. Tags come from the project's approved list (see list_project_tags); aliases resolve to the tag they mean. Tag by area of the product, at most four each, replacing what the conversation has. A conversation that fits nothing stays untagged: propose a tag with propose_tags rather than forcing a wrong one.\n\nThis only files conversations; it never wakes them or sends anything. Each row succeeds or fails on its own, so check `failed`. When a title is not enough to be sure, read the conversation's opening messages with read_thread first.",
+  parameters: Schema.Struct({
+    assignments: Schema.Array(
+      Schema.Struct({ threadId: ThreadId, tags: Schema.Array(Schema.String) }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  }),
+  success: Schema.Struct({
+    tagged: Schema.Array(Schema.Struct({ threadId: ThreadId, tags: Schema.Array(Schema.String) })),
+    failed: Schema.Array(Schema.Struct({ threadId: ThreadId, reason: Schema.String })),
+  }),
+  failure: OrchestratorToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Tag conversations")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const ProposeTagsTool = Tool.make("propose_tags", {
+  description:
+    "Suggest tags for a project, with the conversations that need each. Nothing is created: proposals wait in the user's Manage tags window, and the listed conversations get the tag if it is approved. Propose an area only when several conversations need it and no approved tag covers it.",
+  parameters: Schema.Struct({
+    projectTitle: TagProjectTitle,
+    tags: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.String,
+        aliases: Schema.optional(Schema.Array(Schema.String)),
+        threadIds: Schema.optional(Schema.Array(ThreadId)),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  }),
+  success: Schema.Struct({ proposed: Schema.Array(Schema.String) }),
+  failure: OrchestratorToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Propose tags")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const OrchestratorToolkit = Toolkit.make(
   ListThreadsTool,
   SearchThreadsTool,
@@ -1193,4 +1284,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ResolveFollowupTool,
   ReadThreadChangesTool,
   ReadPlanLimitsTool,
+  ListProjectTagsTool,
+  TagThreadsTool,
+  ProposeTagsTool,
 );

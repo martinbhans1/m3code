@@ -223,6 +223,8 @@ it.effect(
         expect(sharedTools).toContain("resolve_followup");
         expect(sharedTools).toContain("rename_conversation");
         expect(sharedTools).toContain("html_render");
+        expect(sharedTools).toContain("list_tags");
+        expect(sharedTools).toContain("set_tags");
         for (const name of [
           "list_threads",
           "search_threads",
@@ -242,7 +244,9 @@ it.effect(
           "answer_thread_question",
           "create_thread",
           "list_pending",
+          "list_project_tags",
           "list_threads",
+          "propose_tags",
           "read_plan_limits",
           "read_thread",
           "read_thread_changes",
@@ -251,6 +255,7 @@ it.effect(
           "search_threads",
           "send_to_thread",
           "stop_thread",
+          "tag_threads",
         ]);
       }),
     ).pipe(
@@ -281,10 +286,7 @@ it.effect("answers a stream-opening GET with 405, not the web app's catch-all pa
       }).pipe(Layer.build);
       const httpClient = yield* HttpClient.HttpClient;
 
-      for (const path of [
-        McpSessionRegistry.MCP_PATH,
-        McpSessionRegistry.MCP_ORCHESTRATOR_PATH,
-      ]) {
+      for (const path of [McpSessionRegistry.MCP_PATH, McpSessionRegistry.MCP_ORCHESTRATOR_PATH]) {
         const response = yield* httpClient.get(path, {
           headers: {
             accept: "text/event-stream",

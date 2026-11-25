@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -5,7 +6,9 @@ import {
   findMatchingThreadTag,
   mergeThreadTagVocabularies,
   normalizeThreadTagName,
+  parseThreadTagList,
   planThreadTagEdit,
+  prepareThreadTagProposals,
   threadMatchesListFilter,
 } from "./threadTags.ts";
 
@@ -100,7 +103,11 @@ describe("planThreadTagEdit", () => {
     });
     if ("error" in plan) throw new Error(plan.error);
     expect(plan.mergedInto).toBeNull();
-    expect(plan.vocabulary.at(-1)).toEqual({ name: "help-desk", description: "Customer support" });
+    expect(plan.vocabulary.at(-1)).toEqual({
+      name: "help-desk",
+      description: "Customer support",
+      aliases: ["support"],
+    });
     expect(plan.threadTags.get(0)).toEqual(["help-desk", "activities"]);
   });
 
@@ -109,5 +116,63 @@ describe("planThreadTagEdit", () => {
     if ("error" in plan) throw new Error(plan.error);
     expect(plan.vocabulary.some((tag) => tag.name === "tickets")).toBe(false);
     expect([...plan.threadTags]).toEqual([[1, []]]);
+  });
+});
+
+describe("aliases and proposals", () => {
+  const asker = ThreadId.make("asker");
+  const tags = [{ name: "tickets", description: "Support tickets", aliases: ["support"] }];
+  const proposal = {
+    name: "voice",
+    description: "Calls",
+    proposed: true,
+    proposedFor: [asker],
+  };
+
+  it("resolves an alias, and refuses to propose one", () => {
+    expect(canonicalizeThreadTags(tags, ["Support"]).tags).toEqual(["tickets"]);
+    expect(
+      prepareThreadTagProposals(tags, [{ name: "support", description: "x" }], [asker]),
+    ).toHaveProperty("error");
+  });
+
+  it("does not let a proposal be used until approved, then tags who asked", () => {
+    const vocabulary = [...tags, proposal];
+    expect(canonicalizeThreadTags(vocabulary, ["voice"]).unknown).toEqual(["voice"]);
+    const plan = planThreadTagEdit(vocabulary, [{ id: asker, tags: ["tickets"] }], {
+      kind: "approve",
+      name: "voice",
+    });
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.vocabulary[1]).toEqual({ name: "voice", description: "Calls" });
+    expect(plan.threadTags.get(0)).toEqual(["tickets", "voice"]);
+  });
+
+  it("remembers a merged name, so it lands on the right tag next time", () => {
+    const plan = planThreadTagEdit([...tags, proposal], [{ id: asker, tags: [] }], {
+      kind: "rename",
+      from: "voice",
+      to: "tickets",
+    });
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.vocabulary).toEqual([{ ...tags[0], aliases: ["support", "voice"] }]);
+    expect(plan.threadTags.get(0)).toEqual(["tickets"]);
+  });
+
+  it("adds a pasted list, updating existing tags and approving listed proposals", () => {
+    const parsed = parseThreadTagList(
+      "# Tags\n- **tickets**: Customer cases (also: support, helpdesk)\n2. Voice: Calls\nnonsense",
+    );
+    expect(parsed.invalid).toEqual(["nonsense"]);
+    const plan = planThreadTagEdit([...tags, proposal], [{ id: asker, tags: [] }], {
+      kind: "add",
+      tags: parsed.tags,
+    });
+    if ("error" in plan) throw new Error(plan.error);
+    expect(plan.vocabulary).toEqual([
+      { name: "tickets", description: "Customer cases", aliases: ["support", "helpdesk"] },
+      { name: "voice", description: "Calls", aliases: [] },
+    ]);
+    expect(plan.threadTags.get(0)).toEqual(["voice"]);
   });
 });

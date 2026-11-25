@@ -6,9 +6,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  approvedThreadTags,
   canonicalizeThreadTags,
-  findMatchingThreadTag,
-  normalizeThreadTagName,
+  prepareThreadTagProposals,
+  proposedThreadTags,
   THREAD_GOAL_MAX_LENGTH,
   THREAD_TAG_MAX_PER_THREAD,
 } from "@t3tools/shared/threadTags";
@@ -384,7 +385,11 @@ const handlers = {
       const invocation = yield* McpInvocationContext.McpInvocationContext;
       const shell = yield* readThreadShell(invocation.threadId);
       const project = yield* readProjectShell(shell.projectId);
-      return { vocabulary: project.threadTags, threadTags: shell.tags };
+      return {
+        vocabulary: approvedThreadTags(project.threadTags),
+        proposals: proposedThreadTags(project.threadTags),
+        threadTags: shell.tags,
+      };
     }),
 
   set_tags: (input) =>
@@ -394,47 +399,29 @@ const handlers = {
 
       const shell = yield* readThreadShell(invocation.threadId);
       const project = yield* readProjectShell(shell.projectId);
+      const approved = approvedThreadTags(project.threadTags);
       const vocabularyLine =
-        project.threadTags.length === 0
-          ? "The vocabulary is empty, so every tag has to be created in newTags."
-          : `Existing tags: ${project.threadTags.map((tag) => tag.name).join(", ")}.`;
+        approved.length === 0
+          ? "The user has not approved any tags yet, so you can only propose one in proposeTags."
+          : `Approved tags: ${approved.map((tag) => tag.name).join(", ")}.`;
 
-      // New entries must not be a spelling variant of the vocabulary or of
-      // each other, and must say what belongs under them.
-      const vocabulary = [...project.threadTags];
-      const created: string[] = [];
-      for (const entry of input.newTags ?? []) {
-        const name = normalizeThreadTagName(entry.name);
-        const description = entry.description.trim();
-        if (name.length === 0) {
-          return yield* new FollowupToolError({
-            message: `"${entry.name}" is not a usable tag name. Use a short lower-case name for the product area.`,
-          });
-        }
-        const existing = findMatchingThreadTag(vocabulary, name);
-        if (existing) {
-          return yield* new FollowupToolError({
-            message: `"${entry.name}" is a variant of the existing tag "${existing.name}" (${existing.description || "no description"}). Use "${existing.name}" instead of creating a new one.`,
-          });
-        }
-        if (description.length === 0) {
-          return yield* new FollowupToolError({
-            message: `The new tag "${name}" needs a description: one line on what belongs under it, so the next agent reuses it.`,
-          });
-        }
-        vocabulary.push({ name, description });
-        created.push(name);
+      const prepared = prepareThreadTagProposals(project.threadTags, input.proposeTags ?? [], [
+        invocation.threadId,
+      ]);
+      if ("error" in prepared) {
+        return yield* new FollowupToolError({ message: prepared.error });
       }
+      const { proposals } = prepared;
 
-      const { tags, unknown } = canonicalizeThreadTags(vocabulary, input.tags);
+      const { tags, unknown } = canonicalizeThreadTags(project.threadTags, input.tags);
       if (unknown.length > 0) {
         return yield* new FollowupToolError({
-          message: `Not in this project's vocabulary: ${unknown.join(", ")}. ${vocabularyLine} Reuse one of those, or create the tag in newTags with a description if nothing covers the area.`,
+          message: `Not an approved tag in this project: ${unknown.join(", ")}. ${vocabularyLine} Use one of those, or propose the tag in proposeTags if nothing fits.`,
         });
       }
-      if (tags.length === 0) {
+      if (tags.length === 0 && proposals.length === 0) {
         return yield* new FollowupToolError({
-          message: `Pass at least one tag. ${vocabularyLine}`,
+          message: `Pass at least one tag, or propose one. ${vocabularyLine}`,
         });
       }
       if (tags.length > THREAD_TAG_MAX_PER_THREAD) {
@@ -442,20 +429,14 @@ const handlers = {
           message: `At most ${THREAD_TAG_MAX_PER_THREAD} tags per conversation. Work that spans the app gets the broad tag for it rather than one tag per page.`,
         });
       }
-      const unusedNew = created.filter((name) => !tags.includes(name));
-      if (unusedNew.length > 0) {
-        return yield* new FollowupToolError({
-          message: `You created ${unusedNew.join(", ")} but did not tag this conversation with it. Only create tags you are using.`,
-        });
-      }
 
-      if (created.length > 0) {
+      if (proposals.length > 0) {
         const projectCommandUuid = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
-        yield* dispatchCommand("add the new tags to the project", {
+        yield* dispatchCommand("record the proposed tags", {
           type: "project.meta.update",
-          commandId: CommandId.make(`tag-vocabulary:${projectCommandUuid}`),
+          commandId: CommandId.make(`tag-proposal:${projectCommandUuid}`),
           projectId: shell.projectId,
-          appendThreadTags: vocabulary.filter((tag) => created.includes(tag.name)),
+          appendThreadTags: proposals,
         });
       }
 
@@ -470,7 +451,7 @@ const handlers = {
           tags,
         });
       }
-      return { tags, created };
+      return { tags, proposed: proposals.map((tag) => tag.name) };
     }),
 } satisfies Parameters<typeof FollowupToolkit.toLayer>[0];
 

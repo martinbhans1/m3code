@@ -277,11 +277,16 @@ export const SetGoalTool = Tool.make("set_goal", {
 const ThreadTagEntry = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
+  aliases: Schema.optional(
+    Schema.Array(Schema.String).annotate({
+      description: "Other names for the same area. Any of them resolves to `name`.",
+    }),
+  ),
 });
 
 export const ListTagsTool = Tool.make("list_tags", {
   description:
-    "Read this project's tag vocabulary — every tag a conversation here may carry, with what belongs under each — and the tags this conversation already has. Always read it before set_tags.",
+    "Read this project's approved tags — every tag a conversation here may carry, what belongs under each, and the other names it answers to — plus proposals still waiting for the user, and the tags this conversation already has. Always read it before set_tags.",
   // No `parameters` on purpose. `Schema.Struct({})` renders as
   // `{anyOf: [{type: "object"}, {type: "array"}]}`, which MCP clients reject
   // because a tool's input schema must be `type: "object"` — and the Claude
@@ -289,6 +294,8 @@ export const ListTagsTool = Tool.make("list_tags", {
   // Omitting it renders `{type: "object", additionalProperties: false}`.
   success: Schema.Struct({
     vocabulary: Schema.Array(ThreadTagEntry),
+    /** Suggested by agents, not usable until the user approves them. */
+    proposals: Schema.Array(ThreadTagEntry),
     threadTags: Schema.Array(Schema.String),
   }),
   failure: FollowupToolError,
@@ -303,28 +310,26 @@ export const ListTagsTool = Tool.make("list_tags", {
 export const SetTagsInput = Schema.Struct({
   tags: Schema.Array(Schema.String).annotate({
     description:
-      "The full set of tags this conversation should carry, replacing what it has: names from the vocabulary list_tags returned, plus any you are creating in newTags. One to four.",
+      "The full set of approved tags this conversation should carry, replacing what it has. Up to four names from list_tags. May be empty only when you are proposing a tag because nothing fits.",
   }),
-  newTags: Schema.optional(
+  proposeTags: Schema.optional(
     Schema.Array(ThreadTagEntry).annotate({
       description:
-        "Tags to add to the project vocabulary, only when no existing tag covers the area. name: short, lower-case, named after the product area as the user would call it ('tickets', 'opportunity-detail', 'imports'). description: one line on what belongs under it, so the next agent reuses it instead of inventing a synonym.",
+        "Tags to suggest to the user, only when no approved tag covers the area even loosely. name: short, lower-case, the product area as the user would call it. description: one line on what belongs under it. The user decides; if they approve, this conversation gets the tag automatically.",
     }),
   ),
 });
 
-// Tags only work if one area of the product has exactly one name. The tool
-// refuses a name that is not in the vocabulary, and refuses a new tag that is
-// only a spelling variant of an existing one, so an agent cannot quietly split
-// "tickets" into "ticket" and "tickets-page". Synonyms it cannot catch, the
-// descriptions and the user's merge in settings do.
+// Tags only work if one area of the product has exactly one name, so the list
+// is the user's. An agent picks from it; what it cannot place it proposes, and
+// the conversation waits untagged rather than under an invented name.
 export const SetTagsTool = Tool.make("set_tags", {
   description:
-    "Tag this conversation with the areas of the product it works on, so the user can filter their conversations by area later and find this one again.\n\nRules:\n- Call list_tags first and reuse an existing tag whenever one fits, even loosely. Two names for one area makes both useless.\n- Tag by the area of the product or codebase touched — a page, a feature, a subsystem — not by the kind of work ('bugfix', 'refactor') or by status.\n- Create a new tag only when nothing in the vocabulary covers the area, and give it a description.\n- One to four tags. Work that spans the whole app gets the broad tag for it rather than a tag per page.\n\nCall it once the subject of the conversation is clear, usually in your first turn, and again only when the work moves into an area the tags do not cover.",
+    "Tag this conversation with the areas of the product it works on, so the user can filter their conversations by area later and find this one again.\n\nRules:\n- Call list_tags first. Only approved tags can be used; their aliases work too.\n- Tag by the area of the product or codebase touched — a page, a feature, a subsystem — not by the kind of work ('bugfix', 'refactor') or by status.\n- At most four tags. Work that spans the whole app gets the broad tag for it rather than a tag per page.\n- You cannot create tags. If nothing fits even loosely, propose one in proposeTags and leave the conversation untagged; do not force a wrong tag.\n\nCall it once the subject of the conversation is clear, usually in your first turn, and again only when the work moves into an area the tags do not cover.",
   parameters: SetTagsInput,
   success: Schema.Struct({
     tags: Schema.Array(Schema.String),
-    created: Schema.Array(Schema.String),
+    proposed: Schema.Array(Schema.String),
   }),
   failure: FollowupToolError,
   dependencies,
