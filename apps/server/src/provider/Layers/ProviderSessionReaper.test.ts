@@ -52,6 +52,8 @@ async function waitFor(
   return poll();
 }
 
+const runtimeNow = () => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 const drainFibers = Effect.forEach(Array.from({ length: 10 }), () => Effect.yieldNow, {
   discard: true,
 });
@@ -288,7 +290,7 @@ describe("ProviderSessionReaper", () => {
     },
   ])("$name", async ({ tasks, quietMs, reaped }) => {
     const threadId = ThreadId.make("thread-reaper-background");
-    const nowMs = Date.now();
+    const nowMs = runtimeNow();
     const iso = (agoMs: number) => DateTime.formatIso(DateTime.makeUnsafe(nowMs - agoMs));
     const readModel = makeReadModel([
       {
@@ -349,7 +351,7 @@ describe("ProviderSessionReaper", () => {
     },
   ])("$name", async ({ live, agoMs, settled }) => {
     const threadId = ThreadId.make("thread-reaper-abandoned");
-    const ago = DateTime.formatIso(DateTime.makeUnsafe(Date.now() - agoMs));
+    const ago = DateTime.formatIso(DateTime.makeUnsafe(runtimeNow() - agoMs));
     const readModel = makeReadModel([
       {
         id: threadId,
@@ -401,7 +403,7 @@ describe("ProviderSessionReaper", () => {
   it("keeps helpers alive and goes on sweeping when sessions cannot be listed", async () => {
     const busy = ThreadId.make("thread-reaper-busy");
     const idle = ThreadId.make("thread-reaper-idle");
-    const ago = DateTime.formatIso(DateTime.makeUnsafe(Date.now() - 60_000));
+    const ago = DateTime.formatIso(DateTime.makeUnsafe(runtimeNow() - 60_000));
     const readModel = makeReadModel(
       [busy, idle].map((id) => ({
         id,
