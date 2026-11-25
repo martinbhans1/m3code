@@ -1,3 +1,4 @@
+import { approvedThreadTags } from "@t3tools/shared/threadTags";
 import { Stack, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Text as RNText, View } from "react-native";
@@ -38,12 +39,12 @@ export default function HomeRouteScreen() {
   const taggedProjects = useMemo(
     () =>
       projects
-        .filter((project) => project.threadTags.length > 0)
         .map((project) => ({
           key: scopedProjectKey(project.environmentId, project.id),
           title: project.title,
-          tags: project.threadTags,
-        })),
+          tags: approvedThreadTags(project.threadTags),
+        }))
+        .filter((project) => project.tags.length > 0),
     [projects],
   );
   const hasTagSelection = Object.values(selectedTagsByProject).some((tags) => tags.length > 0);

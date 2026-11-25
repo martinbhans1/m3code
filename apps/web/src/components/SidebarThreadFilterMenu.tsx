@@ -1,3 +1,4 @@
+import { approvedThreadTags, proposedThreadTags } from "@t3tools/shared/threadTags";
 import { ListFilterIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -37,7 +38,13 @@ export function SidebarThreadFilterMenu({
   const clearTags = useSidebarThreadFilterStore((state) => state.clearTags);
   const activeCount = countActiveSidebarFilters({ hideCompleted, selectedTagsByProject });
   const hasTagSelection = Object.values(selectedTagsByProject).some((tags) => tags.length > 0);
-  const taggedProjects = projects.filter((project) => project.vocabulary.length > 0);
+  const taggedProjects = projects
+    .map((project) => ({ ...project, vocabulary: approvedThreadTags(project.vocabulary) }))
+    .filter((project) => project.vocabulary.length > 0);
+  const proposalCount = projects.reduce(
+    (total, project) => total + proposedThreadTags(project.vocabulary).length,
+    0,
+  );
   const [managerOpen, setManagerOpen] = useState(false);
 
   return (
@@ -104,20 +111,21 @@ export function SidebarThreadFilterMenu({
           })}
           {taggedProjects.length === 0 ? (
             <div className="px-2 pt-1 pb-2 text-muted-foreground/70 text-xs">
-              No tags yet. Agents tag conversations as they work.
+              No tags yet. Add your list under Manage tags.
             </div>
           ) : null}
-          {hasTagSelection || taggedProjects.length > 0 ? <MenuSeparator /> : null}
+          <MenuSeparator />
           {hasTagSelection ? (
             <MenuItem className="sm:text-xs" onClick={clearTags}>
               Clear tag filters
             </MenuItem>
           ) : null}
-          {taggedProjects.length > 0 ? (
-            <MenuItem className="sm:text-xs" onClick={() => setManagerOpen(true)}>
-              Manage tags…
-            </MenuItem>
-          ) : null}
+          <MenuItem className="sm:text-xs" onClick={() => setManagerOpen(true)}>
+            Manage tags…
+            {proposalCount > 0 ? (
+              <span className="ms-auto text-muted-foreground">{proposalCount} proposed</span>
+            ) : null}
+          </MenuItem>
         </MenuPopup>
       </Menu>
       <ThreadTagManagerDialog

@@ -122,7 +122,7 @@ describe("Manage tags", () => {
       expect.objectContaining({
         type: "project.meta.update",
         projectId,
-        threadTags: [{ name: "tickets", description: "Support tickets" }],
+        threadTags: [{ name: "tickets", description: "Support tickets", aliases: ["support"] }],
       }),
       expect.objectContaining({
         type: "thread.meta.update",
@@ -130,5 +130,43 @@ describe("Manage tags", () => {
         tags: ["tickets"],
       }),
     ]);
+  });
+
+  it("keeps proposals out of the filter until approved, then tags who asked", async () => {
+    const waiting = ThreadId.make("t-3");
+    const project: SidebarThreadFilterProject = {
+      ...synonymProject,
+      vocabulary: [{ name: "voice", description: "Calls", proposed: true, proposedFor: [waiting] }],
+      threads: [{ environmentId, id: waiting, tags: [] }],
+      tagCounts: new Map(),
+    };
+    await render(<SidebarThreadFilterMenu projects={[project]} />);
+    await page.getByTestId("sidebar-thread-filter-trigger").click();
+    expect(page.getByRole("menuitemcheckbox", { name: /voice/ }).elements()).toHaveLength(0);
+    await page.getByRole("menuitem", { name: /Manage tags.*1 proposed/ }).click();
+    await page.getByRole("button", { name: "Approve tag voice" }).click();
+    await expect.poll(() => dispatched.length).toBe(2);
+    expect(dispatched).toEqual([
+      expect.objectContaining({ threadTags: [{ name: "voice", description: "Calls" }] }),
+      expect.objectContaining({ threadId: waiting, tags: ["voice"] }),
+    ]);
+  });
+
+  it("adds a pasted list to a project that has no tags yet", async () => {
+    const project = { ...synonymProject, vocabulary: [], threads: [], tagCounts: new Map() };
+    await render(<SidebarThreadFilterMenu projects={[project]} />);
+    await page.getByTestId("sidebar-thread-filter-trigger").click();
+    await page.getByRole("menuitem", { name: "Manage tags…" }).click();
+    await page
+      .getByRole("textbox", { name: "Tags to add" })
+      .fill("# My tags\ntickets: Support requests (also: support, saker)");
+    await page.getByRole("button", { name: "Add to Deal Journey" }).click();
+    await expect.poll(() => dispatched.length).toBe(1);
+    expect(dispatched[0]).toMatchObject({
+      type: "project.meta.update",
+      threadTags: [
+        { name: "tickets", description: "Support requests", aliases: ["support", "saker"] },
+      ],
+    });
   });
 });

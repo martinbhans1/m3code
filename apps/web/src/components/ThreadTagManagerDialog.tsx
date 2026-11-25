@@ -1,10 +1,13 @@
 import type { ProjectThreadTag, ScopedProjectRef } from "@t3tools/contracts";
 import {
+  approvedThreadTags,
   normalizeThreadTagName,
+  parseThreadTagList,
   planThreadTagEdit,
+  proposedThreadTags,
   type ThreadTagEdit,
 } from "@t3tools/shared/threadTags";
-import { Trash2Icon } from "lucide-react";
+import { CheckIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { readEnvironmentApi } from "../environmentApi";
@@ -21,6 +24,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { toastManager } from "./ui/toast";
 
 export interface ThreadTagManagerProject {
@@ -34,10 +38,9 @@ export interface ThreadTagManagerProject {
 }
 
 /**
- * Where the user fixes tag drift: rename a tag, fold a synonym into the tag it
- * duplicates (rename it to the existing name), sharpen a description so agents
- * pick the right one, or delete a tag. Every conversation carrying the tag
- * follows the change.
+ * Where the user owns the tag list: add tags, rule on the ones agents proposed,
+ * rename or merge (rename onto an existing name), and list the other names each
+ * tag answers to. Every conversation carrying a tag follows the change.
  */
 export function ThreadTagManagerDialog({
   open,
@@ -51,15 +54,16 @@ export function ThreadTagManagerDialog({
   const taggedProjects = projects.filter((project) => project.vocabulary.length > 0);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-3xl">
         <DialogHeader className="gap-1.5 pe-10">
           <DialogTitle>Tags</DialogTitle>
           <DialogDescription className="text-xs">
-            Rename a tag onto an existing name to merge the two. Descriptions are what agents read
-            when picking a tag.
+            Agents can only use tags listed here. Rename a tag onto an existing name to merge the
+            two; the old name is kept as another name for it.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="max-h-[65vh] space-y-5 overflow-y-auto">
+          <AddThreadTags projects={projects} />
           {taggedProjects.length === 0 ? (
             <p className="text-muted-foreground text-sm">No tags yet.</p>
           ) : (
@@ -70,7 +74,10 @@ export function ThreadTagManagerDialog({
                     {project.displayName}
                   </h3>
                 ) : null}
-                {project.vocabulary.map((tag) => (
+                {proposedThreadTags(project.vocabulary).map((tag) => (
+                  <ThreadTagProposalRow key={tag.name} project={project} tag={tag} />
+                ))}
+                {approvedThreadTags(project.vocabulary).map((tag) => (
                   <ThreadTagRow key={tag.name} project={project} tag={tag} />
                 ))}
               </section>
@@ -79,6 +86,120 @@ export function ThreadTagManagerDialog({
         </DialogPanel>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function AddThreadTags({ projects }: { projects: readonly ThreadTagManagerProject[] }) {
+  // Until told otherwise, the project with the most conversations: that is the
+  // one that needs filing.
+  const busiest = projects.toSorted((a, b) => b.threads.length - a.threads.length)[0];
+  const [projectKey, setProjectKey] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const project = projects.find((entry) => entry.projectKey === projectKey) ?? busiest;
+  if (!project) return null;
+
+  const add = async () => {
+    const { tags, invalid } = parseThreadTagList(text);
+    if (invalid.length > 0) {
+      toastManager.add({
+        type: "error",
+        title: "Some lines are not tags",
+        description: `Write each as "name: description". Check: ${invalid.slice(0, 3).join(" / ")}`,
+      });
+      return;
+    }
+    if (tags.length === 0) return;
+    if (await applyThreadTagEdit(project, { kind: "add", tags })) setText("");
+  };
+
+  return (
+    <details open={project.vocabulary.length === 0} className="space-y-2">
+      <summary className="cursor-pointer font-medium text-xs">Add tags</summary>
+      <Textarea
+        aria-label="Tags to add"
+        className="max-h-60 text-xs"
+        rows={4}
+        value={text}
+        placeholder={"tickets: Support requests and SLA (also: support, helpdesk)"}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div className="flex items-center justify-between gap-2">
+        <select
+          aria-label="Project to add tags to"
+          className="rounded-md border bg-background px-2 py-1 text-xs"
+          value={project.projectKey}
+          onChange={(event) => setProjectKey(event.target.value)}
+        >
+          {projects.map((entry) => (
+            <option key={entry.projectKey} value={entry.projectKey}>
+              {entry.displayName}
+            </option>
+          ))}
+        </select>
+        <Button size="sm" disabled={text.trim().length === 0} onClick={() => void add()}>
+          Add to {project.displayName}
+        </Button>
+      </div>
+    </details>
+  );
+}
+
+function ThreadTagProposalRow({
+  project,
+  tag,
+}: {
+  project: ThreadTagManagerProject;
+  tag: ProjectThreadTag;
+}) {
+  const waiting = tag.proposedFor?.length ?? 0;
+  return (
+    <div className="flex items-center gap-2 rounded-md bg-accent/50 px-2 py-1 text-xs">
+      <span className="shrink-0 text-muted-foreground">Proposed</span>
+      <span className="shrink-0 font-medium">{tag.name}</span>
+      <span className="min-w-0 flex-1 truncate text-muted-foreground" title={tag.description}>
+        {tag.description}
+      </span>
+      {waiting > 0 ? (
+        <span className="shrink-0 text-muted-foreground tabular-nums">{waiting} waiting</span>
+      ) : null}
+      <Button
+        aria-label={`Approve tag ${tag.name}`}
+        size="icon-xs"
+        variant="ghost"
+        onClick={() => void applyThreadTagEdit(project, { kind: "approve", name: tag.name })}
+      >
+        <CheckIcon />
+      </Button>
+      <select
+        aria-label={`Merge ${tag.name} into an existing tag`}
+        className="w-24 rounded-md border bg-background px-1 py-0.5"
+        value=""
+        onChange={(event) => {
+          void applyThreadTagEdit(project, {
+            kind: "rename",
+            from: tag.name,
+            to: event.target.value,
+          });
+        }}
+      >
+        <option value="" disabled>
+          Same as…
+        </option>
+        {approvedThreadTags(project.vocabulary).map((entry) => (
+          <option key={entry.name} value={entry.name}>
+            {entry.name}
+          </option>
+        ))}
+      </select>
+      <Button
+        aria-label={`Reject tag ${tag.name}`}
+        size="icon-xs"
+        variant="ghost"
+        onClick={() => void applyThreadTagEdit(project, { kind: "delete", name: tag.name })}
+      >
+        <XIcon />
+      </Button>
+    </div>
   );
 }
 
@@ -91,6 +212,9 @@ function ThreadTagRow({
 }) {
   const [name, setName] = useState(tag.name);
   const [description, setDescription] = useState(tag.description);
+  const savedAliases = (tag.aliases ?? []).join(", ");
+  const [aliases, setAliases] = useState(savedAliases);
+  const [editingAliases, setEditingAliases] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [editingDescription, setEditingDescription] = useState(false);
   const count = project.threads.filter((thread) => thread.tags.includes(tag.name)).length;
@@ -103,6 +227,9 @@ function ThreadTagRow({
   useEffect(() => {
     if (!editingDescription) setDescription(tag.description);
   }, [editingDescription, tag.description]);
+  useEffect(() => {
+    if (!editingAliases) setAliases(savedAliases);
+  }, [editingAliases, savedAliases]);
 
   const commitName = () => {
     setEditingName(false);
@@ -121,8 +248,18 @@ function ThreadTagRow({
     void applyThreadTagEdit(project, { kind: "describe", name: tag.name, description });
   };
 
+  const commitAliases = () => {
+    setEditingAliases(false);
+    if (aliases.trim() === savedAliases) return;
+    void applyThreadTagEdit(project, {
+      kind: "alias",
+      name: tag.name,
+      aliases: aliases.split(","),
+    });
+  };
+
   return (
-    <div className="grid grid-cols-[9rem_1fr_auto_auto] items-center gap-2 py-1">
+    <div className="grid grid-cols-[9rem_1fr_12rem_auto_auto] items-center gap-2 py-1">
       <Input
         aria-label={`Name of tag ${tag.name}`}
         size="sm"
@@ -142,6 +279,18 @@ function ThreadTagRow({
         onFocus={() => setEditingDescription(true)}
         onChange={(event) => setDescription(event.target.value)}
         onBlur={commitDescription}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+      <Input
+        aria-label={`Other names for tag ${tag.name}`}
+        size="sm"
+        value={aliases}
+        placeholder="Other names"
+        onFocus={() => setEditingAliases(true)}
+        onChange={(event) => setAliases(event.target.value)}
+        onBlur={commitAliases}
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
         }}
@@ -203,7 +352,7 @@ async function applyThreadTagEdit(
     }
     // A filter on the old name would otherwise leave the list empty with no
     // checkbox left to untick.
-    if (edit.kind !== "describe") {
+    if (edit.kind === "rename" || edit.kind === "delete") {
       const from = edit.kind === "rename" ? edit.from : edit.name;
       const to =
         edit.kind === "rename" ? (plan.mergedInto ?? normalizeThreadTagName(edit.to)) : null;
