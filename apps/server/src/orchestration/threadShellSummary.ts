@@ -32,7 +32,7 @@ import type { ProjectionThreadProposedPlan } from "../persistence/Services/Proje
  */
 const SUBAGENT_TASK_TYPES: ReadonlySet<string> = new Set(["local_agent", "local_workflow"]);
 
-const SUBAGENT_ACTIVITY_KINDS = ["task.started", "task.completed"] as const;
+export const SUBAGENT_ACTIVITY_KINDS = ["task.started", "task.completed"] as const;
 
 const USER_INPUT_ACTIVITY_KINDS = [
   "user-input.requested",
@@ -224,14 +224,14 @@ export function derivePendingUserInputCountFromActivities(
 }
 
 /**
- * Subagents started and not yet reported back. A completion matches its start
- * by task id whatever order the two arrive in, so a completion that lands
- * first (or a start replayed late) cannot leave a phantom running.
+ * Background work started and not yet ended, oldest first. A completion matches
+ * its start by task id whatever order the two arrive in, so a completion that
+ * lands first (or a start replayed late) cannot leave a phantom running.
  */
-export function deriveRunningSubagentCountFromActivities(
-  activities: ReadonlyArray<ProjectionThreadActivity>,
-): number {
-  const startedTaskIds = new Set<string>();
+export function deriveOpenTasksFromActivities(
+  activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
+): ReadonlyArray<{ readonly taskId: string; readonly taskType: string | null }> {
+  const started = new Map<string, string | null>();
   const completedTaskIds = new Set<string>();
   for (const activity of activities) {
     if (activity.kind !== "task.started" && activity.kind !== "task.completed") {
@@ -249,19 +249,20 @@ export function deriveRunningSubagentCountFromActivities(
       completedTaskIds.add(taskId);
       continue;
     }
-    const taskType = typeof payload?.taskType === "string" ? payload.taskType : null;
-    if (taskType !== null && SUBAGENT_TASK_TYPES.has(taskType)) {
-      startedTaskIds.add(taskId);
-    }
+    started.set(taskId, typeof payload?.taskType === "string" ? payload.taskType : null);
   }
+  return [...started]
+    .filter(([taskId]) => !completedTaskIds.has(taskId))
+    .map(([taskId, taskType]) => ({ taskId, taskType }));
+}
 
-  let running = 0;
-  for (const taskId of startedTaskIds) {
-    if (!completedTaskIds.has(taskId)) {
-      running += 1;
-    }
-  }
-  return running;
+/** Subagents started and not yet reported back. */
+export function deriveRunningSubagentCountFromActivities(
+  activities: ReadonlyArray<ProjectionThreadActivity>,
+): number {
+  return deriveOpenTasksFromActivities(activities).filter(
+    ({ taskType }) => taskType !== null && SUBAGENT_TASK_TYPES.has(taskType),
+  ).length;
 }
 
 /**

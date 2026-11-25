@@ -5,6 +5,7 @@ import {
   type AssistantDeliveryMode,
   buildFollowupActivity,
   CommandId,
+  EventId,
   MessageId,
   type OrchestrationEvent,
   type OrchestrationMessage,
@@ -51,6 +52,7 @@ import {
 } from "../Services/ProviderRuntimeIngestion.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadLiveThoughts } from "./ThreadLiveThoughts.ts";
+import { deriveOpenTasksFromActivities, SUBAGENT_ACTIVITY_KINDS } from "../threadShellSummary.ts";
 import { sanitizeToolActivityData } from "../toolActivityPayload.ts";
 
 const providerTurnKey = (threadId: ThreadId, turnId: TurnId) => `${threadId}:${turnId}`;
@@ -1788,6 +1790,44 @@ const make = Effect.gen(function* () {
             });
           }
         }
+      }
+
+      // Background work lives inside the provider process. One that has gone,
+      // or a new one starting in its place, means whatever the old one still
+      // had open will never report; left open it reads as running forever.
+      if (event.type === "session.exited" || event.type === "session.started") {
+        const openTasks = deriveOpenTasksFromActivities(
+          yield* projectionSnapshotQuery.listThreadActivitiesByKinds(
+            thread.id,
+            SUBAGENT_ACTIVITY_KINDS,
+          ),
+        );
+        yield* Effect.forEach(openTasks, ({ taskId, taskType }) =>
+          providerCommandId(event, "thread-task-session-ended").pipe(
+            Effect.flatMap((commandId) =>
+              orchestrationEngine.dispatch({
+                type: "thread.activity.append",
+                commandId,
+                threadId: thread.id,
+                activity: {
+                  id: EventId.make(`${event.eventId}:task-ended:${taskId}`),
+                  createdAt: now,
+                  tone: "info",
+                  kind: "task.completed",
+                  summary: "Task stopped",
+                  payload: {
+                    taskId,
+                    ...(taskType ? { taskType } : {}),
+                    status: "stopped",
+                    endedBy: "session",
+                  },
+                  turnId: null,
+                },
+                createdAt: now,
+              }),
+            ),
+          ),
+        );
       }
 
       const activities = runtimeEventToActivities(event);

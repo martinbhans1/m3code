@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   ApprovalRequestId,
   EventId,
@@ -47,6 +47,9 @@ export const ProviderSession = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   lastError: Schema.optional(TrimmedNonEmptyString),
+  // Subagents and background commands the provider process still has running.
+  // They outlive the turn that started them and die with the session.
+  pendingBackgroundTaskCount: Schema.optional(NonNegativeInt),
 });
 export type ProviderSession = typeof ProviderSession.Type;
 

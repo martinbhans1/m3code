@@ -15,10 +15,17 @@ import {
 import { ProviderService } from "../Services/ProviderService.ts";
 
 const DEFAULT_INACTIVITY_THRESHOLD_MS = 30 * 60 * 1000;
+/**
+ * How long a session with background work still open may go without a single
+ * event before it is reaped anyway. Long, because a CI watch or a slow build
+ * says nothing until it ends; finite, because a forgotten dev server never does.
+ */
+const DEFAULT_BACKGROUND_WORK_THRESHOLD_MS = 4 * 60 * 60 * 1000;
 const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 export interface ProviderSessionReaperLiveOptions {
   readonly inactivityThresholdMs?: number;
+  readonly backgroundWorkThresholdMs?: number;
   readonly sweepIntervalMs?: number;
 }
 
@@ -32,12 +39,34 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
       1,
       options?.inactivityThresholdMs ?? DEFAULT_INACTIVITY_THRESHOLD_MS,
     );
+    const backgroundWorkThresholdMs = Math.max(
+      inactivityThresholdMs,
+      options?.backgroundWorkThresholdMs ?? DEFAULT_BACKGROUND_WORK_THRESHOLD_MS,
+    );
     const sweepIntervalMs = Math.max(1, options?.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
 
     const sweep = Effect.gen(function* () {
       const bindings = yield* directory.listBindings();
       const now = yield* Clock.currentTimeMillis;
       let reapedCount = 0;
+
+      // What the live provider processes say, not the projection: after a
+      // crash the projection can list helpers that no longer exist.
+      const readPendingTaskCounts = yield* Effect.cached(
+        providerService
+          .listSessions()
+          .pipe(
+            Effect.map(
+              (sessions) =>
+                new Map(
+                  sessions.map((session) => [
+                    session.threadId,
+                    session.pendingBackgroundTaskCount ?? 0,
+                  ]),
+                ),
+            ),
+          ),
+      );
 
       for (const binding of bindings) {
         if (binding.status === "stopped") {
@@ -76,6 +105,26 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
             idleDurationMs,
           });
           continue;
+        }
+
+        // `lastSeenAt` only moves when the user sends something. A turn the
+        // agent started itself, when a helper reported back, counts as well.
+        const sessionUpdatedMs = Date.parse(thread?.session?.updatedAt ?? "");
+        if (now - sessionUpdatedMs < inactivityThresholdMs) {
+          continue;
+        }
+
+        const pendingTaskCount = (yield* readPendingTaskCounts).get(binding.threadId) ?? 0;
+        if (pendingTaskCount > 0) {
+          const lastEventMs = Math.max(lastSeenMs, Date.parse(thread?.updatedAt ?? "") || 0);
+          if (now - lastEventMs < backgroundWorkThresholdMs) {
+            yield* Effect.logDebug("provider.session.reaper.skipped-background-work", {
+              threadId: binding.threadId,
+              pendingTaskCount,
+              idleDurationMs,
+            });
+            continue;
+          }
         }
 
         const reaped = yield* providerService.stopSession({ threadId: binding.threadId }).pipe(

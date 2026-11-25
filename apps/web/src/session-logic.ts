@@ -18,6 +18,7 @@ import {
   type TurnId,
 } from "@t3tools/contracts";
 
+import { isSessionEndedTask } from "./backgroundWork";
 import type {
   ChatMessage,
   ProposedPlan,
@@ -828,6 +829,8 @@ export function deriveWorkLogEntries(
   for (const activity of ordered) {
     if (activity.kind === "tool.started") continue;
     if (activity.kind === "task.started") continue;
+    // Bookkeeping for work that died with its session; BackgroundWorkBar says so.
+    if (isSessionEndedTask(activity)) continue;
     if (activity.kind === "context-window.updated") continue;
     // Handoffs get their own timeline card — a bare work-log line would bury
     // the one thing the notice exists to offer, which is the link.

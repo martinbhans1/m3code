@@ -208,6 +208,8 @@ interface ClaudeSessionContext {
   }>;
   readonly inFlightTools: Map<number, ToolInFlight>;
   readonly claudeTasks: Map<string, ClaudeTaskState>;
+  /** Subagents and commands started and not yet ended, by SDK task id. */
+  readonly runningBackgroundTaskIds: Set<string>;
   turnState: ClaudeTurnState | undefined;
   lastKnownContextWindow: number | undefined;
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
@@ -3412,6 +3414,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         return;
       case "task_started":
+        context.runningBackgroundTaskIds.add(message.task_id);
         yield* offerRuntimeEvent({
           ...base,
           type: "task.started",
@@ -3443,7 +3446,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
         });
         return;
+      case "task_updated":
+        // The notification that follows is what the thread records; this only
+        // keeps a task that ends without one from pinning the session.
+        if (
+          message.patch.status === "completed" ||
+          message.patch.status === "failed" ||
+          message.patch.status === "killed"
+        ) {
+          context.runningBackgroundTaskIds.delete(message.task_id);
+        }
+        return;
       case "task_notification":
+        context.runningBackgroundTaskIds.delete(message.task_id);
         yield* emitThreadTokenUsage(
           context,
           normalizeClaudeTaskProgressTokenUsage(message.usage, context),
@@ -4553,6 +4568,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         turns: [],
         inFlightTools,
         claudeTasks,
+        runningBackgroundTaskIds: new Set(),
         turnState: undefined,
         lastKnownContextWindow: initialContextWindow,
         lastKnownTokenUsage: undefined,
@@ -4869,7 +4885,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   );
 
   const listSessions: ClaudeAdapterShape["listSessions"] = () =>
-    Effect.sync(() => Array.from(sessions.values(), ({ session }) => ({ ...session })));
+    Effect.sync(() =>
+      Array.from(sessions.values(), ({ session, runningBackgroundTaskIds }) => ({
+        ...session,
+        pendingBackgroundTaskCount: runningBackgroundTaskIds.size,
+      })),
+    );
 
   const hasSession: ClaudeAdapterShape["hasSession"] = (threadId) =>
     Effect.sync(() => {

@@ -149,6 +149,7 @@ describe("ProviderSessionReaper", () => {
     readonly stopSessionImplementation?: (input: {
       readonly threadId: ThreadId;
     }) => ReturnType<ProviderServiceShape["stopSession"]>;
+    readonly pendingBackgroundTaskCount?: number;
   }) {
     const stoppedThreadIds = new Set<ThreadId>();
     const stopSession = vi.fn<ProviderServiceShape["stopSession"]>(
@@ -167,7 +168,18 @@ describe("ProviderSessionReaper", () => {
       respondToRequest: () => unsupported(),
       respondToUserInput: () => unsupported(),
       stopSession,
-      listSessions: () => Effect.succeed([]),
+      listSessions: () =>
+        Effect.succeed(
+          input.readModel.threads.map((thread) => ({
+            provider: ProviderDriverKind.make("claudeAgent"),
+            status: "ready" as const,
+            runtimeMode: "full-access" as const,
+            threadId: thread.id,
+            createdAt: thread.createdAt,
+            updatedAt: thread.updatedAt,
+            pendingBackgroundTaskCount: input.pendingBackgroundTaskCount ?? 0,
+          })),
+        ),
       getCapabilities: () => Effect.succeed({ sessionModelSwitch: "in-session" }),
       getInstanceInfo: (instanceId) => {
         const driverKind = ProviderDriverKind.make(String(instanceId));
@@ -241,6 +253,65 @@ describe("ProviderSessionReaper", () => {
     runtime = ManagedRuntime.make(layer);
     return { stopSession, stoppedThreadIds };
   }
+
+  // Each case is a session the user has not written to for hours; they differ
+  // only in what it is still doing.
+  it.each([
+    {
+      name: "keeps a session whose subagents are running",
+      tasks: 2,
+      quietMs: 60_000,
+      reaped: false,
+    },
+    { name: "reaps a session with no background work", tasks: 0, quietMs: 60_000, reaped: true },
+    { name: "reaps background work silent for hours", tasks: 1, quietMs: 18_000_000, reaped: true },
+    {
+      name: "keeps a session that just took a turn on its own",
+      tasks: 0,
+      quietMs: 0,
+      reaped: false,
+    },
+  ])("$name", async ({ tasks, quietMs, reaped }) => {
+    const threadId = ThreadId.make("thread-reaper-background");
+    const nowMs = Date.now();
+    const iso = (agoMs: number) => DateTime.formatIso(DateTime.makeUnsafe(nowMs - agoMs));
+    const readModel = makeReadModel([
+      {
+        id: threadId,
+        session: {
+          threadId,
+          status: "ready",
+          providerName: "claudeAgent",
+          runtimeMode: "full-access",
+          activeTurnId: null,
+          lastError: null,
+          // Ahead of the harness's one-second threshold for the last case.
+          updatedAt: iso(quietMs === 0 ? -60_000 : quietMs),
+        },
+      },
+    ]);
+    readModel.threads[0]!.updatedAt = iso(quietMs);
+    const harness = await createHarness({ readModel, pendingBackgroundTaskCount: tasks });
+    const repository = await runtime!.runPromise(Effect.service(ProviderSessionRuntimeRepository));
+    await runtime!.runPromise(
+      repository.upsert({
+        threadId,
+        providerName: "claudeAgent",
+        providerInstanceId: null,
+        adapterKey: "claudeAgent",
+        runtimeMode: "full-access",
+        status: "running",
+        lastSeenAt: iso(21_600_000),
+        resumeCursor: null,
+        runtimePayload: null,
+      }),
+    );
+    const reaper = await runtime!.runPromise(Effect.service(ProviderSessionReaper));
+    scope = await runtime!.runPromise(Scope.make("sequential"));
+    await runtime!.runPromise(reaper.start().pipe(Scope.provide(scope)));
+    await runtime!.runPromise(Effect.sleep("300 millis"));
+    expect(harness.stopSession.mock.calls.length).toBe(reaped ? 1 : 0);
+  });
 
   it("reaps stale persisted sessions without active turns", async () => {
     const threadId = ThreadId.make("thread-reaper-stale");

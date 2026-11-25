@@ -215,6 +215,8 @@ import { NoActiveThreadState } from "./NoActiveThreadState";
 import { resolveEffectiveEnvMode, resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
+import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
+import { buildResumeInterruptedPrompt, deriveBackgroundWork } from "../backgroundWork";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import {
   buildComposerMessageText,
@@ -1958,6 +1960,18 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const threadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
   const workLogEntries = useMemo(() => deriveWorkLogEntries(threadActivities), [threadActivities]);
+  const backgroundSessionStatus = activeThread?.session?.orchestrationStatus ?? null;
+  const latestUserMessageAt =
+    activeThread?.messages.findLast((message) => message.role === "user")?.createdAt ?? null;
+  const backgroundWork = useMemo(
+    () =>
+      deriveBackgroundWork({
+        activities: threadActivities,
+        sessionStatus: backgroundSessionStatus,
+        latestUserMessageAt,
+      }),
+    [backgroundSessionStatus, latestUserMessageAt, threadActivities],
+  );
   const pendingFollowups = useMemo(
     () => derivePendingFollowups(threadActivities),
     [threadActivities],
@@ -5314,6 +5328,48 @@ function ChatViewContent(props: ChatViewProps) {
     [providerInstanceEntries, providerStatuses, settings],
   );
 
+  const onResumeInterruptedWork = async () => {
+    const api = readEnvironmentApi(environmentId);
+    const sendCtx = composerRef.current?.getSendContext();
+    if (!api || !activeThread || !sendCtx || isSendBusy || sendInFlightRef.current) {
+      return;
+    }
+    sendInFlightRef.current = true;
+    beginLocalDispatch({ preparingWorktree: false });
+    try {
+      await api.orchestration.dispatchCommand({
+        type: "thread.turn.start",
+        commandId: newCommandId(),
+        threadId: activeThread.id,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: formatOutgoingPrompt({
+            provider: sendCtx.selectedProvider,
+            model: sendCtx.selectedModel,
+            models: sendCtx.selectedProviderModels,
+            effort: sendCtx.selectedPromptEffort,
+            text: buildResumeInterruptedPrompt(backgroundWork.interrupted),
+          }),
+          attachments: [],
+        },
+        modelSelection: sendCtx.selectedModelSelection,
+        titleSeed: activeThread.title,
+        runtimeMode,
+        interactionMode: "default",
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setThreadError(
+        activeThread.id,
+        err instanceof Error ? err.message : "Failed to resume the interrupted work.",
+      );
+    } finally {
+      sendInFlightRef.current = false;
+      resetLocalDispatch();
+    }
+  };
+
   const onDoFollowupNow = useCallback(
     async (
       followup: FollowupState,
@@ -6214,6 +6270,15 @@ function ChatViewContent(props: ChatViewProps) {
                       onRemove={(id) => useQueuedTurnStore.getState().remove(activeThreadRef, id)}
                       onRetry={(id) => useQueuedTurnStore.getState().retry(activeThreadRef, id)}
                       onSendNow={sendQueuedTurnNow}
+                    />
+                  ) : null}
+                  {isServerThread ? (
+                    <BackgroundWorkBar
+                      key={routeThreadKey}
+                      work={backgroundWork}
+                      turnIsRunning={isWorking}
+                      canResume={!isSendBusy && !isConnecting && !activeEnvironmentUnavailable}
+                      onResume={() => void onResumeInterruptedWork()}
                     />
                   ) : null}
                   <ComposerBannerStack className="relative z-0" items={composerBannerItems} />

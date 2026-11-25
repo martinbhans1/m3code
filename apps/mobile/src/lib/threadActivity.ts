@@ -235,6 +235,13 @@ function deriveWorkLogEntries(
   for (const activity of ordered) {
     if (activity.kind === "tool.started") continue;
     if (activity.kind === "task.started") continue;
+    // Bookkeeping for work that died with its session, not something it did.
+    if (
+      activity.kind === "task.completed" &&
+      (activity.payload as { endedBy?: unknown } | null)?.endedBy === "session"
+    ) {
+      continue;
+    }
     if (activity.kind === "context-window.updated") continue;
     if (activity.summary === "Checkpoint captured") continue;
     if (isPlanBoundaryToolActivity(activity)) continue;

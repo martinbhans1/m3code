@@ -106,6 +106,7 @@ export type IdleCompactionDecision =
         | "busy"
         | "awaiting_approval"
         | "awaiting_user_input"
+        | "awaiting_subagents"
         | "awaiting_plan_review"
         | "automatic_turn"
         | "no_usage"
@@ -167,6 +168,8 @@ export const decideIdleCompaction = (input: {
   }
   if (thread.hasPendingApprovals) return { compact: false, reason: "awaiting_approval" };
   if (thread.hasPendingUserInput) return { compact: false, reason: "awaiting_user_input" };
+  // The agent is waiting on these and picks the conversation up itself.
+  if (thread.runningSubagentCount > 0) return { compact: false, reason: "awaiting_subagents" };
   // Compacting would make the plan's turn no longer the latest, which retires
   // the plan the user has yet to review.
   if (thread.hasActionableProposedPlan) return { compact: false, reason: "awaiting_plan_review" };

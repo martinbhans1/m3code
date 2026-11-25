@@ -1,0 +1,56 @@
+import "../../index.css";
+
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { cleanup, render } from "vitest-browser-react";
+
+import type { BackgroundTask } from "../../backgroundWork";
+import { BackgroundWorkBar } from "./BackgroundWorkBar";
+
+const startedAt = new Date(Date.now() - 120_000).toISOString();
+const task = (taskId: string, title: string): BackgroundTask => ({
+  taskId,
+  kind: "agent",
+  title,
+  startedAt,
+  lastActivityAt: startedAt,
+  steps: [
+    { at: startedAt, text: "Reading the failing test" },
+    { at: startedAt, text: "Running the type check" },
+  ],
+});
+
+describe("BackgroundWorkBar", () => {
+  afterEach(() => cleanup());
+
+  it("opens to each helper, and each helper opens to its steps", async () => {
+    await render(
+      <BackgroundWorkBar
+        work={{ running: [task("a1", "Fix backend"), task("a2", "Fix frontend")], interrupted: [] }}
+        turnIsRunning={false}
+        canResume
+        onResume={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: /Waiting on 2 subagents/ }).click();
+    await page.getByRole("button", { name: /Fix backend/ }).click();
+    await expect.element(page.getByText("Reading the failing test")).toBeVisible();
+  });
+
+  it("says nothing is running after a cut-off and offers to pick it up", async () => {
+    const onResume = vi.fn();
+    await render(
+      <BackgroundWorkBar
+        work={{ running: [], interrupted: [task("a1", "Fix backend")] }}
+        turnIsRunning={false}
+        canResume
+        onResume={onResume}
+      />,
+    );
+    await expect
+      .element(page.getByText(/1 subagent stopped before finishing. Nothing is running./))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Pick up the work" }).click();
+    expect(onResume).toHaveBeenCalledOnce();
+  });
+});

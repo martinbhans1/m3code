@@ -3000,6 +3000,47 @@ describe("ProviderRuntimeIngestion", () => {
     expect(activity?.tone).toBe("info");
   });
 
+  it("settles background work left open when its session ends", async () => {
+    const harness = await createHarness();
+    const base = {
+      provider: ProviderDriverKind.make("claudeAgent"),
+      threadId: asThreadId("thread-1"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    for (const taskId of ["agent-done", "agent-lost"]) {
+      harness.emit({
+        ...base,
+        type: "task.started",
+        eventId: asEventId(`evt-start-${taskId}`),
+        payload: { taskId, taskType: "local_agent", description: taskId },
+      });
+    }
+    harness.emit({
+      ...base,
+      type: "task.completed",
+      eventId: asEventId("evt-done"),
+      payload: { taskId: "agent-done", status: "completed" },
+    });
+    harness.emit({
+      ...base,
+      type: "session.exited",
+      eventId: asEventId("evt-exit"),
+      payload: { reason: "Session stopped", exitKind: "graceful" },
+    });
+
+    const endedBySession = (entry: { activities: ReadonlyArray<{ payload: unknown }> }) =>
+      entry.activities
+        .map((activity) => activity.payload as Record<string, unknown>)
+        .filter((payload) => payload.endedBy === "session");
+    const thread = await waitForThread(
+      harness.readModel,
+      (entry) => endedBySession(entry).length > 0,
+    );
+    expect(endedBySession(thread)).toEqual([
+      { taskId: "agent-lost", taskType: "local_agent", status: "stopped", endedBy: "session" },
+    ]);
+  });
+
   it("projects Codex task lifecycle chunks into thread activities", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
