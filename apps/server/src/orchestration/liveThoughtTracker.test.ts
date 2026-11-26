@@ -78,6 +78,18 @@ describe("liveThoughtTracker", () => {
     expect(tracker.current(threadId)?.text).toBe("First idea.");
   });
 
+  it("keeps a whole thought that arrives in one burst ending with a blank line", () => {
+    // Claude streams a finished thought in a few milliseconds and closes it
+    // with "\n\n"; only the first fragment beats the throttle.
+    const tracker = makeLiveThoughtTracker({ throttleMs: 300 });
+    expect(tracker.observe(reasoning(0, "In"))?.liveThought?.text).toBe("In");
+    tracker.observe(reasoning(0.001, " floating mode the sidebar loses its edge."));
+    tracker.observe(reasoning(0.002, "\n\n"));
+    expect(tracker.observe(toolStarted(0.01))?.liveThought?.text).toBe(
+      "In floating mode the sidebar loses its edge.",
+    );
+  });
+
   it("throttles deltas and flushes the pending line when the agent moves on", () => {
     const tracker = makeLiveThoughtTracker({ throttleMs: 1_000 });
     expect(tracker.observe(reasoning(0, "Checking"))?.liveThought?.text).toBe("Checking");

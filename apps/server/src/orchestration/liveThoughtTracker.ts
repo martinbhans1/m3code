@@ -65,10 +65,19 @@ export interface LiveThoughtTracker {
   readonly flushPending: (threadId: ThreadId) => LiveThoughtUpdate | undefined;
 }
 
+/**
+ * The last paragraph that has any words in it. A break at the very end opens
+ * a paragraph that is still empty; Claude ends each thought with one, often in
+ * the same burst as the thought itself, so treating that empty tail as "the
+ * last paragraph" would throw the whole thought away and leave the line stuck
+ * on its first fragment.
+ */
 function lastParagraph(text: string): string {
+  const contentEnd = text.trimEnd().length;
   let start = 0;
   for (const match of text.matchAll(PARAGRAPH_BREAK)) {
-    start = match.index + match[0].length;
+    const next = match.index + match[0].length;
+    if (next < contentEnd) start = next;
   }
   return start === 0 ? text : text.slice(start);
 }
