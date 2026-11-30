@@ -163,6 +163,10 @@
       "types": "./src/cliArgs.ts",
       "import": "./src/cliArgs.ts"
     },
+    "./localImage": {
+      "types": "./src/localImage.ts",
+      "import": "./src/localImage.ts"
+    },
     "./path": {
       "types": "./src/path.ts",
       "import": "./src/path.ts"

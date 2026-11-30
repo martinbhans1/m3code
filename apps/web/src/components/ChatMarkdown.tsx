@@ -10,7 +10,7 @@ import {
   WorkflowIcon,
   WrapTextIcon,
 } from "lucide-react";
-import type { ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
 import { resolveOwningWorkspaceRoot } from "@t3tools/shared/path";
 import React, {
   Children,
@@ -55,6 +55,8 @@ import { openInPreferredEditor } from "../editorPreferences";
 import { resolveDiffThemeName, type DiffThemeName } from "../lib/diffRendering";
 import { fnv1a32 } from "../lib/diffRendering";
 import { LRUCache } from "../lib/lruCache";
+import { localImagePathFromHref } from "@t3tools/shared/localImage";
+import { useAssetUrl } from "../assets/assetUrls";
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "../lib/chatMarkdownSanitize";
 import { mathKind, remarkChatMath } from "../lib/markdownMath";
 import { useTheme } from "../hooks/useTheme";
@@ -210,6 +212,32 @@ function rehypePreserveFileHrefs(cwd: string | undefined) {
         const href = element.properties?.href;
         if (typeof href === "string" && resolveMarkdownFileLinkTarget(href, cwd) !== null) {
           element.properties = { ...element.properties, dataFileHref: href };
+        }
+      }
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
+/**
+ * Keep the disk path of a picture an agent embedded (`![shot](C:/.../a.png)`).
+ * The sanitizer drops a `src` whose colon it reads as a scheme, and even a
+ * surviving `/C:/...` could never load in the page, so the path is stashed for
+ * `MarkdownImage` to turn into a signed server link.
+ */
+function rehypePreserveLocalImageSrcs() {
+  return (tree: MarkdownAstNode) => {
+    const visit = (node: MarkdownAstNode) => {
+      const element = node as MarkdownAstNode & {
+        tagName?: string;
+        properties?: Record<string, unknown>;
+      };
+      if (element.tagName === "img") {
+        const src = element.properties?.src;
+        const localPath = typeof src === "string" ? localImagePathFromHref(src) : null;
+        if (localPath) {
+          element.properties = { ...element.properties, dataLocalImagePath: localPath };
         }
       }
       node.children?.forEach(visit);
@@ -868,6 +896,82 @@ function resolveExternalLinkHost(href: string | undefined): string | null {
   }
 }
 
+const MARKDOWN_IMAGE_CLASS_NAME =
+  "my-2 block h-auto max-h-[28rem] max-w-full cursor-zoom-in rounded-lg border border-border/60 bg-muted/30 object-contain";
+
+/**
+ * A picture in an agent reply. Web images load as they are; a picture saved on
+ * the computer goes through a signed, short-lived server link, which is what
+ * lets it show in a browser or on a phone that cannot read that disk.
+ */
+const MarkdownImage = memo(function MarkdownImage(props: {
+  readonly src: string | undefined;
+  readonly localPath: string | null;
+  readonly alt: string;
+  readonly environmentId: EnvironmentId | undefined;
+}) {
+  if (props.localPath && props.environmentId) {
+    return (
+      <LocalMarkdownImage
+        environmentId={props.environmentId}
+        path={props.localPath}
+        alt={props.alt}
+      />
+    );
+  }
+  if (!props.src || !/^(https?:|data:image\/)/i.test(props.src)) {
+    return props.alt ? <span className="text-muted-foreground">[{props.alt}]</span> : null;
+  }
+  return <ExpandableMarkdownImage src={props.src} alt={props.alt} />;
+});
+
+const LocalMarkdownImage = memo(function LocalMarkdownImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly path: string;
+  readonly alt: string;
+}) {
+  const url = useAssetUrl(props.environmentId, { _tag: "local-image", path: props.path });
+  if (!url) {
+    return (
+      <span className="my-2 block h-40 w-full max-w-md animate-pulse rounded-lg bg-muted/40" />
+    );
+  }
+  return <ExpandableMarkdownImage src={url} alt={props.alt} />;
+});
+
+const ExpandableMarkdownImage = memo(function ExpandableMarkdownImage(props: {
+  readonly src: string;
+  readonly alt: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (failedSrc === props.src) {
+    return (
+      <span className="my-2 block rounded-lg bg-muted/40 px-4 py-6 text-center text-xs text-muted-foreground">
+        This image could not load{props.alt ? `: ${props.alt}` : "."}
+      </span>
+    );
+  }
+  return (
+    <>
+      <img
+        src={props.src}
+        alt={props.alt}
+        loading="lazy"
+        className={MARKDOWN_IMAGE_CLASS_NAME}
+        onClick={() => setExpanded(true)}
+        onError={() => setFailedSrc(props.src)}
+      />
+      {expanded ? (
+        <ExpandedImageDialog
+          preview={{ images: [{ src: props.src, name: props.alt || "Image" }], index: 0 }}
+          onClose={() => setExpanded(false)}
+        />
+      ) : null}
+    </>
+  );
+});
+
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
   const [failedHost, setFailedHost] = useState<string | null>(null);
   return (
@@ -1350,6 +1454,7 @@ function ChatMarkdown({
     () => [
       rehypeRaw,
       rehypePreserveFileHrefs(cwd),
+      rehypePreserveLocalImageSrcs,
       [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
     ],
     [cwd],
@@ -1515,6 +1620,18 @@ function ChatMarkdown({
           <code {...props} className={className}>
             {children}
           </code>
+        );
+      },
+      img({ node, src, alt }) {
+        const localPath = (node as { properties?: { dataLocalImagePath?: unknown } } | undefined)
+          ?.properties?.dataLocalImagePath;
+        return (
+          <MarkdownImage
+            src={typeof src === "string" ? src : undefined}
+            localPath={typeof localPath === "string" ? localPath : null}
+            alt={alt ?? ""}
+            environmentId={threadRef?.environmentId}
+          />
         );
       },
       table: MarkdownTable,

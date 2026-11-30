@@ -10,7 +10,11 @@ const {
   openInPreferredEditorMock,
   openUrlInPreviewMock,
   readLocalApiMock,
+  resolveAssetPathMock,
 } = vi.hoisted(() => ({
+  resolveAssetPathMock: vi.fn(
+    (path: string) => `https://server.test/api/assets/${encodeURIComponent(path)}`,
+  ),
   contextMenuShowMock: vi.fn(),
   openFileInPreviewMock: vi.fn(async () => undefined),
   openInPreferredEditorMock: vi.fn(async () => "vscode"),
@@ -34,6 +38,12 @@ vi.mock("../localApi", () => ({
     throw new Error("ensureLocalApi not implemented in browser test");
   }),
   readLocalApi: readLocalApiMock,
+}));
+
+vi.mock("../assets/assetUrls", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../assets/assetUrls")>()),
+  useAssetUrl: (_environmentId: string, resource: { _tag: string; path?: string }) =>
+    resource._tag === "local-image" && resource.path ? resolveAssetPathMock(resource.path) : null,
 }));
 
 vi.mock("../previewStateStore", async (importOriginal) => ({
@@ -253,6 +263,43 @@ describe("ChatMarkdown", () => {
       await expect
         .element(page.getByRole("link", { name: "MessagesTimeline.tsx · src/components" }))
         .toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("shows a picture an agent saved on the computer through a signed server link", async () => {
+    const screen = await render(
+      <ChatMarkdown
+        text={"Here it is:\n\n![Settings after the fix](C:/Users/me/shots/settings.png)"}
+        cwd="/repo/project"
+        threadRef={threadRef}
+      />,
+    );
+
+    try {
+      const image = page.getByRole("img", { name: "Settings after the fix" });
+      await expect.element(image).toBeInTheDocument();
+      expect(image.element().getAttribute("src")).toBe(
+        `https://server.test/api/assets/${encodeURIComponent("C:/Users/me/shots/settings.png")}`,
+      );
+      expect(resolveAssetPathMock).toHaveBeenCalledWith("C:/Users/me/shots/settings.png");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("never sends a network path to the server as a local picture", async () => {
+    resolveAssetPathMock.mockClear();
+    const screen = await render(
+      <ChatMarkdown
+        text={"![x](//evil.example/share/x.png)"}
+        cwd="/repo/project"
+        threadRef={threadRef}
+      />,
+    );
+    try {
+      expect(resolveAssetPathMock).not.toHaveBeenCalled();
     } finally {
       await screen.unmount();
     }

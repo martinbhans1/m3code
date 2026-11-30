@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { localImagePathFromHref } from "./assetUrls";
+import { localImagePathFromHref } from "./localImage.ts";
 
 describe("localImagePathFromHref", () => {
   it("reads the Windows path shapes agents write", () => {

@@ -12,6 +12,9 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA: NonNullable<Parameters<typeof rehype
     // Where a workspace file href is kept so the sanitizer does not eat it —
     // see `rehypePreserveFileHrefs`.
     a: [...(defaultSchema.attributes?.a ?? []), "dataFileHref"],
+    // Same for a picture an agent saved on the computer (`C:/.../shot.png`) —
+    // see `rehypePreserveLocalImageSrcs`.
+    img: [...(defaultSchema.attributes?.img ?? []), "dataLocalImagePath"],
   },
   protocols: {
     ...defaultSchema.protocols,
