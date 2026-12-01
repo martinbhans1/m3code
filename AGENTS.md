@@ -6,6 +6,25 @@
   - If changing native mobile code, `vp run lint:mobile` must also pass.
 - Use `vp test` for the built-in Vite+ test command and `vp run test` when you specifically need the `test` package script.
 
+## Always rebuild the installer
+
+Martin runs the installed desktop app, not a dev server. He installs whatever is
+in `release/` and assumes the work is in it. So after committing any change
+that only takes effect in a rebuilt app (web, server, desktop or shared code),
+build the Windows installer yourself, without asking:
+
+- Run `npm run dist:desktop:win` from the repo root. It only writes
+  `release/M3-Code-<version>-x64.exe`; it does not install or restart anything,
+  so it is safe while conversations are running.
+- Build after the commit, never before, so the installer matches `main`.
+- Never install it yourself. Installing restarts the app and kills every
+  conversation in it. Put "run the installer" plus a link to the file in
+  **Needs you**.
+- If the working tree has other sessions' uncommitted changes, they go into the
+  installer too. Say so in one line.
+- Mobile-only changes need a phone build instead. Docs-only or test-only
+  changes need nothing.
+
 ## Project Snapshot
 
 T3 Code is a minimal web GUI for using coding agents like Codex and Claude.
