@@ -289,6 +289,25 @@ describe("ChatMarkdown", () => {
     }
   });
 
+  it("shows a picture the agent only linked to, instead of a path the phone cannot open", async () => {
+    const screen = await render(
+      <ChatMarkdown
+        text={"See [the new header](C:/Users/me/shots/header.png)."}
+        cwd="/repo/project"
+        threadRef={threadRef}
+      />,
+    );
+    try {
+      const image = page.getByRole("img", { name: "the new header" });
+      await expect.element(image).toBeInTheDocument();
+      expect(image.element().getAttribute("src")).toBe(
+        `https://server.test/api/assets/${encodeURIComponent("C:/Users/me/shots/header.png")}`,
+      );
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("never sends a network path to the server as a local picture", async () => {
     resolveAssetPathMock.mockClear();
     const screen = await render(

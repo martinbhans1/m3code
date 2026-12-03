@@ -75,6 +75,7 @@ import {
 } from "../../lib/threadActivity";
 import { isThreadFeedNearEnd } from "../../lib/threadFeedLayout";
 import { relativeTime } from "../../lib/time";
+import { promoteLocalImageLinks } from "@t3tools/shared/localImage";
 import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
 import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
 
@@ -947,7 +948,7 @@ function renderFeedEntry(
         {message.text.trim().length > 0 ? (
           hasNativeSelectableMarkdownText() ? (
             <SelectableMarkdownText
-              markdown={message.text}
+              markdown={promoteLocalImageLinks(message.text)}
               skills={props.skills}
               textStyle={styles.nativeTextStyle}
             />
@@ -958,7 +959,7 @@ function renderFeedEntry(
               styles={styles.styles}
               theme={styles.theme}
             >
-              {message.text}
+              {promoteLocalImageLinks(message.text)}
             </Markdown>
           )
         ) : null}

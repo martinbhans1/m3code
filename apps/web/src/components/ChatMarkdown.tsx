@@ -55,7 +55,7 @@ import { openInPreferredEditor } from "../editorPreferences";
 import { resolveDiffThemeName, type DiffThemeName } from "../lib/diffRendering";
 import { fnv1a32 } from "../lib/diffRendering";
 import { LRUCache } from "../lib/lruCache";
-import { localImagePathFromHref } from "@t3tools/shared/localImage";
+import { localImageLinkPath, localImagePathFromHref } from "@t3tools/shared/localImage";
 import { useAssetUrl } from "../assets/assetUrls";
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "../lib/chatMarkdownSanitize";
 import { mathKind, remarkChatMath } from "../lib/markdownMath";
@@ -233,6 +233,21 @@ function rehypePreserveLocalImageSrcs() {
         tagName?: string;
         properties?: Record<string, unknown>;
       };
+      // A link to a picture file becomes the picture: agents often link a
+      // screenshot rather than embed it, and a path is useless on a phone.
+      if (element.tagName === "a") {
+        const href = element.properties?.href;
+        const linkedImagePath = typeof href === "string" ? localImageLinkPath(href) : null;
+        if (linkedImagePath) {
+          element.tagName = "img";
+          element.properties = {
+            src: href,
+            alt: hastText(element),
+            dataLocalImagePath: linkedImagePath,
+          };
+          element.children = [];
+        }
+      }
       if (element.tagName === "img") {
         const src = element.properties?.src;
         const localPath = typeof src === "string" ? localImagePathFromHref(src) : null;
@@ -244,6 +259,12 @@ function rehypePreserveLocalImageSrcs() {
     };
     visit(tree);
   };
+}
+
+function hastText(node: MarkdownAstNode): string {
+  const value = (node as { value?: unknown }).value;
+  if (typeof value === "string") return value;
+  return (node.children ?? []).map(hastText).join("");
 }
 
 function nodeToPlainText(node: ReactNode): string {
