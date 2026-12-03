@@ -2,6 +2,8 @@
 
 M3 Code is Martin's fork of T3 Code, a minimal web GUI for coding agents (currently Codex, Claude, Cursor, and OpenCode, more coming soon).
 
+M3 Code has removed the inherited T3 usage analytics and provider-account identification. See [usage analytics and privacy](docs/reference/privacy.md) for the previous payloads and the distinction from provider traffic and optional diagnostics.
+
 ## Installation
 
 > [!WARNING]
