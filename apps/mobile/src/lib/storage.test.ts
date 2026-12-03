@@ -1,4 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
@@ -18,6 +23,45 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: mocks.setItemAsync,
 }));
 
+const files = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("expo-file-system", () => {
+  const pathOf = (...parts: ReadonlyArray<unknown>) =>
+    parts.map((part) => (typeof part === "string" ? part : String(part))).join("/");
+  class Directory {
+    readonly uri: string;
+    constructor(...parts: ReadonlyArray<unknown>) {
+      this.uri = pathOf(...parts);
+    }
+    create() {}
+    toString() {
+      return this.uri;
+    }
+  }
+  class File {
+    readonly uri: string;
+    constructor(...parts: ReadonlyArray<unknown>) {
+      this.uri = pathOf(...parts);
+    }
+    get exists() {
+      return files.has(this.uri);
+    }
+    create() {
+      files.set(this.uri, "");
+    }
+    write(content: string) {
+      files.set(this.uri, content);
+    }
+    text() {
+      return Promise.resolve(files.get(this.uri) ?? "");
+    }
+    delete() {
+      files.delete(this.uri);
+    }
+  }
+  return { Directory, File, Paths: { document: "documents" } };
+});
+
 vi.mock("react-native", () => ({
   Platform: {
     OS: "ios",
@@ -31,7 +75,9 @@ vi.mock("./runtime", () => ({
 }));
 
 import {
+  loadCachedServerConfig,
   loadSavedConnections,
+  saveCachedServerConfig,
   saveConnection,
   clearSavedConnection,
   updateDeviceCredential,
@@ -117,5 +163,48 @@ describe("mobile connection storage", () => {
     await expect(loadSavedConnections()).resolves.toEqual([
       toStableSavedRemoteConnection(managedConnection),
     ]);
+  });
+});
+
+describe("cached server config", () => {
+  it("reads back what it saved, including the orchestrator project", async () => {
+    files.clear();
+    const environmentId = EnvironmentId.make("environment-1");
+    const orchestratorProjectId = ProjectId.make("orchestrator-project");
+    const config: ServerConfig = {
+      environment: {
+        environmentId,
+        label: "Desktop",
+        platform: { os: "windows", arch: "x64" },
+        serverVersion: "0.0.0-test",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/workspace",
+      orchestratorWorkspaceRoot: "/state/orchestrator",
+      keybindingsConfigPath: "/workspace/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/workspace/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+      },
+      // The defaults hold a Duration, which plain JSON cannot carry.
+      settings: { ...DEFAULT_SERVER_SETTINGS, orchestratorProjectId },
+    };
+
+    await saveCachedServerConfig(environmentId, config);
+    const loaded = await loadCachedServerConfig(environmentId);
+
+    expect(loaded?.settings.orchestratorProjectId).toBe(orchestratorProjectId);
   });
 });

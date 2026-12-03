@@ -36,6 +36,10 @@ const CachedShellSnapshotSchema = Schema.Struct({
   snapshot: OrchestrationShellSnapshot,
 });
 const decodeCachedShellSnapshot = Schema.decodeUnknownOption(CachedShellSnapshotSchema);
+// Caches are written in the wire encoding, not as the decoded values: a decoded
+// value can hold types JSON cannot represent (a Duration becomes an object),
+// and the cache then never decodes again.
+const encodeCachedShellSnapshot = Schema.encodeSync(CachedShellSnapshotSchema);
 
 async function readStorageItem(key: string): Promise<string | null> {
   return await SecureStore.getItemAsync(key);
@@ -110,7 +114,7 @@ export async function saveCachedShellSnapshot(
     if (!file.exists) {
       file.create({ intermediates: true, overwrite: true });
     }
-    file.write(JSON.stringify(document));
+    file.write(JSON.stringify(encodeCachedShellSnapshot(document)));
   } catch {
     // Cache persistence is best-effort and should never block live data.
   }
@@ -260,6 +264,7 @@ export async function loadAgentAwarenessDeviceId(): Promise<string | null> {
 // schema change just reads as "nothing cached".
 const SERVER_CONFIG_CACHE_DIRECTORY = "server-configs";
 const decodeCachedServerConfig = Schema.decodeUnknownOption(ServerConfig);
+const encodeCachedServerConfig = Schema.encodeSync(ServerConfig);
 
 async function getServerConfigCacheFile(environmentId: EnvironmentId) {
   const { Directory, File, Paths } = await import("expo-file-system");
@@ -290,7 +295,7 @@ export async function saveCachedServerConfig(
   try {
     const file = await getServerConfigCacheFile(environmentId);
     if (!file.exists) file.create({ intermediates: true, overwrite: true });
-    file.write(JSON.stringify(config));
+    file.write(JSON.stringify(encodeCachedServerConfig(config)));
   } catch {
     // Best-effort, like the shell snapshot cache.
   }
