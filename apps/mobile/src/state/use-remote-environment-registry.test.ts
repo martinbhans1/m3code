@@ -186,6 +186,19 @@ const connection = {
   bearerToken: "remote-access-token",
 } as const;
 
+const runWithTestDpopSigner = (effect?: unknown) =>
+  Effect.runPromise(
+    (effect as Effect.Effect<string, unknown, ManagedRelayDpopSigner>).pipe(
+      Effect.provideService(
+        ManagedRelayDpopSigner,
+        ManagedRelayDpopSigner.of({
+          thumbprint: Effect.succeed("mobile-key-thumbprint"),
+          createProof: mocks.createDpopProof,
+        }),
+      ),
+    ),
+  );
+
 describe("mobile remote environment registry effects", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -288,19 +301,7 @@ describe("mobile remote environment registry effects", () => {
         authenticationMethod: "dpop",
         dpopAccessToken: "environment-dpop-token",
       } as const;
-      mocks.mobileRunPromise.mockImplementationOnce((effect?: unknown) =>
-        Effect.runPromise(
-          (effect as Effect.Effect<string, unknown, ManagedRelayDpopSigner>).pipe(
-            Effect.provideService(
-              ManagedRelayDpopSigner,
-              ManagedRelayDpopSigner.of({
-                thumbprint: Effect.succeed("mobile-key-thumbprint"),
-                createProof: mocks.createDpopProof,
-              }),
-            ),
-          ),
-        ),
-      );
+      mocks.mobileRunPromise.mockImplementationOnce(runWithTestDpopSigner);
 
       yield* connectSavedEnvironment(dpopConnection);
       const openSocket = mocks.wsTransportConstructor.mock.calls[0]?.[0] as
@@ -347,19 +348,7 @@ describe("mobile remote environment registry effects", () => {
         }),
       );
       mocks.refreshCloudEnvironmentConnection.mockReturnValue(Effect.succeed(refreshedConnection));
-      mocks.mobileRunPromise.mockImplementationOnce((effect?: unknown) =>
-        Effect.runPromise(
-          (effect as Effect.Effect<string, unknown, ManagedRelayDpopSigner>).pipe(
-            Effect.provideService(
-              ManagedRelayDpopSigner,
-              ManagedRelayDpopSigner.of({
-                thumbprint: Effect.succeed("mobile-key-thumbprint"),
-                createProof: mocks.createDpopProof,
-              }),
-            ),
-          ),
-        ),
-      );
+      mocks.mobileRunPromise.mockImplementationOnce(runWithTestDpopSigner);
 
       yield* connectSavedEnvironment(savedDpopConnection, { persist: false });
       const openSocket = mocks.wsTransportConstructor.mock.calls[0]?.[0] as
