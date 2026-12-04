@@ -44,6 +44,20 @@ describe("deriveBackgroundWork", () => {
     expect(work.interrupted).toEqual([]);
   });
 
+  it("picks up the model a subagent runs on from its progress", () => {
+    const work = derive([
+      started("a1", 1),
+      activity("task.progress", at(2), {
+        taskId: "a1",
+        detail: "Reading",
+        model: "claude-opus-5-5",
+      }),
+      activity("task.progress", at(3), { taskId: "a1", detail: "Writing" }),
+    ]);
+    expect(work.running[0]?.model).toBe("claude-opus-5-5");
+    expect(derive([started("a2", 1)]).running[0]?.model).toBeNull();
+  });
+
   it("reports agents as cut off, not running, once the session is gone", () => {
     const work = derive([started("a1", 2), started("b1", 3, "local_bash")], "stopped");
     expect(work.running).toEqual([]);

@@ -471,6 +471,12 @@ function mapItemLifecycle(
   }
 
   const detail = itemDetail(item);
+  // A spawned agent names the model it was started on; other collab calls
+  // (wait, send input) only repeat it.
+  const subagentModel =
+    item.type === "collabAgentToolCall" && item.tool === "spawnAgent"
+      ? trimText(item.model)
+      : undefined;
   const status =
     lifecycle === "item.started"
       ? "inProgress"
@@ -486,6 +492,7 @@ function mapItemLifecycle(
       ...(status ? { status } : {}),
       ...(itemTitle(itemType, item) ? { title: itemTitle(itemType, item) } : {}),
       ...(detail ? { detail } : {}),
+      ...(subagentModel ? { model: subagentModel } : {}),
       ...(event.payload !== undefined ? { data: event.payload } : {}),
     },
   };

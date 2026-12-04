@@ -79,6 +79,8 @@ export interface WorkLogEntry {
   toolTitle?: string;
   toolData?: unknown;
   itemType?: ToolLifecycleItemType;
+  /** The model a spawned subagent ran on, when the provider said. */
+  subagentModel?: string;
   requestKind?: PendingApproval["requestKind"];
   /** From runtime item / task payload `status` when present (e.g. tool.updated). */
   toolLifecycleStatus?: WorkLogToolLifecycleStatus;
@@ -945,6 +947,11 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (itemType) {
     entry.itemType = itemType;
   }
+  const subagentModel =
+    itemType === "collab_agent_tool_call" ? asTrimmedString(payload?.model) : null;
+  if (subagentModel) {
+    entry.subagentModel = subagentModel;
+  }
   if (requestKind) {
     entry.requestKind = requestKind;
   }
@@ -1020,6 +1027,7 @@ function mergeDerivedWorkLogEntries(
   const toolCallId = next.toolCallId ?? previous.toolCallId;
   const toolLifecycleStatus = next.toolLifecycleStatus ?? previous.toolLifecycleStatus;
   const toolData = next.toolData ?? previous.toolData;
+  const subagentModel = next.subagentModel ?? previous.subagentModel;
   return {
     ...previous,
     ...next,
@@ -1034,6 +1042,7 @@ function mergeDerivedWorkLogEntries(
     ...(toolCallId ? { toolCallId } : {}),
     ...(toolLifecycleStatus !== undefined ? { toolLifecycleStatus } : {}),
     ...(toolData !== undefined ? { toolData } : {}),
+    ...(subagentModel ? { subagentModel } : {}),
   };
 }
 

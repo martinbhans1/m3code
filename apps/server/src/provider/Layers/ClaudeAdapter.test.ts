@@ -2188,6 +2188,78 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect("names the model a subagent actually runs on in its task progress", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+
+      const runtimeEventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.takeUntil((event) => event.type === "task.progress"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+
+      harness.query.emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: "task-model-1",
+        tool_use_id: "toolu_agent_1",
+        description: "Review the diff",
+        task_type: "local_agent",
+        session_id: "sdk-session-task-model",
+        uuid: "task-model-started",
+      } as unknown as SDKMessage);
+      harness.query.emit({
+        type: "assistant",
+        parent_tool_use_id: "toolu_agent_1",
+        message: {
+          id: "msg-subagent-1",
+          type: "message",
+          role: "assistant",
+          model: "claude-haiku-4-5-20251001",
+          content: [{ type: "text", text: "Looking at the diff." }],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+        session_id: "sdk-session-task-model",
+        uuid: "task-model-assistant",
+      } as unknown as SDKMessage);
+      harness.query.emit({
+        type: "system",
+        subtype: "task_progress",
+        task_id: "task-model-1",
+        description: "Review the diff",
+        usage: { total_tokens: 10, tool_uses: 1, duration_ms: 100 },
+        session_id: "sdk-session-task-model",
+        uuid: "task-model-progress",
+      } as unknown as SDKMessage);
+
+      const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+      const startedEvent = runtimeEvents.find((event) => event.type === "task.started");
+      const progressEvent = runtimeEvents.find((event) => event.type === "task.progress");
+      assert.equal(startedEvent?.type, "task.started");
+      assert.equal(progressEvent?.type, "task.progress");
+      if (progressEvent?.type === "task.progress") {
+        assert.equal(progressEvent.payload.model, "claude-haiku-4-5-20251001");
+      }
+      // The subagent's own words stay out of the main thread.
+      assert.equal(
+        runtimeEvents.some((event) => event.type === "content.delta"),
+        false,
+      );
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
   it.effect("emits thread token usage updates from Claude task progress", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

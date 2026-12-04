@@ -9,6 +9,8 @@ export interface BackgroundTask {
   readonly taskId: string;
   readonly kind: "agent" | "command";
   readonly title: string;
+  /** The model a subagent is running on, once the provider has said. */
+  readonly model: string | null;
   readonly startedAt: string;
   /** Last time it reported anything; its start when it has not yet. */
   readonly lastActivityAt: string;
@@ -58,7 +60,8 @@ export function deriveBackgroundWork(input: {
 }): BackgroundWork {
   const tasks = new Map<
     string,
-    Omit<BackgroundTask, "lastActivityAt" | "steps"> & {
+    Omit<BackgroundTask, "lastActivityAt" | "steps" | "model"> & {
+      model: string | null;
       lastActivityAt: string;
       steps: Array<{ at: string; text: string }>;
     }
@@ -71,6 +74,7 @@ export function deriveBackgroundWork(input: {
     const taskId = payload?.taskId;
     if (typeof taskId !== "string") continue;
     const detail = typeof payload?.detail === "string" ? payload.detail : null;
+    const model = typeof payload?.model === "string" && payload.model ? payload.model : null;
 
     if (activity.kind === "task.started") {
       const previous = tasks.get(taskId);
@@ -82,6 +86,7 @@ export function deriveBackgroundWork(input: {
         taskId,
         kind,
         title: detail ?? (kind === "agent" ? "Subagent" : "Background command"),
+        model: model ?? previous?.model ?? null,
         startedAt: activity.createdAt,
         lastActivityAt: activity.createdAt,
         steps: [],
@@ -90,11 +95,14 @@ export function deriveBackgroundWork(input: {
       const task = tasks.get(taskId);
       if (!task) continue;
       task.lastActivityAt = activity.createdAt;
+      if (model) task.model = model;
       if (detail) {
         task.steps.push({ at: activity.createdAt, text: detail });
         if (task.steps.length > MAX_STEPS) task.steps.shift();
       }
     } else if (activity.kind === "task.completed") {
+      const task = tasks.get(taskId);
+      if (task && model) task.model = model;
       ended.set(taskId, {
         bySession: isSessionEndedTask(activity),
         at: activity.createdAt,

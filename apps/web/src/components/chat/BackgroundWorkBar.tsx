@@ -8,6 +8,7 @@ import {
 } from "../../backgroundWork";
 import { formatElapsed } from "../../session-logic";
 import { Button } from "../ui/button";
+import { SubagentModelBadge } from "./SubagentModelBadge";
 
 function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -26,7 +27,10 @@ function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string })
       >
         <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-foreground">{task.title}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-foreground">{task.title}</span>
+            {task.model ? <SubagentModelBadge model={task.model} /> : null}
+          </span>
           {latestStep && !expanded ? (
             <span className="block truncate text-muted-foreground">
               {latestStep.text} · {formatElapsed(task.lastActivityAt, now) ?? "0s"} ago

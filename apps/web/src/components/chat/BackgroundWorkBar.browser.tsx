@@ -12,6 +12,7 @@ const task = (taskId: string, title: string): BackgroundTask => ({
   taskId,
   kind: "agent",
   title,
+  model: null,
   startedAt,
   lastActivityAt: startedAt,
   steps: [
@@ -35,6 +36,22 @@ describe("BackgroundWorkBar", () => {
     await page.getByRole("button", { name: /Waiting on 2 subagents/ }).click();
     await page.getByRole("button", { name: /Fix backend/ }).click();
     await expect.element(page.getByText("Reading the failing test")).toBeVisible();
+  });
+
+  it("names the model each subagent runs on", async () => {
+    await render(
+      <BackgroundWorkBar
+        work={{
+          running: [{ ...task("a1", "Fix backend"), model: "claude-opus-5-5" }],
+          interrupted: [],
+        }}
+        turnIsRunning={false}
+        canResume
+        onResume={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: /Waiting on 1 subagent/ }).click();
+    await expect.element(page.getByTitle("claude-opus-5-5")).toHaveTextContent("Opus 5.5");
   });
 
   it("ignores short and foreground commands", async () => {

@@ -11,6 +11,7 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  formatModelIdLabel,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
@@ -273,5 +274,25 @@ describe("descriptor helpers", () => {
     ).toBeUndefined();
     expect(getModelSelectionStringOptionValue(selection, "reasoningEffort")).toBe("high");
     expect(getModelSelectionBooleanOptionValue(selection, "fastMode")).toBe(true);
+  });
+});
+
+describe("formatModelIdLabel", () => {
+  it.each([
+    ["claude-opus-5-5", "Opus 5.5"],
+    ["claude-sonnet-4-5-20250929", "Sonnet 4.5"],
+    ["claude-haiku-4-5", "Haiku 4.5"],
+    ["claude-fable-5-2", "Fable 5.2"],
+    ["claude-opus-4-20250514", "Opus 4"],
+    ["claude-3-5-sonnet-20241022", "Sonnet 3.5"],
+    ["claude-3-haiku-20240307", "Haiku 3"],
+    ["claude-opus-5-5[1m]", "Opus 5.5 (1M)"],
+    ["gpt-5.2-codex", "GPT-5.2 Codex"],
+    ["gpt-5.1-codex-mini", "GPT-5.1 Codex Mini"],
+    ["gpt-5", "GPT-5"],
+    ["grok-code-fast-1", "grok-code-fast-1"],
+    ["  some/custom-model  ", "some/custom-model"],
+  ])("labels %s as %s", (id, label) => {
+    expect(formatModelIdLabel(id)).toBe(label);
   });
 });

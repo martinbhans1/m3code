@@ -76,6 +76,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
 import { ChangedFilesTree } from "./ChangedFilesTree";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { SubagentModelBadge } from "./SubagentModelBadge";
 import {
   computeStableMessagesTimelineRows,
   MAX_VISIBLE_WORK_LOG_ENTRIES,
@@ -2348,6 +2349,9 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           <div className="min-w-0 flex-1 overflow-hidden">
             <p className="flex min-w-0 w-full items-baseline gap-1.5 text-[12px] leading-5">
               <span className={cn("min-w-0 shrink truncate", headingClass)}>{heading}</span>
+              {workEntry.subagentModel ? (
+                <SubagentModelBadge model={workEntry.subagentModel} />
+              ) : null}
               {preview && (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground/55">{preview}</span>
               )}

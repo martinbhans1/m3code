@@ -382,3 +382,38 @@ export function applyClaudePromptEffortPrefix(
   }
   return `Ultrathink:\n${trimmed}`;
 }
+
+function capitalizeWord(word: string): string {
+  return word.length > 0 ? `${word.charAt(0).toUpperCase()}${word.slice(1)}` : word;
+}
+
+/**
+ * A short, readable name for a raw model id as a provider reports it at run
+ * time ("claude-opus-5-5" reads "Opus 5.5", "gpt-5.2-codex" reads "GPT-5.2
+ * Codex"). An id it does not recognise comes back as it is, so nothing is ever
+ * hidden behind a wrong guess.
+ */
+export function formatModelIdLabel(modelId: string): string {
+  const id = modelId.trim();
+  const claude =
+    /^claude-(?:(\d+)-(?:(\d)-)?)?([a-z]+)(?:-(\d+))?(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/iu.exec(
+      id,
+    );
+  if (claude) {
+    const [, legacyMajor, legacyMinor, family, major, minor, longContext] = claude;
+    const version = legacyMajor
+      ? [legacyMajor, legacyMinor].filter(Boolean).join(".")
+      : [major, minor].filter(Boolean).join(".");
+    const label = [capitalizeWord(family!.toLowerCase()), version].filter(Boolean).join(" ");
+    return longContext ? `${label} (1M)` : label;
+  }
+  const gpt = /^gpt-([\d.]+[a-z]?)((?:-[a-z0-9]+)*)$/iu.exec(id);
+  if (gpt) {
+    const rest = gpt[2]!
+      .split("-")
+      .filter(Boolean)
+      .map((word) => capitalizeWord(word.toLowerCase()));
+    return [`GPT-${gpt[1]}`, ...rest].join(" ");
+  }
+  return id;
+}

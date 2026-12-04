@@ -210,6 +210,14 @@ interface ClaudeSessionContext {
   readonly claudeTasks: Map<string, ClaudeTaskState>;
   /** Subagents and commands started and not yet ended, by SDK task id. */
   readonly runningBackgroundTaskIds: Set<string>;
+  /**
+   * The model each subagent actually ran on, by the id of the Agent tool call
+   * that spawned it, read off the subagent's own replies. What the agent asked
+   * for can differ from what it got, so this is the one worth showing.
+   */
+  readonly subagentModels: Map<string, string>;
+  /** The Agent tool call behind each subagent task, by SDK task id. */
+  readonly taskToolUseIds: Map<string, string>;
   turnState: ClaudeTurnState | undefined;
   lastKnownContextWindow: number | undefined;
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
@@ -1188,6 +1196,17 @@ function summarizeToolRequest(toolName: string, input: Record<string, unknown>):
     return `${toolName}: ${serialized}`;
   }
   return `${toolName}: ${serialized.slice(0, 397)}...`;
+}
+
+/** The model a subagent task is running on, once its replies have said. */
+function subagentModelField(
+  context: Pick<ClaudeSessionContext, "subagentModels" | "taskToolUseIds">,
+  taskId: string,
+  toolUseId: string | undefined,
+): { model?: string } {
+  const spawnedBy = toolUseId ?? context.taskToolUseIds.get(taskId);
+  const model = spawnedBy ? context.subagentModels.get(spawnedBy) : undefined;
+  return model ? { model } : {};
 }
 
 function titleForTool(itemType: CanonicalItemType): string {
@@ -3125,6 +3144,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           status: itemStatus,
           title: tool.title,
           ...(tool.detail ? { detail: tool.detail } : {}),
+          ...(tool.itemType === "collab_agent_tool_call"
+            ? subagentModelField(context, "", tool.itemId)
+            : {}),
           data: toolData,
         },
         providerRefs: nativeProviderRefs(context, {
@@ -3167,6 +3189,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     // reads that report itself and replies in its own words. Skipping here also
     // keeps the resume cursor on the main thread's last message.
     if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) {
+      const subagentModel = message.message.model;
+      // Replies the CLI makes up itself (an error, an interrupt) carry a
+      // placeholder such as "<synthetic>" rather than a model.
+      if (typeof subagentModel === "string" && subagentModel && !subagentModel.startsWith("<")) {
+        context.subagentModels.set(message.parent_tool_use_id, subagentModel);
+      }
       return;
     }
 
@@ -3417,6 +3445,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         return;
       case "task_started":
         context.runningBackgroundTaskIds.add(message.task_id);
+        if (message.tool_use_id) {
+          context.taskToolUseIds.set(message.task_id, message.tool_use_id);
+        }
         yield* offerRuntimeEvent({
           ...base,
           type: "task.started",
@@ -3445,6 +3476,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(message.summary ? { summary: message.summary } : {}),
             ...(message.usage ? { usage: message.usage } : {}),
             ...(message.last_tool_name ? { lastToolName: message.last_tool_name } : {}),
+            ...subagentModelField(context, message.task_id, message.tool_use_id),
           },
         });
         return;
@@ -3477,6 +3509,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             status: message.status,
             ...(message.summary ? { summary: message.summary } : {}),
             ...(message.usage ? { usage: message.usage } : {}),
+            ...subagentModelField(context, message.task_id, message.tool_use_id),
           },
         });
         return;
@@ -4571,6 +4604,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         inFlightTools,
         claudeTasks,
         runningBackgroundTaskIds: new Set(),
+        subagentModels: new Map(),
+        taskToolUseIds: new Map(),
         turnState: undefined,
         lastKnownContextWindow: initialContextWindow,
         lastKnownTokenUsage: undefined,
