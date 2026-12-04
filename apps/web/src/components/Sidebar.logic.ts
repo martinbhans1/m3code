@@ -729,3 +729,85 @@ export function sortProjectsForSidebar<
     return left.name.localeCompare(right.name) || left.id.localeCompare(right.id);
   });
 }
+
+export interface NestedSidebarThread<T> {
+  readonly thread: T;
+  /** 0 for a top-level row; one more for each conversation it was spun off from. */
+  readonly depth: number;
+}
+
+/** Past this, deeper spin-offs line up with the deepest indent rather than walking off the row. */
+export const MAX_SIDEBAR_THREAD_NESTING_DEPTH = 2;
+
+/**
+ * Tucks each conversation that was spun off another under that one, keeping
+ * the list's order otherwise. A group sits where its first member in the
+ * incoming order would have, so with the list sorted newest first, a parent
+ * rises with its busiest spin-off. A conversation whose source is not in the
+ * list (archived, pinned, filtered out, in another project) stays top level.
+ */
+export function nestSpunOffThreads<T, TKey>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly getKey: (thread: T) => TKey;
+  readonly getSourceKey: (thread: T) => TKey | null;
+}): NestedSidebarThread<T>[] {
+  const { threads, getKey, getSourceKey } = input;
+  const byKey = new Map<TKey, T>();
+  for (const thread of threads) byKey.set(getKey(thread), thread);
+
+  const parentOf = (thread: T): TKey | null => {
+    const sourceKey = getSourceKey(thread);
+    return sourceKey !== null && sourceKey !== getKey(thread) && byKey.has(sourceKey)
+      ? sourceKey
+      : null;
+  };
+
+  // A cycle cannot come from real spin-offs, but a broken record must not hide
+  // its rows: anything whose chain loops stays top level.
+  const rootOf = (thread: T): TKey | null => {
+    const seen = new Set<TKey>([getKey(thread)]);
+    let current = thread;
+    for (;;) {
+      const parentKey = parentOf(current);
+      if (parentKey === null) return getKey(current);
+      if (seen.has(parentKey)) return null;
+      seen.add(parentKey);
+      current = byKey.get(parentKey)!;
+    }
+  };
+
+  const groupOf = new Map<TKey, TKey>();
+  const children = new Map<TKey, T[]>();
+  const roots: T[] = [];
+  for (const thread of threads) {
+    const key = getKey(thread);
+    const root = rootOf(thread);
+    const parentKey = root === null ? null : parentOf(thread);
+    groupOf.set(key, root ?? key);
+    if (parentKey === null) {
+      roots.push(thread);
+      continue;
+    }
+    const siblings = children.get(parentKey);
+    if (siblings) siblings.push(thread);
+    else children.set(parentKey, [thread]);
+  }
+
+  // Where each group first appears in the incoming order decides where it goes.
+  const firstIndexByGroup = new Map<TKey, number>();
+  threads.forEach((thread, index) => {
+    const group = groupOf.get(getKey(thread))!;
+    if (!firstIndexByGroup.has(group)) firstIndexByGroup.set(group, index);
+  });
+  const orderedRoots = roots.toSorted(
+    (left, right) => firstIndexByGroup.get(getKey(left))! - firstIndexByGroup.get(getKey(right))!,
+  );
+
+  const nested: NestedSidebarThread<T>[] = [];
+  const visit = (thread: T, depth: number) => {
+    nested.push({ thread, depth: Math.min(depth, MAX_SIDEBAR_THREAD_NESTING_DEPTH) });
+    for (const child of children.get(getKey(thread)) ?? []) visit(child, depth + 1);
+  };
+  for (const root of orderedRoots) visit(root, 0);
+  return nested;
+}

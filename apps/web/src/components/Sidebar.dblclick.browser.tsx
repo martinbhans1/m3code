@@ -47,6 +47,7 @@ function buildThread(title: string): SidebarThreadSummary {
     projectId: PROJECT_ID,
     title,
     handoffThreadId: null,
+    sourceThreadId: null,
     interactionMode: DEFAULT_INTERACTION_MODE,
     session: null,
     createdAt: "2024-01-01T00:00:00.000Z",

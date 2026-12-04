@@ -27,6 +27,7 @@ function buildThread(hasPendingFollowups: boolean): SidebarThreadSummary {
     projectId: PROJECT_ID,
     title: "A thread",
     handoffThreadId: null,
+    sourceThreadId: null,
     interactionMode: DEFAULT_INTERACTION_MODE,
     session: null,
     createdAt: "2026-08-01T00:00:00.000Z",

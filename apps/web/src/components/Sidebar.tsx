@@ -93,7 +93,7 @@ import { usePrimaryEnvironmentId } from "../environments/primary";
 import { isElectron } from "../env";
 import { APP_STAGE_LABEL, APP_VERSION } from "../branding";
 import { isTerminalFocused } from "../lib/terminalFocus";
-import { isMacPlatform, newCommandId } from "../lib/utils";
+import { cn, isMacPlatform, newCommandId } from "../lib/utils";
 import {
   selectProjectByRef,
   selectProjectsAcrossEnvironments,
@@ -158,6 +158,7 @@ import {
   MenuGroup,
   MenuPopup,
   MenuRadioGroup,
+  MenuCheckboxItem,
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
@@ -194,6 +195,7 @@ import {
   isContextMenuPointerDown,
   isTrailingDoubleClick,
   isUnreadThreadStatus,
+  nestSpunOffThreads as nestSpunOffThreadRows,
   resolveProjectStatusIndicator,
   resolveSidebarNewThreadSeedContext,
   resolveSidebarNewThreadEnvMode,
@@ -328,6 +330,8 @@ function buildThreadJumpLabelMap(input: {
 
 interface SidebarThreadRowProps {
   thread: SidebarThreadSummary;
+  /** How many spin-offs deep this row is shown, when the list nests them. */
+  nestingDepth?: number;
   projectCwd: string | null;
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
@@ -366,6 +370,7 @@ interface SidebarThreadRowProps {
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const {
+    nestingDepth = 0,
     orderedProjectThreadKeys,
     isActive,
     jumpLabel,
@@ -655,8 +660,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   return (
     <SidebarMenuSubItem
-      className="w-full"
+      className={cn(
+        "w-full",
+        nestingDepth > 0 && "border-border/60 border-l",
+        nestingDepth === 1 && "ml-2 w-[calc(100%-0.5rem)]",
+        nestingDepth >= 2 && "ml-4 w-[calc(100%-1rem)]",
+      )}
       data-thread-item
+      data-nesting-depth={nestingDepth > 0 ? nestingDepth : undefined}
       onMouseLeave={handleMouseLeave}
       onBlurCapture={handleBlurCapture}
     >
@@ -961,6 +972,8 @@ interface SidebarProjectThreadListProps {
   hiddenThreadStatus: ThreadStatusPill | null;
   orderedProjectThreadKeys: readonly string[];
   renderedThreads: readonly SidebarThreadSummary[];
+  /** Indent per row key, present only while spin-offs are nested. */
+  nestingDepthByKey: ReadonlyMap<string, number> | null;
   showEmptyThreadState: boolean;
   shouldShowThreadPanel: boolean;
   projectCwd: string;
@@ -1011,6 +1024,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     hiddenThreadStatus,
     orderedProjectThreadKeys,
     renderedThreads,
+    nestingDepthByKey,
     showEmptyThreadState,
     shouldShowThreadPanel,
     projectCwd,
@@ -1064,6 +1078,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
             <SidebarThreadRow
               key={threadKey}
               thread={thread}
+              nestingDepth={nestingDepthByKey?.get(threadKey) ?? 0}
               projectCwd={projectCwd}
               orderedProjectThreadKeys={orderedProjectThreadKeys}
               isActive={activeRouteThreadKey === threadKey}
@@ -1179,6 +1194,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const threadSortOrder = useSettings<SidebarThreadSortOrder>(
     (settings) => settings.sidebarThreadSortOrder,
   );
+  const nestSpunOffThreads = useSettings<boolean>((settings) => settings.sidebarNestSpunOffThreads);
   const appSettingsConfirmThreadDelete = useSettings<boolean>(
     (settings) => settings.confirmThreadDelete,
   );
@@ -1378,53 +1394,78 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const { hideCompleted, selectedTags: selectedThreadTags } = useProjectThreadListFilter(
     project.projectKey,
   );
-  const { projectStatus, visibleProjectThreads, orderedProjectThreadKeys, threadTags } =
-    useMemo(() => {
-      // The open conversation stays listed whatever the filters say, so marking
-      // it completed (or filtering by a tag it lacks) never yanks it from view.
-      const listFilter = { hideCompleted, selectedTags: selectedThreadTags };
-      const unpinnedThreads = projectThreads.filter((thread) => {
-        const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-        return (
-          thread.archivedAt === null &&
-          !pinnedThreadKeySet.has(threadKey) &&
-          (threadKey === activeRouteThreadKey || threadMatchesListFilter(thread, listFilter))
-        );
-      });
-      const threadTags = deriveThreadTags(unpinnedThreads.map((thread) => thread.title));
-      // The open conversation stays listed even when its tag is switched off.
-      const visibleProjectThreads = sortThreads(
-        threadTags.length === 0 || hiddenThreadTags.length === 0
-          ? unpinnedThreads
-          : unpinnedThreads.filter(
-              (thread) =>
-                !hiddenThreadTags.includes(resolveThreadTag(thread.title, threadTags)) ||
-                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
-                  activeRouteThreadKey,
-            ),
-        threadSortOrder,
+  const {
+    projectStatus,
+    visibleProjectThreads,
+    orderedProjectThreadKeys,
+    threadTags,
+    nestingDepthByKey,
+  } = useMemo(() => {
+    // The open conversation stays listed whatever the filters say, so marking
+    // it completed (or filtering by a tag it lacks) never yanks it from view.
+    const listFilter = { hideCompleted, selectedTags: selectedThreadTags };
+    const unpinnedThreads = projectThreads.filter((thread) => {
+      const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      return (
+        thread.archivedAt === null &&
+        !pinnedThreadKeySet.has(threadKey) &&
+        (threadKey === activeRouteThreadKey || threadMatchesListFilter(thread, listFilter))
       );
-      const projectStatus = resolveProjectStatusIndicator(
-        visibleProjectThreads.map((thread) => resolveProjectThreadStatus(thread)),
-      );
-      return {
-        orderedProjectThreadKeys: visibleProjectThreads.map((thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-        ),
-        projectStatus,
-        threadTags,
-        visibleProjectThreads,
-      };
-    }, [
-      activeRouteThreadKey,
-      hiddenThreadTags,
-      hideCompleted,
-      selectedThreadTags,
-      pinnedThreadKeySet,
-      projectThreads,
-      resolveProjectThreadStatus,
+    });
+    const threadTags = deriveThreadTags(unpinnedThreads.map((thread) => thread.title));
+    // The open conversation stays listed even when its tag is switched off.
+    const sortedProjectThreads = sortThreads(
+      threadTags.length === 0 || hiddenThreadTags.length === 0
+        ? unpinnedThreads
+        : unpinnedThreads.filter(
+            (thread) =>
+              !hiddenThreadTags.includes(resolveThreadTag(thread.title, threadTags)) ||
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                activeRouteThreadKey,
+          ),
       threadSortOrder,
-    ]);
+    );
+    const threadKeyOf = (thread: SidebarThreadSummary) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const nestedThreads = nestSpunOffThreads
+      ? nestSpunOffThreadRows({
+          threads: sortedProjectThreads,
+          getKey: threadKeyOf,
+          getSourceKey: (thread) =>
+            thread.sourceThreadId === null
+              ? null
+              : scopedThreadKey(scopeThreadRef(thread.environmentId, thread.sourceThreadId)),
+        })
+      : null;
+    const visibleProjectThreads = nestedThreads
+      ? nestedThreads.map((row) => row.thread)
+      : sortedProjectThreads;
+    const nestingDepthByKey = nestedThreads
+      ? new Map(nestedThreads.map((row) => [threadKeyOf(row.thread), row.depth] as const))
+      : null;
+    const projectStatus = resolveProjectStatusIndicator(
+      visibleProjectThreads.map((thread) => resolveProjectThreadStatus(thread)),
+    );
+    return {
+      nestingDepthByKey,
+      orderedProjectThreadKeys: visibleProjectThreads.map((thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      ),
+      projectStatus,
+      threadTags,
+      visibleProjectThreads,
+    };
+  }, [
+    activeRouteThreadKey,
+    hiddenThreadTags,
+    hideCompleted,
+    selectedThreadTags,
+    pinnedThreadKeySet,
+    projectThreads,
+    resolveProjectThreadStatus,
+    threadSortOrder,
+    nestSpunOffThreads,
+  ]);
 
   const {
     hasMoreToShow,
@@ -2516,6 +2557,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         hiddenThreadStatus={hiddenThreadStatus}
         orderedProjectThreadKeys={orderedProjectThreadKeys}
         renderedThreads={renderedThreads}
+        nestingDepthByKey={nestingDepthByKey}
         showEmptyThreadState={showEmptyThreadState}
         shouldShowThreadPanel={shouldShowThreadPanel}
         projectCwd={project.cwd}
@@ -2718,6 +2760,8 @@ function ProjectSortMenu({
   onThreadPreviewCountChange: (count: SidebarThreadPreviewCount) => void;
   onThreadShowMoreIncrementChange: (increment: SidebarThreadShowMoreIncrement) => void;
 }) {
+  const nestSpunOffThreads = useSettings((settings) => settings.sidebarNestSpunOffThreads);
+  const { updateSettings } = useUpdateSettings();
   const handleThreadPreviewCountChange = useCallback(
     (nextValue: number | null) => {
       if (nextValue === null) {
@@ -2795,6 +2839,18 @@ function ProjectSortMenu({
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
+        </MenuGroup>
+        <MenuGroup>
+          <MenuCheckboxItem
+            variant="switch"
+            checked={nestSpunOffThreads}
+            onCheckedChange={(checked) => {
+              updateSettings({ sidebarNestSpunOffThreads: checked });
+            }}
+            className="min-h-7 py-1 sm:text-xs"
+          >
+            Group spin-offs under their source
+          </MenuCheckboxItem>
         </MenuGroup>
         <MenuGroup>
           <div className="px-2 pt-2 pb-1 text-muted-foreground sm:text-xs font-medium">

@@ -184,6 +184,8 @@ export interface SidebarThreadSummary {
   hasActionableProposedPlan: boolean;
   /** Set when this thread's work was deliberately continued in another one. */
   handoffThreadId: ThreadId | null;
+  /** The conversation this one was spun off from, when it was. */
+  sourceThreadId: ThreadId | null;
   /** Names from the project's tag vocabulary, for the sidebar filter. */
   tags: readonly string[];
 }

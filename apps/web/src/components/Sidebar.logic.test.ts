@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { ProviderDriverKind } from "@t3tools/contracts";
 
 import {
+  nestSpunOffThreads,
   createThreadJumpHintVisibilityController,
   getSidebarThreadIdsToPrewarm,
   getVisibleSidebarThreadIds,
@@ -1262,5 +1263,57 @@ describe("subagents still working after the turn ended", () => {
     expect(
       resolveThreadStatusPill({ thread: { ...thread, hasPendingUserInput: true }, now })?.label,
     ).toBe("Awaiting Input");
+  });
+});
+
+describe("nestSpunOffThreads", () => {
+  type Row = { id: string; source: string | null };
+  const nest = (threads: Row[]) =>
+    nestSpunOffThreads({
+      threads,
+      getKey: (thread) => thread.id,
+      getSourceKey: (thread) => thread.source,
+    }).map(({ thread, depth }) => `${"-".repeat(depth)}${thread.id}`);
+
+  it("tucks a spin-off under its source and moves the group with its newest member", () => {
+    // Newest first: the spin-off c was touched last, so its parent a rises with it.
+    expect(
+      nest([
+        { id: "c", source: "a" },
+        { id: "b", source: null },
+        { id: "a", source: null },
+        { id: "d", source: "a" },
+      ]),
+    ).toEqual(["a", "-c", "-d", "b"]);
+  });
+
+  it("nests chains, capping the indent", () => {
+    expect(
+      nest([
+        { id: "a", source: null },
+        { id: "b", source: "a" },
+        { id: "c", source: "b" },
+        { id: "d", source: "c" },
+      ]),
+    ).toEqual(["a", "-b", "--c", "--d"]);
+  });
+
+  it("leaves a spin-off whose source is not listed at the top level", () => {
+    expect(
+      nest([
+        { id: "a", source: "elsewhere" },
+        { id: "b", source: null },
+      ]),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("never drops a row caught in a broken loop", () => {
+    expect(
+      nest([
+        { id: "a", source: "b" },
+        { id: "b", source: "a" },
+        { id: "c", source: "c" },
+      ]),
+    ).toEqual(["a", "b", "c"]);
   });
 });
