@@ -6,6 +6,12 @@
  * copy of the rendered fragment for rich-paste targets.
  */
 
+import {
+  formatAlignedTable,
+  formatTableForChat,
+  type TableTextInput,
+} from "@t3tools/client-runtime";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 const SANITIZED_HTML_SELECTOR = [
@@ -273,6 +279,117 @@ export function serializeTableElementToCsv(table: Element): string {
     lines.push(cells.map((cell) => csvCell(cell.textContent ?? "")).join(","));
   }
   return lines.join("\n");
+}
+
+const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
+// Elements that start a new line inside a cell; the line becomes a space.
+const CELL_BLOCK_TAGS = new Set(["BR", "DIV", "P", "LI", "PRE", "UL", "OL", "BLOCKQUOTE"]);
+
+/** What a reader sees in a cell: no buttons, icons or screen-reader-only labels. */
+function plainCellText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const element = node as Element;
+  if (isSkippedElement(element)) return "";
+  let text = "";
+  for (const child of element.childNodes) text += plainCellText(child);
+  return CELL_BLOCK_TAGS.has(element.tagName) ? ` ${text} ` : text;
+}
+
+function parseTableSpan(value: string | null): number {
+  if (value === null) return 1;
+  const span = Number.parseInt(value, 10);
+  return Number.isNaN(span) || span < 0 ? 1 : span;
+}
+
+// The DOM normalizes spans; the attribute fallback covers non-DOM callers.
+function tableCellSpan(
+  cell: Element,
+  property: "colSpan" | "rowSpan",
+  attribute: "colspan" | "rowspan",
+): number {
+  const span = (cell as Partial<HTMLTableCellElement>)[property];
+  return typeof span === "number" ? span : parseTableSpan(cell.getAttribute(attribute));
+}
+
+/**
+ * Lays a table's cells onto the grid it renders, so values after a span stay
+ * under their headers. As in the HTML table model, a row group bounds every
+ * rowspan and footers come last.
+ */
+export function readTableElementGrid(table: Element): TableTextInput {
+  const groups: Element[][] = [];
+  const footers: Element[][] = [];
+  let looseRows: Element[] | undefined;
+  for (const child of table.children) {
+    if (child.tagName === "TR") {
+      if (!looseRows) groups.push((looseRows = []));
+      looseRows.push(child);
+      continue;
+    }
+    looseRows = undefined;
+    if (TABLE_SECTION_TAGS.has(child.tagName)) {
+      const rows = [...child.children].filter((row) => row.tagName === "TR");
+      (child.tagName === "TFOOT" ? footers : groups).push(rows);
+    }
+  }
+  groups.push(...footers);
+  const grid: Array<{ slots: Array<{ text: string; cell: Element }>; hasCells: boolean }> = [];
+  for (const groupRows of groups) {
+    const start = grid.length;
+    for (const _ of groupRows) grid.push({ slots: [], hasCells: false });
+    groupRows.forEach((row, offset) => {
+      const gridRow = grid[start + offset]!;
+      let column = 0;
+      for (const cell of row.children) {
+        if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
+        gridRow.hasCells = true;
+        while (gridRow.slots[column]) column++;
+        const text = plainCellText(cell).replace(/\s+/g, " ").trim();
+        const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
+        const remaining = groupRows.length - offset;
+        // rowspan="0" runs to the end of its row group.
+        const rowSpan = Math.min(tableCellSpan(cell, "rowSpan", "rowspan") || remaining, remaining);
+        for (let down = 0; down < rowSpan; down++) {
+          for (let across = 0; across < colSpan; across++) {
+            grid[start + offset + down]!.slots[column + across] = {
+              text: down === 0 && across === 0 ? text : "",
+              cell,
+            };
+          }
+        }
+        column += colSpan;
+      }
+    });
+  }
+  const rows = grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
+  const header = rows[0] ?? [];
+  return {
+    rows: rows.map((slots) => Array.from(slots, (slot) => slot?.text ?? "")),
+    aligns: Array.from(header, (slot) => {
+      const cell = slot?.cell as HTMLElement | undefined;
+      return cell?.style?.textAlign || cell?.getAttribute("align") || null;
+    }),
+  };
+}
+
+function escapeHtml(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+/**
+ * Space-aligned columns for chat apps. The plain text is a code block, which
+ * Slack, Discord and WhatsApp show monospaced; rich editors (Slack, Teams)
+ * paste the HTML flavor as a preformatted block.
+ */
+export function serializeTableElementForChat(table: Element): MarkdownClipboardPayload {
+  const grid = readTableElementGrid(table);
+  const aligned = formatAlignedTable(grid);
+  if (!aligned) return { text: "", html: "" };
+  return {
+    text: formatTableForChat(grid),
+    html: `<meta charset="utf-8"><pre>${escapeHtml(aligned)}</pre>`,
+  };
 }
 
 function sanitizedHtmlFrom(container: Element): string {

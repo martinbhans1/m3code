@@ -230,7 +230,7 @@ export function filterCommandPaletteGroups(input: {
     return [...input.activeGroups];
   }
 
-  let baseGroups = [...input.activeGroups];
+  let baseGroups = input.activeGroups.filter((group) => group.value !== "recent-searches");
   if (isActionsFilter) {
     baseGroups = baseGroups.filter((group) => group.value === "actions");
   } else if (!input.isInSubmenu) {
@@ -336,11 +336,23 @@ export function getCommandPaletteMode(input: {
   return input.isBrowsing ? "root-browse" : "root";
 }
 
+export const RECENT_SEARCH_ITEM_PREFIX = "recent-search:";
+export const CLEAR_RECENT_SEARCHES_ITEM_VALUE = "recent-searches:clear";
+
 export function buildRootGroups(input: {
   actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
   recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
+  /** Shown first while the box is empty; dropped as soon as anything is typed. */
+  recentSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
 }): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
+  if (input.recentSearchItems && input.recentSearchItems.length > 0) {
+    groups.push({
+      value: "recent-searches",
+      label: "Recent Searches",
+      items: input.recentSearchItems,
+    });
+  }
   if (input.actionItems.length > 0) {
     groups.push({ value: "actions", label: "Actions", items: input.actionItems });
   }

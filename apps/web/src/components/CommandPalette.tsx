@@ -20,11 +20,13 @@ import {
   CornerLeftUpIcon,
   FolderIcon,
   FolderPlusIcon,
+  HistoryIcon,
   LinkIcon,
   MessageSquareIcon,
   SettingsIcon,
   SquarePenIcon,
   TextSearchIcon,
+  XIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -40,6 +42,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { useTimelineFindRequestStore } from "../timelineFindStore";
+import { searchQueryHistoryStore, useSearchQueryHistory } from "../searchQueryHistoryStore";
 import { readEnvironmentApi } from "../environmentApi";
 import { readPrimaryEnvironmentDescriptor, usePrimaryEnvironmentId } from "../environments/primary";
 import {
@@ -90,6 +93,7 @@ import {
   buildProjectActionItems,
   buildRootGroups,
   buildThreadActionItems,
+  CLEAR_RECENT_SEARCHES_ITEM_VALUE,
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
@@ -98,6 +102,7 @@ import {
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
+  RECENT_SEARCH_ITEM_PREFIX,
   RECENT_THREAD_LIMIT,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
@@ -831,6 +836,39 @@ function OpenCommandPaletteDialog() {
     ];
   }, [deferredQuery, navigate, query, searchMessages, threadSearchResponse, threads, updatedSince]);
   const recentThreadItems = allThreadItems.slice(0, RECENT_THREAD_LIMIT);
+  const recentSearches = useSearchQueryHistory();
+  const recentSearchItems = useMemo<CommandPaletteActionItem[]>(() => {
+    if (recentSearches.length === 0) return [];
+    return [
+      ...recentSearches.map(
+        (recentQuery) =>
+          ({
+            kind: "action",
+            value: `${RECENT_SEARCH_ITEM_PREFIX}${recentQuery}`,
+            searchTerms: [recentQuery],
+            title: recentQuery,
+            icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+            titleTrailingContent: <RecentSearchRemoveButton query={recentQuery} />,
+            keepOpen: true,
+            run: async () => {
+              setHighlightedItemValue(null);
+              setQuery(recentQuery);
+            },
+          }) satisfies CommandPaletteActionItem,
+      ),
+      {
+        kind: "action",
+        value: CLEAR_RECENT_SEARCHES_ITEM_VALUE,
+        searchTerms: [],
+        title: "Clear recent searches",
+        icon: <XIcon className={ITEM_ICON_CLASS} />,
+        keepOpen: true,
+        run: async () => {
+          searchQueryHistoryStore.clear();
+        },
+      } satisfies CommandPaletteActionItem,
+    ];
+  }, [recentSearches]);
 
   function pushPaletteView(view: CommandPaletteView): void {
     setViewStack((previousViews) => [
@@ -1187,7 +1225,20 @@ function OpenCommandPaletteDialog() {
     !isRemoteProjectCloneFlow &&
     !query.startsWith(">") &&
     query.trim().length >= 2;
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems });
+  const rootGroups = buildRootGroups({ actionItems, recentThreadItems, recentSearchItems });
+  // A conversation search still in the box when the palette closes (a result
+  // opened, or Escape after reading the list) is remembered for next time.
+  const rememberableSearch = isConversationSearch ? query.trim() : "";
+  const unsavedSearchRef = useRef("");
+  useEffect(() => {
+    unsavedSearchRef.current = rememberableSearch;
+  }, [rememberableSearch]);
+  useEffect(
+    () => () => {
+      if (unsavedSearchRef.current) searchQueryHistoryStore.remember(unsavedSearchRef.current);
+    },
+    [],
+  );
   const activeGroups = currentView ? currentView.groups : rootGroups;
 
   const filteredGroups = filterCommandPaletteGroups({
@@ -1585,6 +1636,16 @@ function OpenCommandPaletteDialog() {
       return;
     }
 
+    if (
+      event.key === "Delete" &&
+      query === "" &&
+      highlightedItemValue?.startsWith(RECENT_SEARCH_ITEM_PREFIX)
+    ) {
+      event.preventDefault();
+      searchQueryHistoryStore.forget(highlightedItemValue.slice(RECENT_SEARCH_ITEM_PREFIX.length));
+      return;
+    }
+
     if (event.key === "Backspace" && query === "" && isSubmenu) {
       event.preventDefault();
       popView();
@@ -1599,6 +1660,13 @@ function OpenCommandPaletteDialog() {
     if (item.kind === "submenu") {
       pushView(item);
       return;
+    }
+
+    if (isConversationSearch && item.value.startsWith("thread-search:")) {
+      searchQueryHistoryStore.remember(query);
+    } else if (!item.keepOpen) {
+      // Running an unrelated command was not a search worth recalling.
+      unsavedSearchRef.current = "";
     }
 
     if (!item.keepOpen) {
@@ -1927,5 +1995,33 @@ function OpenCommandPaletteDialog() {
         </CommandFooter>
       </Command>
     </CommandDialogPopup>
+  );
+}
+
+/** Forgets one recent search without picking it (the row itself fills the box). */
+function RecentSearchRemoveButton({ query }: { query: string }) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={`Remove "${query}" from recent searches`}
+      title="Remove from recent searches (Delete)"
+      className="-me-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/60 hover:bg-muted hover:text-foreground"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        searchQueryHistoryStore.forget(query);
+      }}
+    >
+      <XIcon className="size-3.5" />
+    </button>
   );
 }
