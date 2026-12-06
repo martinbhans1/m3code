@@ -38,6 +38,7 @@ const BASE_SNAPSHOT: OrchestrationShellSnapshot = {
     {
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
       id: ThreadId.make("thread-1"),
       projectId: ProjectId.make("project-1"),
       title: "Thread",

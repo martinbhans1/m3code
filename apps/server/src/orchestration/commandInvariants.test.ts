@@ -85,6 +85,7 @@ const readModel: OrchestrationReadModel = {
       deletedAt: null,
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
     },
     {
       id: ThreadId.make("thread-2"),
@@ -115,6 +116,7 @@ const readModel: OrchestrationReadModel = {
       deletedAt: null,
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
     },
   ],
 };

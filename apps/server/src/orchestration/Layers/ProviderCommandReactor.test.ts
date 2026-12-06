@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { sideChatReferenceLink } from "@t3tools/shared/sideChat";
 import {
   ApprovalRequestId,
   CommandId,
@@ -493,6 +494,134 @@ describe("ProviderCommandReactor", () => {
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("approval-required");
+  });
+
+  it("starts a side chat with the main conversation's context and brings it back when linked", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    const parentId = ThreadId.make("thread-1");
+    const sideChatId = ThreadId.make("thread-side-1");
+
+    await harness.dispatch({
+      type: "thread.turn.start",
+      commandId: CommandId.make("cmd-parent-turn-1"),
+      threadId: parentId,
+      message: {
+        messageId: asMessageId("parent-message-1"),
+        role: "user",
+        text: "Move the invoice export onto the new queue",
+        attachments: [],
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      createdAt: now,
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+
+    await harness.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("cmd-side-chat-create"),
+      threadId: sideChatId,
+      projectId: asProjectId("project-1"),
+      title: "Which queue?",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5-codex",
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      branch: null,
+      worktreePath: null,
+      sideChatOf: parentId,
+      createdAt: now,
+    });
+
+    // The side chat hangs off its parent by the spin-off link, marked as a
+    // side chat so the sidebar keeps it beside the parent instead of listing it.
+    const readModel = await harness.readModel();
+    const sideChat = readModel.threads.find((entry) => entry.id === sideChatId);
+    expect(sideChat?.sideChat).toBe(true);
+    expect(sideChat?.sourceThreadId).toBe(parentId);
+    expect(readModel.threads.find((entry) => entry.id === parentId)?.sideChat).toBe(false);
+
+    await harness.dispatch({
+      type: "thread.turn.start",
+      commandId: CommandId.make("cmd-side-chat-turn-1"),
+      threadId: sideChatId,
+      message: {
+        messageId: asMessageId("side-message-1"),
+        role: "user",
+        text: "Which queue does the export use today?",
+        attachments: [],
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      createdAt: "2026-01-01T00:00:01.000Z",
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    const sideChatTurn = harness.sendTurn.mock.calls[1]?.[0] as {
+      threadId: string;
+      input?: string;
+    };
+    expect(sideChatTurn.threadId).toBe(sideChatId);
+    expect(sideChatTurn.input).toContain("<main-conversation-context>");
+    expect(sideChatTurn.input).toContain("Move the invoice export onto the new queue");
+    expect(sideChatTurn.input?.endsWith("Which queue does the export use today?")).toBe(true);
+
+    await harness.dispatch({
+      type: "thread.turn.start",
+      commandId: CommandId.make("cmd-parent-turn-2"),
+      threadId: parentId,
+      message: {
+        messageId: asMessageId("parent-message-2"),
+        role: "user",
+        text: `Use what we found in ${sideChatReferenceLink({ threadId: sideChatId, title: "Which queue?" })} please`,
+        attachments: [],
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      createdAt: "2026-01-01T00:00:02.000Z",
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 3);
+    const parentTurn = harness.sendTurn.mock.calls[2]?.[0] as { threadId: string; input?: string };
+    expect(parentTurn.threadId).toBe(parentId);
+    expect(parentTurn.input).toContain("<side-chat>");
+    expect(parentTurn.input).toContain("Which queue does the export use today?");
+    // The main conversation's own context is never fed back to it.
+    expect(parentTurn.input).not.toContain("<main-conversation-context>");
+  });
+
+  it("refuses a side chat of a conversation in another project", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    await harness.dispatch({
+      type: "project.create",
+      commandId: CommandId.make("cmd-project-create-2"),
+      projectId: asProjectId("project-2"),
+      title: "Other Project",
+      workspaceRoot: "/tmp/other-project",
+      defaultModelSelection: null,
+      createdAt: now,
+    });
+    await expect(
+      harness.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-side-chat-elsewhere"),
+        threadId: ThreadId.make("thread-side-elsewhere"),
+        projectId: asProjectId("project-2"),
+        title: "Elsewhere",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        sideChatOf: ThreadId.make("thread-1"),
+        createdAt: now,
+      }),
+    ).rejects.toThrow(/different project/);
   });
 
   it("generates a thread title on the first turn", async () => {

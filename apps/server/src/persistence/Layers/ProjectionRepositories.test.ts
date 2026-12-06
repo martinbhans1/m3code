@@ -105,6 +105,7 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
         hasActionableProposedPlan: 0,
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: 0,
         deletedAt: null,
       });
 

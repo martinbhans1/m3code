@@ -659,6 +659,7 @@ describe("incremental orchestration updates", () => {
           {
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: false,
             id: originalThreadId,
             projectId: originalProjectId,
             title: "Original thread",
@@ -690,6 +691,7 @@ describe("incremental orchestration updates", () => {
           {
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: false,
             id: recreatedThreadId,
             projectId: recreatedProjectId,
             title: "Recreated thread",

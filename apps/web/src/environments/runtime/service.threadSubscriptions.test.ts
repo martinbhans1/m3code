@@ -219,6 +219,7 @@ function makeThreadShellSnapshot(params: {
       {
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
         id: params.threadId,
         projectId,
         title: "Thread",

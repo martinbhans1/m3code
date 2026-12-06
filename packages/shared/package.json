@@ -35,6 +35,10 @@
       "types": "./src/threadTags.ts",
       "import": "./src/threadTags.ts"
     },
+    "./sideChat": {
+      "types": "./src/sideChat.ts",
+      "import": "./src/sideChat.ts"
+    },
     "./desktopIdentity": {
       "types": "./src/desktopIdentity.ts",
       "import": "./src/desktopIdentity.ts"

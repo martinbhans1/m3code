@@ -379,6 +379,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         ORDER BY created_at ASC, thread_id ASC
@@ -416,6 +417,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE deleted_at IS NULL
@@ -455,6 +457,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE deleted_at IS NULL
@@ -832,6 +835,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE thread_id = ${threadId}
@@ -873,6 +877,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE thread_id = ${threadId}
@@ -1698,6 +1703,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 session: sessionsByThread.get(row.threadId) ?? null,
                 handoffThreadId: row.handoffThreadId,
                 sourceThreadId: row.sourceThreadId,
+                sideChat: row.sideChat > 0,
               }));
 
               const snapshot = {
@@ -1904,6 +1910,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   session: sessionByThread.get(row.threadId) ?? null,
                   handoffThreadId: row.handoffThreadId,
                   sourceThreadId: row.sourceThreadId,
+                  sideChat: row.sideChat > 0,
                 });
               }
 
@@ -2041,6 +2048,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       hasActionableProposedPlan: row.hasActionableProposedPlan > 0,
                       handoffThreadId: row.handoffThreadId,
                       sourceThreadId: row.sourceThreadId,
+                      sideChat: row.sideChat > 0,
                     } satisfies OrchestrationThreadShell)
                   : Result.failVoid,
               ),
@@ -2184,6 +2192,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   hasActionableProposedPlan: row.hasActionableProposedPlan > 0,
                   handoffThreadId: row.handoffThreadId,
                   sourceThreadId: row.sourceThreadId,
+                  sideChat: row.sideChat > 0,
                 }),
               ),
               updatedAt: updatedAt ?? "1970-01-01T00:00:00.000Z",
@@ -2434,6 +2443,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         hasActionableProposedPlan: threadRow.value.hasActionableProposedPlan > 0,
         handoffThreadId: threadRow.value.handoffThreadId,
         sourceThreadId: threadRow.value.sourceThreadId,
+        sideChat: threadRow.value.sideChat > 0,
       } satisfies OrchestrationThreadShell);
     });
 
@@ -2548,6 +2558,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           completedAt: row.completedAt,
         })),
         session: Option.isSome(sessionRow) ? mapSessionRow(sessionRow.value) : null,
+        handoffThreadId: threadRow.value.handoffThreadId,
+        sourceThreadId: threadRow.value.sourceThreadId,
+        sideChat: threadRow.value.sideChat > 0,
       };
 
       return Option.some(

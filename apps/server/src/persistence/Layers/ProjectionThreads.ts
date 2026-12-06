@@ -58,6 +58,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           has_actionable_proposed_plan,
           handoff_thread_id,
           source_thread_id,
+          is_side_chat,
           deleted_at
         )
         VALUES (
@@ -86,6 +87,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           ${row.hasActionableProposedPlan},
           ${row.handoffThreadId},
           ${row.sourceThreadId},
+          ${row.sideChat},
           ${row.deletedAt}
         )
         ON CONFLICT (thread_id)
@@ -114,6 +116,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           has_actionable_proposed_plan = excluded.has_actionable_proposed_plan,
           handoff_thread_id = excluded.handoff_thread_id,
           source_thread_id = excluded.source_thread_id,
+          is_side_chat = excluded.is_side_chat,
           deleted_at = excluded.deleted_at
       `,
   });
@@ -149,6 +152,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE thread_id = ${threadId}
@@ -186,6 +190,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
           handoff_thread_id AS "handoffThreadId",
           source_thread_id AS "sourceThreadId",
+          is_side_chat AS "sideChat",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE project_id = ${projectId}

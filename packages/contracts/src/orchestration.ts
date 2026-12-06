@@ -374,7 +374,13 @@ export function buildFollowupActivity(input: {
 // another. It is written in both directions — "continuedIn" on the thread being
 // left behind, "spunOffFrom" on the thread picking the work up — so each side
 // can render a link to the other without loading the other thread.
-export const ThreadHandoffDirection = Schema.Literals(["continuedIn", "spunOffFrom"]);
+//
+// "sideChatOf" is written once, on a side chat: a conversation started beside
+// another one to ask something without interrupting it. It points at the same
+// parent link a spin-off does, but marks the thread as living beside its
+// parent rather than as its own sidebar entry. The parent finds its side chats
+// by that link, so nothing is written on the parent's side.
+export const ThreadHandoffDirection = Schema.Literals(["continuedIn", "spunOffFrom", "sideChatOf"]);
 export type ThreadHandoffDirection = typeof ThreadHandoffDirection.Type;
 
 export const ThreadHandoff = Schema.Struct({
@@ -407,7 +413,9 @@ export function buildHandoffActivity(input: {
     summary:
       input.handoff.direction === "continuedIn"
         ? `Continued in ${input.handoff.counterpartTitle}`
-        : `Spun off from ${input.handoff.counterpartTitle}`,
+        : input.handoff.direction === "sideChatOf"
+          ? `Side chat of ${input.handoff.counterpartTitle}`
+          : `Spun off from ${input.handoff.counterpartTitle}`,
     payload: { handoff: input.handoff },
     turnId: null,
     createdAt: input.createdAt,
@@ -566,6 +574,9 @@ export const OrchestrationThread = Schema.Struct({
   // still decode a thread from a server that predates the handoff columns.
   handoffThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   sourceThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  // A side chat of `sourceThreadId`: it lives beside that conversation rather
+  // than as its own sidebar entry. Defaulted like the handoff links.
+  sideChat: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type OrchestrationThread = typeof OrchestrationThread.Type;
 
@@ -636,6 +647,9 @@ export const OrchestrationThreadShell = Schema.Struct({
   // the same reason hasPendingFollowups is.
   handoffThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   sourceThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  // A side chat of `sourceThreadId`: it lives beside that conversation rather
+  // than as its own sidebar entry. Defaulted like the handoff links.
+  sideChat: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type OrchestrationThreadShell = typeof OrchestrationThreadShell.Type;
 
@@ -744,6 +758,10 @@ const ThreadCreateCommand = Schema.Struct({
   ),
   branch: Schema.NullOr(TrimmedNonEmptyString),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  // Start this thread as a side chat of that conversation (see
+  // ThreadHandoffDirection). The side chat's first message is sent to the agent
+  // with the parent conversation so far, so it starts with the same context.
+  sideChatOf: Schema.optional(ThreadId),
   createdAt: IsoDateTime,
 });
 
@@ -842,6 +860,7 @@ const ThreadTurnStartBootstrapCreateThread = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(TrimmedNonEmptyString),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  sideChatOf: Schema.optional(ThreadId),
   createdAt: IsoDateTime,
 });
 

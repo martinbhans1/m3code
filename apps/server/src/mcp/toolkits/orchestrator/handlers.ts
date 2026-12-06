@@ -824,6 +824,9 @@ const loadThreadSummaries = Effect.fn("OrchestratorToolkit.loadThreadSummaries")
         .flatMap((thread) => {
           const isOrchestratorConversation = thread.projectId === options.orchestratorProjectId;
           if (isOrchestratorConversation && thread.id === options.callerThreadId) return [];
+          // A side chat is a quick question beside its conversation, not a
+          // conversation of its own to sweep, steer or hand work to.
+          if (thread.sideChat) return [];
           const access = isOrchestratorConversation
             ? ("watch" as const)
             : options.accessFor(thread.id);

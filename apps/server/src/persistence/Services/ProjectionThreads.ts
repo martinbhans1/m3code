@@ -50,6 +50,8 @@ export const ProjectionThread = Schema.Struct({
   hasActionableProposedPlan: NonNegativeInt,
   handoffThreadId: Schema.NullOr(ThreadId),
   sourceThreadId: Schema.NullOr(ThreadId),
+  /** 1 when this thread is a side chat of `sourceThreadId`. */
+  sideChat: NonNegativeInt,
   deletedAt: Schema.NullOr(IsoDateTime),
 });
 export type ProjectionThread = typeof ProjectionThread.Type;

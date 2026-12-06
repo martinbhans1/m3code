@@ -290,6 +290,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       hasActionableProposedPlan: false,
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
     } satisfies Omit<OrchestrationThreadShell, "id">;
 
     expect(
@@ -455,6 +456,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           hasActionableProposedPlan: false,
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         } satisfies OrchestrationThreadShell;
 
         const orchestrationEngine = {
@@ -621,6 +623,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           hasActionableProposedPlan: false,
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         } satisfies OrchestrationThreadShell;
 
         const descriptor = {

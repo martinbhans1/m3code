@@ -216,6 +216,7 @@ const makeDefaultOrchestrationReadModel = () => {
         deletedAt: null,
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
       },
     ],
   };
@@ -252,6 +253,7 @@ const makeDefaultOrchestrationThreadShell = (
     hasActionableProposedPlan: false,
     handoffThreadId: null,
     sourceThreadId: null,
+    sideChat: false,
     ...overrides,
   };
 };
@@ -5503,6 +5505,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             deletedAt: null,
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: false,
           },
         ],
       };

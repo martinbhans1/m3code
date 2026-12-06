@@ -240,7 +240,19 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
-      return {
+      // A side chat must hang off a live conversation in the same project:
+      // its whole point is to start with that conversation's context.
+      const sideChatParent =
+        command.sideChatOf === undefined
+          ? null
+          : yield* requireThread({ readModel, command, threadId: command.sideChatOf });
+      if (sideChatParent !== null && sideChatParent.projectId !== command.projectId) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Side chat parent '${sideChatParent.id}' belongs to a different project.`,
+        });
+      }
+      const createdEvent: Omit<OrchestrationEvent, "sequence"> = {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
@@ -261,6 +273,37 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           updatedAt: command.createdAt,
         },
       };
+      if (sideChatParent === null) {
+        return createdEvent;
+      }
+      // The parent link rides the same handoff activity a spin-off records, in
+      // the same decision, so no reader ever sees the thread without it.
+      const crypto = yield* Crypto.Crypto;
+      const activityId = EventId.make(yield* crypto.randomUUIDv4);
+      const sideChatLinkEvent: Omit<OrchestrationEvent, "sequence"> = {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: command.createdAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.activity-appended",
+        payload: {
+          threadId: command.threadId,
+          activity: buildHandoffActivity({
+            id: activityId,
+            handoff: {
+              direction: "sideChatOf",
+              counterpartThreadId: sideChatParent.id,
+              counterpartTitle: sideChatParent.title,
+              followupId: null,
+              createdAt: command.createdAt,
+            },
+            createdAt: command.createdAt,
+          }),
+        },
+      };
+      return [createdEvent, sideChatLinkEvent];
     }
 
     case "thread.delete": {

@@ -97,6 +97,7 @@ describe("orchestration projector", () => {
         deletedAt: null,
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
         messages: [],
         proposedPlans: [],
         activities: [],

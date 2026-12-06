@@ -138,6 +138,39 @@ export function renderSeedHistory(
   if (selected.length === 0) {
     return undefined;
   }
+  return renderHistoryDigest(selected, {
+    tag: SEED_HISTORY_TAG,
+    introLines: [
+      "Your previous agent session for this conversation could no longer be resumed" +
+        (options?.reason ? ` (${options.reason})` : "") +
+        ", so you are starting fresh. This is not a new conversation: the exchange below",
+      "already happened and the user can see all of it in the thread. It was rebuilt from" +
+        " the messages this app stores, so it is text only — none of the tool output,",
+      "reasoning, file state or working context from those turns survived. Treat it as your" +
+        " own prior work, rely on nothing beyond it, and re-check the current state of",
+      "anything you are told you did rather than assuming it is still true. If the user" +
+        " asks about something that is not here, say plainly that it is outside the",
+      "history you were given.",
+    ],
+  });
+}
+
+/**
+ * Render messages, already chosen and in order, as a bounded block wrapped in
+ * `<tag>`: the intro, then older messages one line each, then the most recent
+ * exchange in full. Shared by the rebuilt-session seed and by side chats, which
+ * hand a conversation's history to an agent that was not there for it.
+ */
+export function renderHistoryDigest(
+  selected: ReadonlyArray<SeedHistoryMessage>,
+  options: {
+    readonly tag: string;
+    readonly introLines: ReadonlyArray<string>;
+  },
+): SeedHistoryResult | undefined {
+  if (selected.length === 0) {
+    return undefined;
+  }
 
   // Walk backwards from the newest: the recent exchange is what the next turn
   // depends on, so it gets the budget first and older messages take what is left.
@@ -165,25 +198,8 @@ export function renderSeedHistory(
   const droppedCount = older.length - condensedSource.length;
 
   const lines: Array<string> = [];
-  lines.push(`<${SEED_HISTORY_TAG}>`);
-  lines.push(
-    "Your previous agent session for this conversation could no longer be resumed" +
-      (options?.reason ? ` (${options.reason})` : "") +
-      ", so you are starting fresh. This is not a new conversation: the exchange below",
-  );
-  lines.push(
-    "already happened and the user can see all of it in the thread. It was rebuilt from" +
-      " the messages this app stores, so it is text only — none of the tool output,",
-  );
-  lines.push(
-    "reasoning, file state or working context from those turns survived. Treat it as your" +
-      " own prior work, rely on nothing beyond it, and re-check the current state of",
-  );
-  lines.push(
-    "anything you are told you did rather than assuming it is still true. If the user" +
-      " asks about something that is not here, say plainly that it is outside the",
-  );
-  lines.push("history you were given.");
+  lines.push(`<${options.tag}>`);
+  lines.push(...options.introLines);
   lines.push("");
 
   if (condensedSource.length > 0) {
@@ -218,7 +234,7 @@ export function renderSeedHistory(
     }
   }
   lines.push("");
-  lines.push(`</${SEED_HISTORY_TAG}>`);
+  lines.push(`</${options.tag}>`);
 
   return {
     text: lines.join("\n"),
