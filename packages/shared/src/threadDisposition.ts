@@ -80,6 +80,17 @@ export function isAttentionSuperseded(
 }
 
 /**
+ * The wake time of a snooze with no end: far enough out that it never comes,
+ * so the conversation stays put away until the user wakes it (or the agent
+ * needs them). A sentinel rather than a null keeps "snoozed" a single field.
+ */
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
+export function isIndefiniteSnooze(snoozedUntil: string): boolean {
+  return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
+}
+
+/**
  * Whether a conversation has gone cold: quiet for long enough to have dropped
  * out of the user's head, with work its own agent recorded as still open.
  *

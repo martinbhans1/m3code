@@ -59,6 +59,8 @@ import { terminalDebugLog } from "../terminal/terminalDebugLog";
 import { ThreadDetailScreen } from "./ThreadDetailScreen";
 import { ThreadGitControls } from "./ThreadGitControls";
 import { ThreadNavigationDrawer } from "./ThreadNavigationDrawer";
+import { ThreadSnoozeSheet, wakeThread, type SnoozeTarget } from "./ThreadSnoozeSheet";
+import { formatSnoozeWake, isThreadSnoozed } from "@t3tools/client-runtime";
 import { useSelectedThreadCommands } from "../../state/use-selected-thread-commands";
 import { useSelectedThreadFollowups } from "../../state/use-selected-thread-followups";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -122,6 +124,7 @@ export function ThreadRouteScreen() {
     threadId?: string | string[];
   }>();
   const [drawerVisible, setDrawerVisible] = useState(false);
+  const [snoozeTarget, setSnoozeTarget] = useState<SnoozeTarget | null>(null);
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
   const threadId = firstRouteParam(params.threadId);
@@ -468,6 +471,13 @@ export function ThreadRouteScreen() {
 
   const isCompleted = selectedThreadDetail.doneAt !== null;
   const goal = selectedThreadDetail.goal;
+  const isSnoozed = isThreadSnoozed(selectedThread, Date.now());
+  // Snoozed: wake it straight away. Awake: choose how long in the snooze sheet.
+  const snoozeLabel = isSnoozed ? "Wake now" : "Snooze…";
+  const snoozeOrWake = () => {
+    if (isSnoozed) void wakeThread(selectedThread);
+    else setSnoozeTarget(selectedThread);
+  };
   // Long-press on the title: everything about the conversation itself, as
   // opposed to the git and terminal controls in the toolbar below.
   const openThreadActions = () => {
@@ -490,18 +500,28 @@ export function ThreadRouteScreen() {
     const offersSideChat = !sideChats.isSideChat;
     if (Platform.OS !== "ios") {
       // Android has no text prompt; the goal line above the feed edits it there.
-      Alert.alert(selectedThreadDetail.title, goal ? `Goal: ${goal}` : "No goal yet", [
-        {
-          text: isCompleted ? "Reopen" : "Mark completed",
-          onPress: () => void commands.onSetThreadCompleted(!isCompleted),
-        },
-        ...(offersSideChat ? [{ text: "New side chat", onPress: handleNewSideChat }] : []),
-        { text: "Cancel", style: "cancel" },
-      ]);
+      // Android alerts show at most three buttons, so when a side chat is on
+      // offer it takes Cancel's place; tapping outside the alert still cancels.
+      Alert.alert(
+        selectedThreadDetail.title,
+        goal ? `Goal: ${goal}` : "No goal yet",
+        [
+          {
+            text: isCompleted ? "Reopen" : "Mark completed",
+            onPress: () => void commands.onSetThreadCompleted(!isCompleted),
+          },
+          { text: snoozeLabel, onPress: snoozeOrWake },
+          offersSideChat
+            ? { text: "New side chat", onPress: handleNewSideChat }
+            : { text: "Cancel", style: "cancel" },
+        ],
+        { cancelable: true },
+      );
       return;
     }
     const options = [
       isCompleted ? "Reopen" : "Mark completed",
+      snoozeLabel,
       goal ? "Edit goal" : "Set goal",
       "Rename",
       ...(offersSideChat ? ["New side chat"] : []),
@@ -516,14 +536,18 @@ export function ThreadRouteScreen() {
       },
       (index) => {
         if (index === 0) void commands.onSetThreadCompleted(!isCompleted);
-        else if (index === 1) editGoal();
-        else if (index === 2) rename();
-        else if (index === 3 && offersSideChat) handleNewSideChat();
+        else if (index === 1) snoozeOrWake();
+        else if (index === 2) editGoal();
+        else if (index === 3) rename();
+        else if (index === 4 && offersSideChat) handleNewSideChat();
       },
     );
   };
 
   const headerSubtitle = [
+    isSnoozed
+      ? `Snoozed · wakes ${formatSnoozeWake(selectedThread.snoozedUntil!, { now: Date.now() })}`
+      : null,
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
   ]
@@ -653,6 +677,8 @@ export function ThreadRouteScreen() {
           }}
           onStartNewTask={() => router.push("/new")}
         />
+
+        <ThreadSnoozeSheet target={snoozeTarget} onClose={() => setSnoozeTarget(null)} />
       </View>
     </>
   );

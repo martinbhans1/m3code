@@ -99,6 +99,7 @@ export type IdleCompactionDecision =
         | "disabled"
         | "thread_unavailable"
         | "thread_done"
+        | "thread_snoozed"
         | "not_claude"
         | "model_changed"
         | "turn_superseded"
@@ -136,6 +137,9 @@ export const decideIdleCompaction = (input: {
   }
   // Settled by the user. A new message would also clear the mark.
   if (thread.doneAt !== null) return { compact: false, reason: "thread_done" };
+  // Put away by the user. The compaction's reply counts as the agent speaking
+  // and would wake it early, which is exactly what the snooze asked not to.
+  if (thread.snoozedUntil != null) return { compact: false, reason: "thread_snoozed" };
 
   // The `/compact` goes wherever the thread points now, so that has to still
   // be the Claude instance holding the cache.

@@ -562,6 +562,13 @@ export const OrchestrationThread = Schema.Struct({
   goal: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // Names from the project's controlled tag vocabulary.
   tags: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // Snooze: hidden from the active list until snoozedUntil passes, at which
+  // point the server wakes it (thread.unsnoozed) and stamps snoozeWokeAt so the
+  // conversation sorts back to the top as if it had fresh activity. Optional so
+  // payloads from servers that predate snoozing still decode.
+  snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  snoozedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  snoozeWokeAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   deletedAt: Schema.NullOr(IsoDateTime),
   messages: Schema.Array(OrchestrationMessage),
   proposedPlans: Schema.Array(OrchestrationProposedPlan).pipe(
@@ -630,6 +637,13 @@ export const OrchestrationThreadShell = Schema.Struct({
   goal: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // Names from the project's controlled tag vocabulary.
   tags: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // Snooze: hidden from the active list until snoozedUntil passes, at which
+  // point the server wakes it (thread.unsnoozed) and stamps snoozeWokeAt so the
+  // conversation sorts back to the top as if it had fresh activity. Optional so
+  // payloads from servers that predate snoozing still decode.
+  snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  snoozedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  snoozeWokeAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   session: Schema.NullOr(OrchestrationSession),
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
   hasPendingApprovals: Schema.Boolean,
@@ -824,6 +838,25 @@ const ThreadAttentionSetCommand = Schema.Struct({
   attention: Schema.NullOr(ThreadAttention),
 });
 
+/**
+ * Hide a conversation from the active list until a wake time. The server wakes
+ * it on time (and early, when the agent speaks or needs the user), so the
+ * wake-up happens with no client open.
+ */
+const ThreadSnoozeCommand = Schema.Struct({
+  type: Schema.Literal("thread.snooze"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  snoozedUntil: IsoDateTime,
+});
+
+/** Wake a snoozed conversation by hand. */
+const ThreadUnsnoozeCommand = Schema.Struct({
+  type: Schema.Literal("thread.unsnooze"),
+  commandId: CommandId,
+  threadId: ThreadId,
+});
+
 const ThreadMetaUpdateCommand = Schema.Struct({
   type: Schema.Literal("thread.meta.update"),
   commandId: CommandId,
@@ -1015,6 +1048,8 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadMarkDoneCommand,
   ThreadUnmarkDoneCommand,
   ThreadAttentionSetCommand,
+  ThreadSnoozeCommand,
+  ThreadUnsnoozeCommand,
   ThreadMetaUpdateCommand,
   ThreadRuntimeModeSetCommand,
   ThreadInteractionModeSetCommand,
@@ -1047,6 +1082,8 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadMarkDoneCommand,
   ThreadUnmarkDoneCommand,
   ThreadAttentionSetCommand,
+  ThreadSnoozeCommand,
+  ThreadUnsnoozeCommand,
   ThreadMetaUpdateCommand,
   ThreadRuntimeModeSetCommand,
   ThreadInteractionModeSetCommand,
@@ -1126,7 +1163,19 @@ const ThreadRevertCompleteCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+/**
+ * The server's snooze timer firing. Carries the wake time it was scheduled for,
+ * so a timer that lost a race with a re-snooze cannot wake the newer snooze.
+ */
+const ThreadSnoozeExpireCommand = Schema.Struct({
+  type: Schema.Literal("thread.snooze.expire"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  snoozedUntil: IsoDateTime,
+});
+
 const InternalOrchestrationCommand = Schema.Union([
+  ThreadSnoozeExpireCommand,
   ThreadSessionSetCommand,
   ThreadMessageAssistantDeltaCommand,
   ThreadMessageAssistantCompleteCommand,
@@ -1156,6 +1205,8 @@ export const OrchestrationEventType = Schema.Literals([
   "thread.marked-done",
   "thread.unmarked-done",
   "thread.attention-set",
+  "thread.snoozed",
+  "thread.unsnoozed",
   "thread.meta-updated",
   "thread.runtime-mode-set",
   "thread.interaction-mode-set",
@@ -1261,6 +1312,28 @@ export const ThreadUnmarkedDonePayload = Schema.Struct({
 export const ThreadAttentionSetPayload = Schema.Struct({
   threadId: ThreadId,
   attention: Schema.NullOr(ThreadAttention),
+  updatedAt: IsoDateTime,
+});
+
+export const ThreadSnoozedPayload = Schema.Struct({
+  threadId: ThreadId,
+  snoozedUntil: IsoDateTime,
+  snoozedAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+
+/**
+ * Why a snoozed conversation woke: the user asked, its time came, or the agent
+ * did something the user should see (a new message, an approval, a question).
+ */
+export const ThreadUnsnoozeReason = Schema.Literals(["user", "timer", "activity"]);
+export type ThreadUnsnoozeReason = typeof ThreadUnsnoozeReason.Type;
+
+export const ThreadUnsnoozedPayload = Schema.Struct({
+  threadId: ThreadId,
+  reason: ThreadUnsnoozeReason,
+  /** Becomes the thread's snoozeWokeAt, which lifts it to the top of the list. */
+  wokeAt: Schema.NullOr(IsoDateTime),
   updatedAt: IsoDateTime,
 });
 
@@ -1458,6 +1531,16 @@ export const OrchestrationEvent = Schema.Union([
     ...EventBaseFields,
     type: Schema.Literal("thread.attention-set"),
     payload: ThreadAttentionSetPayload,
+  }),
+  Schema.Struct({
+    ...EventBaseFields,
+    type: Schema.Literal("thread.snoozed"),
+    payload: ThreadSnoozedPayload,
+  }),
+  Schema.Struct({
+    ...EventBaseFields,
+    type: Schema.Literal("thread.unsnoozed"),
+    payload: ThreadUnsnoozedPayload,
   }),
   Schema.Struct({
     ...EventBaseFields,

@@ -16,12 +16,14 @@ import { useThemeColor } from "../../lib/useThemeColor";
 import { AppText as Text } from "../../components/AppText";
 import { StatusPill } from "../../components/StatusPill";
 import { groupProjectsByRepository } from "../../lib/repositoryGroups";
+import { threadActivityMs } from "../../lib/threadSnooze";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
 import { threadStatusTone } from "./threadPresentation";
 import {
   EnvironmentScopedProjectShell,
   EnvironmentScopedThreadShell,
+  isThreadSnoozed,
 } from "@t3tools/client-runtime";
 
 const threadActivityOrder = Order.mapInput(
@@ -30,7 +32,7 @@ const threadActivityOrder = Order.mapInput(
     title: Order.String,
   }),
   (thread: EnvironmentScopedThreadShell) => ({
-    activityAt: new Date(thread.updatedAt ?? thread.createdAt).getTime(),
+    activityAt: threadActivityMs(thread),
     title: thread.title,
   }),
 );
@@ -57,10 +59,14 @@ export function ThreadNavigationDrawer(props: {
   const primaryForeground = useThemeColor("--color-primary-foreground");
   const borderSubtleColor = useThemeColor("--color-border-subtle");
 
-  const repositoryGroups = useMemo(
-    () => groupProjectsByRepository({ projects: props.projects, threads: props.threads }),
-    [props.projects, props.threads],
-  );
+  // Snoozed conversations stay out of the quick switcher until they wake.
+  const repositoryGroups = useMemo(() => {
+    const nowMs = Date.now();
+    return groupProjectsByRepository({
+      projects: props.projects,
+      threads: props.threads.filter((thread) => !isThreadSnoozed(thread, nowMs)),
+    });
+  }, [props.projects, props.threads]);
   const groupedThreads = useMemo(
     () =>
       repositoryGroups.map((group) => {

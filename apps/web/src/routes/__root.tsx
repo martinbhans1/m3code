@@ -15,6 +15,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
+import { CustomSnoozeDialog } from "../components/ThreadSnooze";
 import { ProviderUpdateLaunchNotification } from "../components/ProviderUpdateLaunchNotification";
 import { QueuedTurnDrainer } from "../components/QueuedTurnDrainer";
 import { ProviderUsageNotifications } from "../components/ProviderUsageNotifications";
@@ -141,6 +142,7 @@ function RootRouteView() {
         <EnvironmentConnectionManagerBootstrap />
         <RelayClientInstallDialog />
         <SshPasswordPromptDialog />
+        {primaryEnvironmentAuthenticated ? <CustomSnoozeDialog /> : null}
         <HostedStaticEnvironmentBootstrap />
         {primaryEnvironmentAuthenticated ? <EventRouter /> : null}
         {primaryEnvironmentAuthenticated ? <ProviderUpdateLaunchNotification /> : null}

@@ -72,12 +72,20 @@ import {
   ORCHESTRATOR_ACCESS_LABELS,
 } from "../lib/orchestratorAccess";
 import {
+  isThreadSnoozed,
   parseScopedThreadKey,
+  partitionSnoozedThreads,
   scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime";
+import {
+  handleSnoozeContextMenuClick,
+  SidebarSnoozedSection,
+  snoozeContextMenuItems,
+  useSnoozeNowMs,
+} from "./ThreadSnooze";
 import { Link, useLocation, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import {
   MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
@@ -1312,6 +1320,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const sidebarThreadByKeyRef = useRef(sidebarThreadByKey);
   sidebarThreadByKeyRef.current = sidebarThreadByKey;
   const projectThreads = sidebarThreads;
+  const snoozeNowMs = useSnoozeNowMs(projectThreads);
   const projectExpanded = useUiStateStore(
     (state) => state.projectExpandedById[project.projectKey] ?? true,
   );
@@ -1409,6 +1418,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       return (
         thread.archivedAt === null &&
         !pinnedThreadKeySet.has(threadKey) &&
+        // Snoozed conversations live in the Snoozed section until they wake,
+        // even the open one: putting it away is what the user just asked for.
+        !isThreadSnoozed(thread, snoozeNowMs) &&
         (threadKey === activeRouteThreadKey || threadMatchesListFilter(thread, listFilter))
       );
     });
@@ -1463,6 +1475,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     pinnedThreadKeySet,
     projectThreads,
     resolveProjectThreadStatus,
+    snoozeNowMs,
     threadSortOrder,
     nestSpunOffThreads,
   ]);
@@ -2287,6 +2300,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             id: isDone ? "unmark-done" : "mark-done",
             label: isDone ? "Reopen thread" : "Mark completed",
           },
+          ...snoozeContextMenuItems(thread),
           // Only offered while the flag is up: it is how a stale "needs you"
           // goes away when the user handled it somewhere other than a reply.
           ...(thread.attention?.state === "needs_you"
@@ -2333,6 +2347,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
 
       if (clicked === "mark-done" || clicked === "unmark-done") {
         void setThreadDone(threadRef, clicked === "mark-done");
+        return;
+      }
+
+      if (handleSnoozeContextMenuClick(clicked, threadRef)) {
         return;
       }
 
@@ -4038,6 +4056,11 @@ export default function Sidebar() {
     () => sidebarThreads.filter((thread) => thread.archivedAt === null),
     [sidebarThreads],
   );
+  const snoozeNowMs = useSnoozeNowMs(visibleThreads);
+  const snoozedThreads = useMemo(
+    () => partitionSnoozedThreads(visibleThreads, snoozeNowMs).snoozed,
+    [visibleThreads, snoozeNowMs],
+  );
   const sortedProjects = useMemo(() => {
     const sortableProjects = sidebarProjects.map((project) => ({
       ...project,
@@ -4104,7 +4127,8 @@ export default function Sidebar() {
     const groupsByProjectKey = new Map<string, SidebarPinnedThreadGroup>();
     for (const threadKey of pinnedThreadKeys) {
       const thread = sidebarThreadByKey.get(threadKey);
-      if (!thread || thread.archivedAt !== null) {
+      // A snoozed pin waits in the Snoozed section like any other conversation.
+      if (!thread || thread.archivedAt !== null || isThreadSnoozed(thread, snoozeNowMs)) {
         continue;
       }
       const physicalKey =
@@ -4144,6 +4168,7 @@ export default function Sidebar() {
     projectPhysicalKeyByScopedRef,
     sidebarProjectByKey,
     sidebarThreadByKey,
+    snoozeNowMs,
     sortedProjects,
   ]);
   const pinnedVisibleThreadKeys = useMemo(
@@ -4162,6 +4187,7 @@ export default function Sidebar() {
         (threadsByProjectKey.get(project.projectKey) ?? []).filter(
           (thread) =>
             thread.archivedAt === null &&
+            !isThreadSnoozed(thread, snoozeNowMs) &&
             !pinnedThreadKeySet.has(
               scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
             ),
@@ -4203,6 +4229,7 @@ export default function Sidebar() {
     pinnedVisibleThreadKeys,
     projectExpandedById,
     routeThreadKey,
+    snoozeNowMs,
     sortedProjects,
     threadLastVisitedAtById,
     threadsByProjectKey,
@@ -4617,6 +4644,15 @@ export default function Sidebar() {
             attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
             projectsLength={projects.length}
           />
+
+          <div className="max-h-[40vh] shrink-0 overflow-y-auto">
+            <SidebarSnoozedSection
+              threads={snoozedThreads}
+              nowMs={snoozeNowMs}
+              activeRouteThreadKey={routeThreadKey}
+              navigateToThread={navigateToThread}
+            />
+          </div>
 
           <SidebarSeparator />
           <SidebarChromeFooter />

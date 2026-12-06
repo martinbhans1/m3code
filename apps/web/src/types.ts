@@ -181,6 +181,10 @@ export interface SidebarThreadSummary {
   runningSubagentCount: number;
   /** The agent's end-of-turn verdict; cleared when the user replies. */
   attention: ThreadAttention | null;
+  /** When a snooze ends; set while the conversation is put away. */
+  snoozedUntil?: string | null | undefined;
+  /** When it last woke from a snooze, which lifts it to the top of the list. */
+  snoozeWokeAt?: string | null | undefined;
   hasActionableProposedPlan: boolean;
   /** Set when this thread's work was deliberately continued in another one. */
   handoffThreadId: ThreadId | null;
