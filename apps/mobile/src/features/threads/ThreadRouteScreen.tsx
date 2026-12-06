@@ -92,7 +92,7 @@ export function ThreadRouteScreen() {
     useRemoteEnvironmentState();
   const { connectionState, connectionError: aggregateConnectionError } =
     useRemoteConnectionStatus();
-  const { projects, threads } = useRemoteCatalog();
+  const { projects, listedThreads } = useRemoteCatalog();
   const { selectedThread, selectedThreadProject, selectedEnvironmentConnection } =
     useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
@@ -484,7 +484,7 @@ export function ThreadRouteScreen() {
         <ThreadNavigationDrawer
           visible={drawerVisible}
           projects={projects}
-          threads={threads}
+          threads={listedThreads}
           selectedThreadKey={selectedThreadKey}
           onClose={() => setDrawerVisible(false)}
           onSelectThread={(thread) => {

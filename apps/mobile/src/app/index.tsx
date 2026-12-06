@@ -1,10 +1,11 @@
+import { isSideChat } from "@t3tools/client-runtime";
 import { approvedThreadTags } from "@t3tools/shared/threadTags";
 import { Stack, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Text as RNText, View } from "react-native";
 
 import { buildThreadRoutePath } from "../lib/routes";
-import { scopedProjectKey } from "../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../lib/scopedEntities";
 import { useRemoteCatalog } from "../state/use-remote-catalog";
 import { useRemoteEnvironmentState } from "../state/use-remote-environment-registry";
 import { HomeScreen } from "../features/home/HomeScreen";
@@ -18,7 +19,17 @@ export default function HomeRouteScreen() {
     serverConfigByEnvironmentId,
     state: catalogState,
     threads,
+    listedThreads,
   } = useRemoteCatalog();
+  const sideChatThreadKeys = useMemo(
+    () =>
+      new Set(
+        threads
+          .filter((thread) => isSideChat(thread))
+          .map((thread) => scopedThreadKey(thread.environmentId, thread.id)),
+      ),
+    [threads],
+  );
   const orchestratorProjectKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const project of projects) {
@@ -183,7 +194,8 @@ export default function HomeRouteScreen() {
 
       <HomeScreen
         projects={projects}
-        threads={threads}
+        threads={listedThreads}
+        sideChatThreadKeys={sideChatThreadKeys}
         catalogState={catalogState}
         savedConnectionsById={savedConnectionsById}
         searchQuery={searchQuery}

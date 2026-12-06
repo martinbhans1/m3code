@@ -35,6 +35,7 @@ function makeThread(
     tags: [],
     handoffThreadId: null,
     sourceThreadId: null,
+    sideChat: false,
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,

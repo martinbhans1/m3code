@@ -8,6 +8,7 @@ import {
   EnvironmentScopedThreadShell,
   scopeProjectShell,
   scopeThreadShell,
+  withoutSideChats,
 } from "@t3tools/client-runtime";
 
 import { ConnectedEnvironmentSummary } from "./remote-runtime-types";
@@ -117,6 +118,11 @@ export function useRemoteCatalog() {
     return Arr.sort(scopedThreads, threadsSortOrder);
   }, [savedConnectionsById, shellSnapshotStates]);
 
+  // What a conversation list shows. A side chat lives beside its conversation,
+  // so it is reachable from there and never listed on its own; `threads` keeps
+  // it for everything that looks a thread up by id.
+  const listedThreads = useMemo(() => withoutSideChats(threads), [threads]);
+
   const serverConfigByEnvironmentId = useMemo(
     () =>
       Object.fromEntries(
@@ -194,6 +200,7 @@ export function useRemoteCatalog() {
   return {
     projects,
     threads,
+    listedThreads,
     serverConfigByEnvironmentId,
     connectionState: state.connectionState,
     connectionError: state.connectionError,
