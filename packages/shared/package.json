@@ -43,6 +43,50 @@
       "types": "./src/desktopIdentity.ts",
       "import": "./src/desktopIdentity.ts"
     },
+    "./filePreview": {
+      "types": "./src/filePreview/kind.ts",
+      "import": "./src/filePreview/kind.ts"
+    },
+    "./filePreview/bytes": {
+      "types": "./src/filePreview/bytes.ts",
+      "import": "./src/filePreview/bytes.ts"
+    },
+    "./filePreview/documentModel": {
+      "types": "./src/filePreview/documentModel.ts",
+      "import": "./src/filePreview/documentModel.ts"
+    },
+    "./filePreview/font": {
+      "types": "./src/filePreview/font.ts",
+      "import": "./src/filePreview/font.ts"
+    },
+    "./filePreview/image": {
+      "types": "./src/filePreview/image.ts",
+      "import": "./src/filePreview/image.ts"
+    },
+    "./filePreview/notebook": {
+      "types": "./src/filePreview/notebook.ts",
+      "import": "./src/filePreview/notebook.ts"
+    },
+    "./filePreview/parse": {
+      "types": "./src/filePreview/parse.ts",
+      "import": "./src/filePreview/parse.ts"
+    },
+    "./filePreview/slides": {
+      "types": "./src/filePreview/slides.ts",
+      "import": "./src/filePreview/slides.ts"
+    },
+    "./filePreview/spreadsheet": {
+      "types": "./src/filePreview/spreadsheet.ts",
+      "import": "./src/filePreview/spreadsheet.ts"
+    },
+    "./filePreview/sqlite": {
+      "types": "./src/filePreview/sqlite.ts",
+      "import": "./src/filePreview/sqlite.ts"
+    },
+    "./filePreview/zip": {
+      "types": "./src/filePreview/zip.ts",
+      "import": "./src/filePreview/zip.ts"
+    },
     "./git": {
       "types": "./src/git.ts",
       "import": "./src/git.ts"
@@ -221,7 +265,9 @@
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "effect": "catalog:",
+    "fflate": "0.8.3",
     "jose": "catalog:",
+    "tiff": "7.1.3",
     "yaml": "catalog:"
   },
   "devDependencies": {

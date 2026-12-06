@@ -111,6 +111,51 @@ it.layer(TestLayer, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  describe("readFileBytes", () => {
+    it.effect("returns binary files whole, base64-encoded", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x00, 0x10]);
+        yield* fileSystem.writeFile(path.join(cwd, "archive.zip"), bytes).pipe(Effect.orDie);
+
+        const result = yield* workspaceFileSystem.readFileBytes({
+          cwd,
+          relativePath: "archive.zip",
+        });
+
+        expect(result).toEqual({
+          relativePath: "archive.zip",
+          byteLength: 8,
+          base64: Buffer.from(bytes).toString("base64"),
+        });
+      }),
+    );
+
+    it.effect("rejects symlinks that resolve outside the workspace root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "secret.db", "outside\n");
+        yield* fileSystem.symlink(
+          path.join(outsideDir, "secret.db"),
+          path.join(cwd, "linked-secret.db"),
+        );
+
+        const error = yield* workspaceFileSystem
+          .readFileBytes({ cwd, relativePath: "linked-secret.db" })
+          .pipe(Effect.flip);
+
+        expect(error.message).toContain("resolves outside the project root");
+      }),
+    );
+  });
+
   describe("writeFile", () => {
     it.effect("writes files relative to the workspace root", () =>
       Effect.gen(function* () {

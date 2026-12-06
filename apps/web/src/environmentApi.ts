@@ -21,6 +21,7 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
     projects: {
       listEntries: rpcClient.projects.listEntries,
       readFile: rpcClient.projects.readFile,
+      readFileBytes: rpcClient.projects.readFileBytes,
       searchEntries: rpcClient.projects.searchEntries,
       writeFile: rpcClient.projects.writeFile,
     },

@@ -86,6 +86,7 @@
     "expo-updates": "~56.0.17",
     "expo-web-browser": "~56.0.5",
     "expo-widgets": "~56.0.15",
+    "pele": "^1.8.0",
     "punycode": "^2.3.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",

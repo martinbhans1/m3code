@@ -11,6 +11,8 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
 import type {
+  ProjectReadFileBytesInput,
+  ProjectReadFileBytesResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -44,6 +46,17 @@ export interface WorkspaceFileSystemShape {
     input: ProjectReadFileInput,
   ) => Effect.Effect<
     ProjectReadFileResult,
+    WorkspaceFileSystemError | WorkspacePathOutsideRootError
+  >;
+
+  /**
+   * Read a whole file's raw bytes relative to the workspace root, for binary
+   * previews. Refuses files over the preview byte limit instead of truncating.
+   */
+  readonly readFileBytes: (
+    input: ProjectReadFileBytesInput,
+  ) => Effect.Effect<
+    ProjectReadFileBytesResult,
     WorkspaceFileSystemError | WorkspacePathOutsideRootError
   >;
 

@@ -25,6 +25,8 @@ import type { SecretRequestAnswerInput } from "./secretRequest.ts";
 import type {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
+  ProjectReadFileBytesInput,
+  ProjectReadFileBytesResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectSearchEntriesInput,
@@ -1138,6 +1140,7 @@ export interface EnvironmentApi {
   projects: {
     listEntries: (input: ProjectListEntriesInput) => Promise<ProjectListEntriesResult>;
     readFile: (input: ProjectReadFileInput) => Promise<ProjectReadFileResult>;
+    readFileBytes: (input: ProjectReadFileBytesInput) => Promise<ProjectReadFileBytesResult>;
     searchEntries: (input: ProjectSearchEntriesInput) => Promise<ProjectSearchEntriesResult>;
     writeFile: (input: ProjectWriteFileInput) => Promise<ProjectWriteFileResult>;
   };

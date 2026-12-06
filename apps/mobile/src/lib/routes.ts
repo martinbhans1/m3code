@@ -92,6 +92,29 @@ export function buildThreadFileNavigation(
   };
 }
 
+/** Open a file someone attached to a chat message in the full preview. */
+export function buildThreadAttachmentNavigation(
+  input: ThreadRouteInput | PlainThreadRouteInput,
+  attachment: {
+    readonly id: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly sizeBytes: number;
+  },
+): Href {
+  return {
+    pathname: "/threads/[environmentId]/[threadId]/attachment",
+    params: {
+      environmentId: String(input.environmentId),
+      threadId: String("threadId" in input ? input.threadId : input.id),
+      id: attachment.id,
+      name: attachment.name,
+      mime: attachment.mimeType,
+      size: String(attachment.sizeBytes),
+    },
+  };
+}
+
 export function dismissRoute(router: Router) {
   if (router.canGoBack()) {
     router.back();

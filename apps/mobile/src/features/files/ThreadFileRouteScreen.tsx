@@ -1,38 +1,54 @@
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { filePreviewKind, type FilePreviewKind } from "@t3tools/shared/filePreview";
+import { base64ToBytes } from "@t3tools/shared/filePreview/bytes";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, ScrollView, Text as NativeText, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/AppText";
-import { EmptyState } from "../../components/EmptyState";
+import { resolveAssetUrl } from "../../lib/assetUrls";
+import { useThemeColor } from "../../lib/useThemeColor";
 import { getEnvironmentClient } from "../../state/environment-session-registry";
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
-import { useThemeColor } from "../../lib/useThemeColor";
-import { AssistantMarkdownText } from "../threads/ThreadFeed";
+import { FilePreviewBody, type FilePreviewContent } from "./preview/FilePreviewBody";
+import {
+  joinWorkspacePath,
+  previewOffersSourceToggle,
+  previewReadsText,
+} from "./preview/previewModel";
+import { PreviewLoading, PreviewNotice } from "./preview/PreviewStates";
 import {
   fileBasename,
-  isMarkdownFilePath,
   resolveThreadFileReadTarget,
   type ThreadFileReadTarget,
 } from "./threadFileTarget";
 
 type FileLoadState =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly file: ProjectReadFileResult }
+  | { readonly status: "ready"; readonly content: FilePreviewContent | null }
   | { readonly status: "error"; readonly message: string };
-
-const LINE_HEIGHT = 18;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 }
 
+function errorDetail(error: unknown, fallback: string): string {
+  return error && typeof error === "object" && "message" in error
+    ? String((error as { message: unknown }).message)
+    : fallback;
+}
+
+/**
+ * Read what the preview needs: nothing for PDFs (they open in the browser),
+ * the capped text read for text-like files, and the raw bytes for the rest.
+ */
 function useThreadFileContents(
   environmentId: EnvironmentId | null,
   target: ThreadFileReadTarget | null,
+  kind: FilePreviewKind,
   reloadKey: number,
 ): FileLoadState {
   const [state, setState] = useState<FileLoadState>({ status: "loading" });
@@ -47,6 +63,10 @@ function useThreadFileContents(
       });
       return;
     }
+    if (kind === "pdf") {
+      setState({ status: "ready", content: null });
+      return;
+    }
     const client = getEnvironmentClient(environmentId);
     if (!client) {
       setState({ status: "error", message: "Not connected to this computer right now." });
@@ -55,94 +75,29 @@ function useThreadFileContents(
 
     let cancelled = false;
     setState({ status: "loading" });
-    client.projects.readFile({ cwd, relativePath }).then(
-      (file) => {
-        if (!cancelled) setState({ status: "ready", file });
+    const read: Promise<FilePreviewContent> = previewReadsText(kind)
+      ? client.projects
+          .readFile({ cwd, relativePath })
+          .then((file) => ({ type: "text", text: file.contents, truncated: file.truncated }))
+      : client.projects
+          .readFileBytes({ cwd, relativePath })
+          .then((file) => ({ type: "bytes", bytes: base64ToBytes(file.base64) }));
+    read.then(
+      (content) => {
+        if (!cancelled) setState({ status: "ready", content });
       },
       (error: unknown) => {
-        if (cancelled) return;
-        const detail =
-          error && typeof error === "object" && "message" in error
-            ? String((error as { message: unknown }).message)
-            : "The file could not be read.";
-        setState({ status: "error", message: detail });
+        if (!cancelled) {
+          setState({ status: "error", message: errorDetail(error, "The file could not be read.") });
+        }
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [cwd, environmentId, relativePath, reloadKey]);
+  }, [cwd, environmentId, kind, relativePath, reloadKey]);
 
   return state;
-}
-
-function SourceView(props: { readonly contents: string; readonly line: number | null }) {
-  const listRef = useRef<FlatList<string>>(null);
-  const lines = useMemo(() => props.contents.split(/\r?\n/), [props.contents]);
-  const gutterWidth = String(lines.length).length * 8 + 12;
-  const mutedColor = String(useThemeColor("--color-foreground-muted"));
-  const foregroundColor = String(useThemeColor("--color-foreground"));
-  const highlightColor = String(useThemeColor("--color-subtle"));
-  const insets = useSafeAreaInsets();
-  const targetIndex =
-    props.line !== null ? Math.min(Math.max(props.line - 1, 0), lines.length - 1) : null;
-
-  const scrollToTarget = useCallback(() => {
-    if (targetIndex === null || targetIndex <= 0) return;
-    listRef.current?.scrollToIndex({ index: targetIndex, viewPosition: 0.3, animated: false });
-  }, [targetIndex]);
-
-  return (
-    <FlatList
-      ref={listRef}
-      data={lines}
-      keyExtractor={(_, index) => String(index)}
-      initialNumToRender={Math.max(60, (targetIndex ?? 0) + 30)}
-      onLayout={scrollToTarget}
-      onScrollToIndexFailed={({ averageItemLength, index }) => {
-        // Rows wrap, so their height is unknown until rendered. Jump near the
-        // line first, then land on it once that stretch has been laid out.
-        listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
-        requestAnimationFrame(scrollToTarget);
-      }}
-      contentContainerStyle={{ paddingVertical: 12, paddingBottom: insets.bottom + 24 }}
-      renderItem={({ item, index }) => (
-        <View
-          style={{
-            flexDirection: "row",
-            paddingRight: 12,
-            backgroundColor: index === targetIndex ? highlightColor : undefined,
-          }}
-        >
-          <NativeText
-            style={{
-              width: gutterWidth,
-              paddingRight: 8,
-              textAlign: "right",
-              color: mutedColor,
-              fontFamily: "ui-monospace",
-              fontSize: 11,
-              lineHeight: LINE_HEIGHT,
-            }}
-          >
-            {index + 1}
-          </NativeText>
-          <NativeText
-            selectable
-            style={{
-              flex: 1,
-              color: foregroundColor,
-              fontFamily: "ui-monospace",
-              fontSize: 12,
-              lineHeight: LINE_HEIGHT,
-            }}
-          >
-            {item.length > 0 ? item : " "}
-          </NativeText>
-        </View>
-      )}
-    />
-  );
 }
 
 /**
@@ -152,12 +107,13 @@ function SourceView(props: { readonly contents: string; readonly line: number | 
 export function ThreadFileRouteScreen() {
   const params = useLocalSearchParams<{ path?: string | string[] }>();
   const target = firstRouteParam(params.path);
-  const { selectedThread } = useThreadSelection();
+  const { selectedThread, selectedThreadRef, selectedEnvironmentConnection } = useThreadSelection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const { projects, threads } = useRemoteCatalog();
   const environmentId = selectedThread?.environmentId ?? null;
+  const threadId = selectedThreadRef?.threadId ?? null;
+  const httpBaseUrl = selectedEnvironmentConnection?.httpBaseUrl ?? null;
   const [reloadKey, setReloadKey] = useState(0);
-  const isMarkdown = target !== null && isMarkdownFilePath(target);
   const [showSource, setShowSource] = useState(false);
   const insets = useSafeAreaInsets();
   const iconColor = String(useThemeColor("--color-icon"));
@@ -178,17 +134,39 @@ export function ThreadFileRouteScreen() {
     });
   }, [environmentId, projects, selectedThreadCwd, target, threads]);
 
-  const state = useThreadFileContents(environmentId, readTarget, reloadKey);
+  const kind = filePreviewKind(readTarget?.relativePath ?? target ?? "");
+  const state = useThreadFileContents(environmentId, readTarget, kind, reloadKey);
   const title = target ? fileBasename(target) : "File";
+  const hasSourceToggle = previewOffersSourceToggle(kind);
+
+  const openExternal = useMemo(() => {
+    if (kind !== "pdf" && kind !== "html") return null;
+    if (!environmentId || !threadId || !httpBaseUrl || !readTarget) return null;
+    return async () => {
+      const { url } = await resolveAssetUrl({
+        environmentId,
+        httpBaseUrl,
+        resource: {
+          _tag: "workspace-file",
+          threadId,
+          path: joinWorkspacePath(readTarget.cwd, readTarget.relativePath),
+        },
+      });
+      const WebBrowser = await import("expo-web-browser");
+      await WebBrowser.openBrowserAsync(url);
+    };
+  }, [environmentId, httpBaseUrl, kind, readTarget, threadId]);
+
+  const toggleSource = useCallback(() => setShowSource((value) => !value), []);
 
   return (
     <View className="flex-1 bg-sheet">
       <Stack.Screen
         options={{
           headerTitle: title,
-          headerRight: isMarkdown
+          headerRight: hasSourceToggle
             ? () => (
-                <Pressable hitSlop={8} onPress={() => setShowSource((value) => !value)}>
+                <Pressable hitSlop={8} onPress={toggleSource}>
                   <Text className="font-t3-medium text-[15px]" style={{ color: iconColor }}>
                     {showSource ? "Preview" : "Source"}
                   </Text>
@@ -198,39 +176,24 @@ export function ThreadFileRouteScreen() {
         }}
       />
       {state.status === "loading" ? (
-        <View className="flex-1 items-center justify-center">
-          <Text className="text-sm text-foreground-muted">Loading {title}...</Text>
-        </View>
+        <PreviewLoading label={`Loading ${title}...`} />
       ) : state.status === "error" ? (
-        <View className="p-4">
-          <EmptyState
-            title="Couldn't open this file"
-            detail={state.message}
-            actionLabel="Try again"
-            onAction={() => setReloadKey((value) => value + 1)}
-          />
-        </View>
+        <PreviewNotice
+          title="Couldn't open this file"
+          detail={state.message}
+          actionLabel="Try again"
+          onAction={() => setReloadKey((value) => value + 1)}
+        />
       ) : (
-        <View className="flex-1">
-          {state.file.truncated ? (
-            <Text className="px-4 pt-3 text-xs text-foreground-muted">
-              Large file: showing the first part only.
-            </Text>
-          ) : null}
-          {isMarkdown && !showSource ? (
-            <ScrollView
-              contentContainerStyle={{
-                paddingHorizontal: 16,
-                paddingTop: 12,
-                paddingBottom: insets.bottom + 24,
-              }}
-            >
-              <AssistantMarkdownText markdown={state.file.contents} />
-            </ScrollView>
-          ) : (
-            <SourceView contents={state.file.contents} line={readTarget?.line ?? null} />
-          )}
-        </View>
+        <FilePreviewBody
+          kind={kind}
+          name={title}
+          content={state.content}
+          showSource={showSource}
+          line={readTarget?.line ?? null}
+          openExternal={openExternal}
+          bottomInset={insets.bottom}
+        />
       )}
     </View>
   );

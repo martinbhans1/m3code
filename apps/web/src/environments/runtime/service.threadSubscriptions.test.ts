@@ -124,6 +124,7 @@ vi.mock("@t3tools/client-runtime", async (importOriginal) => {
     projects: {
       listEntries: vi.fn(),
       readFile: vi.fn(),
+      readFileBytes: vi.fn(),
       searchEntries: vi.fn(),
       writeFile: vi.fn(),
     },
