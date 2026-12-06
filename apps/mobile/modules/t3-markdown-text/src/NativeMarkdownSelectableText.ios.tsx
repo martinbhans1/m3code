@@ -4,7 +4,7 @@ import { Image, Linking, type TextStyle, useColorScheme } from "react-native";
 
 import { MarkdownTextPrimitive } from "./MarkdownTextPrimitive";
 import { markdownFileIconSource } from "./markdownFileIcons";
-import { useMarkdownFileLinkHandler } from "./markdownFileLinkHandler";
+import { useMarkdownAppLinkHandler, useMarkdownFileLinkHandler } from "./markdownFileLinkHandler";
 import type { MarkdownFileIcon } from "./markdownLinks";
 import type { NativeMarkdownTextRun } from "./nativeMarkdownText";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
@@ -175,6 +175,7 @@ export function NativeMarkdownSelectableText(props: {
 }) {
   const colorScheme = useColorScheme();
   const onPressFile = useMarkdownFileLinkHandler();
+  const onPressAppLink = useMarkdownAppLinkHandler();
   const fileIconUris = useFileIconUris(props.runs);
   const occurrences = new Map<string, number>();
   const prefixedExternalLinks = new Set<string>();
@@ -249,6 +250,7 @@ export function NativeMarkdownSelectableText(props: {
                 ? () => onPressFile(fileTarget)
                 : href
                   ? () => {
+                      if (onPressAppLink?.(href)) return;
                       void Linking.openURL(href);
                     }
                   : undefined

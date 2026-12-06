@@ -124,4 +124,56 @@ layer("conversation date filtering", (it) => {
         }).pipe(Effect.provide(ConversationSearchLive));
       }),
   );
+
+  it.effect("never returns a side chat as a result of its own", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json,
+          scripts_json, created_at, updated_at, deleted_at
+        ) VALUES (
+          'project-side', 'Side project', '/tmp/side-project', NULL,
+          '[]', '2026-08-05T00:00:00.000Z', '2026-08-05T00:00:00.000Z', NULL
+        )
+      `;
+      yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, runtime_mode,
+          interaction_mode, created_at, updated_at, is_side_chat
+        ) VALUES
+          ('quokka-main', 'project-side', 'Quokka migration',
+            '{"provider":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+            '2026-08-05T00:00:00.000Z', '2026-08-05T00:00:00.000Z', 0),
+          ('quokka-side', 'project-side', 'Quokka question',
+            '{"provider":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+            '2026-08-05T00:00:00.000Z', '2026-08-05T00:00:00.000Z', 1)
+      `;
+      yield* sql`
+        INSERT INTO projection_thread_messages (
+          message_id, thread_id, role, text, is_streaming, created_at, updated_at
+        ) VALUES
+          ('quokka-main-message', 'quokka-main', 'user', 'Move the quokka tables', 0,
+            '2026-08-05T00:00:00.000Z', '2026-08-05T00:00:00.000Z'),
+          ('quokka-side-message', 'quokka-side', 'user', 'Which quokka tables move?', 0,
+            '2026-08-05T00:00:00.000Z', '2026-08-05T00:00:00.000Z')
+      `;
+      yield* Effect.gen(function* () {
+        const search = yield* ConversationSearch;
+        for (const input of [
+          { query: "quokka" },
+          { query: "quokka tables", exact: true },
+          { query: "quokka", titlesOnly: true },
+          { query: "quokka", includeArchived: true },
+        ]) {
+          const found = yield* search.search({ ...input, includeSemantic: false });
+          assert.deepStrictEqual(
+            found.results.map((row) => row.threadId),
+            ["quokka-main"],
+          );
+        }
+      }).pipe(Effect.provide(ConversationSearchLive));
+    }),
+  );
 });

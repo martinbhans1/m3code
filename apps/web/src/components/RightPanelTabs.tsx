@@ -8,6 +8,7 @@ import {
   Globe2,
   LayoutDashboard,
   LayoutList,
+  MessageCircleQuestion,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -49,6 +50,8 @@ interface RightPanelTabsProps {
   messageThreadLabelsByAnchorId?: ReadonlyMap<string, string>;
   /** Current titles of the agent's pages, keyed by page; a tab's own title is from when it opened. */
   pageTitlesByKey?: ReadonlyMap<string, string>;
+  /** Side chat titles, keyed by the side chat's thread id. */
+  sideChatTitlesByThreadId?: ReadonlyMap<string, string>;
   onActivate: (surface: RightPanelSurface) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
@@ -210,6 +213,7 @@ function surfaceTitle(
   terminalLabelsById: ReadonlyMap<string, string>,
   messageThreadLabelsByAnchorId: ReadonlyMap<string, string>,
   pageTitlesByKey: ReadonlyMap<string, string>,
+  sideChatTitlesByThreadId: ReadonlyMap<string, string>,
 ): string {
   switch (surface.kind) {
     case "diff":
@@ -229,6 +233,8 @@ function surfaceTitle(
       return "Board";
     case "messageThread":
       return messageThreadLabelsByAnchorId.get(surface.anchorMessageId) ?? "Thread";
+    case "sideChat":
+      return sideChatTitlesByThreadId.get(surface.threadId) ?? "New side chat";
     case "htmlRender":
       return pageTitlesByKey.get(surface.pageKey) ?? surface.title;
     case "pages":
@@ -298,6 +304,8 @@ function SurfaceIcon({
       return <LayoutDashboard className="size-3.5 shrink-0" />;
     case "messageThread":
       return <MessagesSquare className="size-3.5 shrink-0" />;
+    case "sideChat":
+      return <MessageCircleQuestion className="size-3.5 shrink-0" />;
     case "htmlRender":
       return <AppWindow className="size-3.5 shrink-0" />;
     case "pages":
@@ -403,6 +411,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                 props.terminalLabelsById,
                 props.messageThreadLabelsByAnchorId ?? EMPTY_MESSAGE_THREAD_LABELS,
                 props.pageTitlesByKey ?? EMPTY_MESSAGE_THREAD_LABELS,
+                props.sideChatTitlesByThreadId ?? EMPTY_MESSAGE_THREAD_LABELS,
               );
               return (
                 <div

@@ -186,6 +186,8 @@ export interface SidebarThreadSummary {
   handoffThreadId: ThreadId | null;
   /** The conversation this one was spun off from, when it was. */
   sourceThreadId: ThreadId | null;
+  /** A side chat of `sourceThreadId`: shown beside it, never listed on its own. */
+  sideChat: boolean;
   /** Names from the project's tag vocabulary, for the sidebar filter. */
   tags: readonly string[];
 }

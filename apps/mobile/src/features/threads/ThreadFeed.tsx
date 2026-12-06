@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { KeyboardAvoidingLegendList } from "@legendapp/list/keyboard";
 import { type LegendListRef } from "@legendapp/list/react-native";
-import type { EnvironmentId, MessageId, ThreadId, TurnId } from "@t3tools/contracts";
+import { type EnvironmentId, type MessageId, ThreadId, type TurnId } from "@t3tools/contracts";
 import { SymbolView } from "expo-symbols";
 import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -58,9 +58,11 @@ import { cn } from "../../lib/cn";
 import { buildThreadFileNavigation } from "../../lib/routes";
 import type { MobileLayoutVariant } from "../../lib/mobileLayout";
 import {
+  MarkdownAppLinkHandlerProvider,
   MarkdownFileLinkHandlerProvider,
   MarkdownImageRendererProvider,
   MarkdownTableActionsProvider,
+  useMarkdownAppLinkHandler,
   useMarkdownFileLinkHandler,
   type MarkdownImageRenderer,
   type MarkdownTableActionsRenderer,
@@ -79,6 +81,7 @@ import {
 import { isThreadFeedNearEnd } from "../../lib/threadFeedLayout";
 import { relativeTime } from "../../lib/time";
 import { promoteLocalImageLinks } from "@t3tools/shared/localImage";
+import { parseSideChatLinkTarget } from "@t3tools/shared/sideChat";
 import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
 import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
 
@@ -111,6 +114,8 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   /** Send a queued message now, into the running turn, instead of waiting. */
   readonly onSteerQueuedMessage?: (messageId: MessageId) => void;
+  /** Open a side chat whose link was tapped in a message. */
+  readonly onOpenSideChat?: (threadId: ThreadId) => void;
 }
 
 /**
@@ -349,6 +354,31 @@ const MarkdownFileLinkChip = memo(function MarkdownFileLinkChip(props: {
   );
 });
 
+/** A link that is neither a web page nor a file: mail, phone, or a side chat. */
+const MarkdownPlainLink = memo(function MarkdownPlainLink(props: {
+  readonly children: ReactNode;
+  readonly color: string;
+  readonly href: string | null;
+}) {
+  const onPressAppLink = useMarkdownAppLinkHandler();
+  const { href } = props;
+  return (
+    <NativeText
+      onPress={
+        href
+          ? () => {
+              if (onPressAppLink?.(href)) return;
+              void Linking.openURL(href);
+            }
+          : undefined
+      }
+      style={{ color: props.color, textDecorationLine: "underline" }}
+    >
+      {props.children}
+    </NativeText>
+  );
+});
+
 const MarkdownExternalLink = memo(function MarkdownExternalLink(props: {
   readonly children: ReactNode;
   readonly color: string;
@@ -567,23 +597,10 @@ function useMarkdownStyles(): MarkdownStyleSets {
             </MarkdownExternalLink>
           );
         }
-        const linkHref = presentation.href;
         return (
-          <NativeText
-            onPress={
-              linkHref
-                ? () => {
-                    void Linking.openURL(linkHref);
-                  }
-                : undefined
-            }
-            style={{
-              color: markdownLinkColor,
-              textDecorationLine: "underline",
-            }}
-          >
+          <MarkdownPlainLink href={presentation.href} color={markdownLinkColor}>
             {children}
-          </NativeText>
+          </MarkdownPlainLink>
         );
       },
       list: ({ node, Renderer, ordered = false, start = 1 }) => (
@@ -1435,6 +1452,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [props.environmentId, props.threadId, router],
   );
+  const { onOpenSideChat } = props;
+  const openAppLink = useCallback(
+    (href: string) => {
+      const sideChatId = parseSideChatLinkTarget(href);
+      if (sideChatId === null) return false;
+      onOpenSideChat?.(ThreadId.make(sideChatId));
+      return true;
+    },
+    [onOpenSideChat],
+  );
   const reviewCommentColors = useReviewCommentColors();
   const listAppearanceData = useMemo(
     () => ({
@@ -1709,59 +1736,61 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   return (
     <MarkdownFileLinkHandlerProvider value={openFileLink}>
-      <MarkdownImageRendererProvider value={renderMarkdownImage}>
-        <MarkdownTableActionsProvider value={renderTableActions}>
-          <View style={{ flex: 1 }}>
-            <KeyboardAvoidingLegendList
-              ref={listRef}
-              key={props.threadId}
-              style={{ flex: 1 }}
-              automaticallyAdjustsScrollIndicatorInsets={false}
-              contentInset={{ top: 0, bottom: 0 }}
-              scrollIndicatorInsets={{ top: topContentInset, bottom: 0 }}
-              alignItemsAtEnd
-              maintainScrollAtEnd={{
-                animated: false,
-                on: {
-                  dataChange: true,
-                  itemLayout: true,
-                  layout: true,
-                },
-              }}
-              data={presentedFeed}
-              extraData={listAppearanceData}
-              renderItem={renderItem}
-              keyExtractor={(entry) => `${entry.type}:${entry.id}`}
-              getItemType={(entry) =>
-                entry.type === "message" ? `message:${entry.message.role}` : entry.type
-              }
-              keyboardShouldPersistTaps="always"
-              keyboardDismissMode="none"
-              estimatedItemSize={180}
-              initialScrollAtEnd
-              onContentSizeChange={onListContentSizeChange}
-              onLoad={onListLoad}
-              onScroll={onListScroll}
-              scrollEventThrottle={16}
-              ListHeaderComponent={<View style={{ height: topContentInset }} />}
-              contentContainerStyle={{
-                paddingTop: 12,
-                paddingBottom: bottomContentInset,
-                paddingHorizontal: horizontalPadding,
-              }}
-            />
-          </View>
+      <MarkdownAppLinkHandlerProvider value={openAppLink}>
+        <MarkdownImageRendererProvider value={renderMarkdownImage}>
+          <MarkdownTableActionsProvider value={renderTableActions}>
+            <View style={{ flex: 1 }}>
+              <KeyboardAvoidingLegendList
+                ref={listRef}
+                key={props.threadId}
+                style={{ flex: 1 }}
+                automaticallyAdjustsScrollIndicatorInsets={false}
+                contentInset={{ top: 0, bottom: 0 }}
+                scrollIndicatorInsets={{ top: topContentInset, bottom: 0 }}
+                alignItemsAtEnd
+                maintainScrollAtEnd={{
+                  animated: false,
+                  on: {
+                    dataChange: true,
+                    itemLayout: true,
+                    layout: true,
+                  },
+                }}
+                data={presentedFeed}
+                extraData={listAppearanceData}
+                renderItem={renderItem}
+                keyExtractor={(entry) => `${entry.type}:${entry.id}`}
+                getItemType={(entry) =>
+                  entry.type === "message" ? `message:${entry.message.role}` : entry.type
+                }
+                keyboardShouldPersistTaps="always"
+                keyboardDismissMode="none"
+                estimatedItemSize={180}
+                initialScrollAtEnd
+                onContentSizeChange={onListContentSizeChange}
+                onLoad={onListLoad}
+                onScroll={onListScroll}
+                scrollEventThrottle={16}
+                ListHeaderComponent={<View style={{ height: topContentInset }} />}
+                contentContainerStyle={{
+                  paddingTop: 12,
+                  paddingBottom: bottomContentInset,
+                  paddingHorizontal: horizontalPadding,
+                }}
+              />
+            </View>
 
-          <ImageViewing
-            images={expandedImage ? [{ uri: expandedImage }] : []}
-            imageIndex={0}
-            visible={expandedImage !== null}
-            onRequestClose={() => setExpandedImage(null)}
-            swipeToCloseEnabled
-            doubleTapToZoomEnabled
-          />
-        </MarkdownTableActionsProvider>
-      </MarkdownImageRendererProvider>
+            <ImageViewing
+              images={expandedImage ? [{ uri: expandedImage }] : []}
+              imageIndex={0}
+              visible={expandedImage !== null}
+              onRequestClose={() => setExpandedImage(null)}
+              swipeToCloseEnabled
+              doubleTapToZoomEnabled
+            />
+          </MarkdownTableActionsProvider>
+        </MarkdownImageRendererProvider>
+      </MarkdownAppLinkHandlerProvider>
     </MarkdownFileLinkHandlerProvider>
   );
 });

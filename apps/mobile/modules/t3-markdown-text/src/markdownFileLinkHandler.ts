@@ -14,3 +14,18 @@ export const MarkdownFileLinkHandlerProvider = MarkdownFileLinkHandlerContext.Pr
 export function useMarkdownFileLinkHandler(): MarkdownFileLinkHandler | null {
   return useContext(MarkdownFileLinkHandlerContext);
 }
+
+/**
+ * Gets first say over a tapped link that is neither a web page nor a file,
+ * such as a link to a side chat. Returns true when it handled the link;
+ * otherwise the link opens the usual way.
+ */
+export type MarkdownAppLinkHandler = (href: string) => boolean;
+
+const MarkdownAppLinkHandlerContext = createContext<MarkdownAppLinkHandler | null>(null);
+
+export const MarkdownAppLinkHandlerProvider = MarkdownAppLinkHandlerContext.Provider;
+
+export function useMarkdownAppLinkHandler(): MarkdownAppLinkHandler | null {
+  return useContext(MarkdownAppLinkHandlerContext);
+}

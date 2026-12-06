@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
 import { resolveOwningWorkspaceRoot } from "@t3tools/shared/path";
+import { parseSideChatLinkTarget } from "@t3tools/shared/sideChat";
 import React, {
   Children,
   Suspense,
@@ -1199,6 +1200,23 @@ function MarkdownExternalLinkContent({
   );
 }
 
+// A side chat link (`side-chat:<id>`) would lose its href to the sanitizer's
+// protocol allow-list and then open as an empty external link. As a fragment
+// it survives, and the link renderer turns it back into the side chat.
+const SIDE_CHAT_DISPLAY_HREF_PREFIX = "#side-chat:";
+const SIDE_CHAT_LINK_TARGET_REGEX = /\]\(side-chat:([^)\s]+)\)/g;
+
+function rewriteSideChatLinksForDisplay(text: string): string {
+  return text.includes("](side-chat:")
+    ? text.replace(SIDE_CHAT_LINK_TARGET_REGEX, `](${SIDE_CHAT_DISPLAY_HREF_PREFIX}$1)`)
+    : text;
+}
+
+function sideChatIdFromDisplayHref(href: string | undefined): string | null {
+  if (!href?.startsWith(SIDE_CHAT_DISPLAY_HREF_PREFIX)) return null;
+  return parseSideChatLinkTarget(`side-chat:${href.slice(SIDE_CHAT_DISPLAY_HREF_PREFIX.length)}`);
+}
+
 function MarkdownExternalLink({
   href,
   threadRef,
@@ -1489,6 +1507,7 @@ function ChatMarkdown({
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const mathEnabled = useClientSetting((settings) => settings.mathRenderingEnabled);
+  const displayText = useMemo(() => rewriteSideChatLinksForDisplay(text), [text]);
   const markdownFileLinkMetaByHref = useMemo(() => {
     const metaByHref = new Map<
       string,
@@ -1597,6 +1616,22 @@ function ChatMarkdown({
         // real one may only survive on the stash attribute.
         const stashedHref = (node as { properties?: { dataFileHref?: unknown } } | undefined)
           ?.properties?.dataFileHref;
+        const sideChatThreadId = sideChatIdFromDisplayHref(href);
+        if (sideChatThreadId !== null) {
+          // A side chat brought into this conversation: opens beside it.
+          return (
+            <button
+              type="button"
+              className="inline cursor-pointer rounded-sm bg-muted/70 px-1 font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:bg-muted"
+              onClick={() => {
+                if (threadRef)
+                  useRightPanelStore.getState().openSideChat(threadRef, sideChatThreadId);
+              }}
+            >
+              {children}
+            </button>
+          );
+        }
         const effectiveHref = typeof stashedHref === "string" && stashedHref ? stashedHref : href;
         const normalizedHref = effectiveHref ? normalizeMarkdownLinkHrefKey(effectiveHref) : "";
         const fileLinkMeta = normalizedHref ? markdownFileLinkMetaByHref.get(normalizedHref) : null;
@@ -1786,7 +1821,7 @@ function ChatMarkdown({
         components={markdownComponents}
         urlTransform={markdownUrlTransform}
       >
-        {text}
+        {displayText}
       </ReactMarkdown>
     </div>
   );

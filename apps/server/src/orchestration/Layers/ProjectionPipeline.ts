@@ -584,6 +584,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
               runningSubagentCount: current.runningSubagentCount,
               handoffThreadId: current.handoffThreadId,
               sourceThreadId: current.sourceThreadId,
+              sideChat: current.sideChat === 1,
             }),
         scope.proposedPlan
           ? projectionThreadProposedPlanRepository.listByThreadId({ threadId }).pipe(
@@ -602,6 +603,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         runningSubagentCount,
         handoffThreadId,
         sourceThreadId,
+        sideChat,
       } = activitySummary;
 
       // The "settled" stamp is state the user set, but it expires against the
@@ -628,6 +630,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         runningSubagentCount,
         handoffThreadId,
         sourceThreadId,
+        sideChat: sideChat ? 1 : 0,
         hasActionableProposedPlan: hasActionableProposedPlan ? 1 : 0,
       });
     });
@@ -662,6 +665,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             runningSubagentCount: 0,
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: 0,
             hasActionableProposedPlan: 0,
             deletedAt: null,
           });

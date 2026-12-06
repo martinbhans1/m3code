@@ -106,6 +106,7 @@ export function applyThreadDetailEvent(
           // one, the recording activity arrives as its own event right after.
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         },
       };
 

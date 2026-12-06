@@ -710,6 +710,9 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                 interactionMode: bootstrap.createThread.interactionMode,
                 branch: bootstrap.createThread.branch,
                 worktreePath: bootstrap.createThread.worktreePath,
+                ...(bootstrap.createThread.sideChatOf !== undefined
+                  ? { sideChatOf: bootstrap.createThread.sideChatOf }
+                  : {}),
                 createdAt: bootstrap.createThread.createdAt,
               });
               createdThread = true;

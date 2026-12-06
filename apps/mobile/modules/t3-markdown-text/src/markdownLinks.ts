@@ -347,6 +347,7 @@ export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPrese
 
   return {
     kind: "link",
-    href: /^(?:mailto|tel):/i.test(normalized) ? normalized : null,
+    // `side-chat:` links are kept so the app can open the side chat on a tap.
+    href: /^(?:mailto|tel|side-chat):/i.test(normalized) ? normalized : null,
   };
 }

@@ -118,6 +118,7 @@ function makeReadModel(
       hasActionableProposedPlan: false,
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
       latestTurn: null,
       messages: [],
       session: thread.session,

@@ -438,6 +438,7 @@ function createSnapshotForTargetUser(options: {
       {
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
         id: THREAD_ID,
         projectId: PROJECT_ID,
         title: THREAD_TITLE,
@@ -511,6 +512,7 @@ function addThreadToSnapshot(
       {
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
         id: threadId,
         projectId: PROJECT_ID,
         title: "New thread",
@@ -857,6 +859,7 @@ function createSnapshotWithSecondaryProject(options?: {
         {
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
           id: "thread-secondary-project" as ThreadId,
           projectId: SECOND_PROJECT_ID,
           title: "Release checklist",
@@ -896,6 +899,7 @@ function createSnapshotWithSecondaryProject(options?: {
         {
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
           id: ARCHIVED_SECONDARY_THREAD_ID,
           projectId: SECOND_PROJECT_ID,
           title: "Archived Docs Notes",

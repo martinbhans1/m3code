@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   type ProjectId,
   type OrchestrationSession,
+  type OrchestrationThread,
   ThreadId,
   type ProviderSession,
   type RuntimeMode,
@@ -45,6 +46,13 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
 import { AsyncUserInputRequest, formatAsyncUserInputAnswer } from "../asyncUserInput.ts";
+import {
+  needsSideChatParentContext,
+  referencedSideChatIds,
+  renderSideChatParentContext,
+  renderSideChatReference,
+  withSideChatContext,
+} from "../sideChatContext.ts";
 const isProviderAdapterRequestError = Schema.is(ProviderAdapterRequestError);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const decodeAsyncUserInputRequest = Schema.decodeUnknownOption(AsyncUserInputRequest);
@@ -689,6 +697,45 @@ const make = Effect.gen(function* () {
     return startedSession.threadId;
   });
 
+  /**
+   * The side chat blocks this turn carries: the main conversation for a side
+   * chat's first message, and the linked side chats for a message that links
+   * any. Best-effort: a block that cannot be read is left out rather than
+   * holding up the user's turn.
+   */
+  const resolveSideChatBlocks = Effect.fnUntraced(
+    function* (thread: OrchestrationThread, messageText: string) {
+      const parentContext =
+        needsSideChatParentContext(thread) && thread.sourceThreadId !== null
+          ? yield* resolveThread(thread.sourceThreadId).pipe(
+              Effect.map((parent) =>
+                parent === undefined ? undefined : renderSideChatParentContext(parent),
+              ),
+            )
+          : undefined;
+      const references: string[] = [];
+      for (const sideChatId of referencedSideChatIds(thread, messageText)) {
+        const sideChat = yield* resolveThread(ThreadId.make(sideChatId));
+        if (
+          sideChat === undefined ||
+          !sideChat.sideChat ||
+          sideChat.sourceThreadId !== thread.id ||
+          sideChat.deletedAt !== null
+        ) {
+          continue;
+        }
+        const block = renderSideChatReference(sideChat);
+        if (block !== undefined) references.push(block);
+      }
+      return { parentContext, references };
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("provider command reactor could not build side chat context", {
+        cause: Cause.pretty(cause),
+      }).pipe(Effect.as({ parentContext: undefined, references: [] as string[] })),
+    ),
+  );
+
   const buildSendTurnRequestForThread = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly messageText: string;
@@ -711,7 +758,10 @@ const make = Effect.gen(function* () {
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
     }
-    const normalizedInput = withThreadGoal(toNonEmptyProviderInput(input.messageText), thread.goal);
+    const normalizedInput = withSideChatContext(
+      withThreadGoal(toNonEmptyProviderInput(input.messageText), thread.goal),
+      yield* resolveSideChatBlocks(thread, input.messageText),
+    );
     const normalizedAttachments = input.attachments ?? [];
     const activeSession = yield* providerService
       .listSessions()

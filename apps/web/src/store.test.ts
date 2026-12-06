@@ -22,6 +22,8 @@ import {
   removeEnvironmentState,
   selectEnvironmentState,
   selectProjectsAcrossEnvironments,
+  selectSidebarThreadsAcrossEnvironments,
+  selectSidebarThreadsForProjectRefs,
   selectThreadByRef,
   selectThreadExistsByRef,
   setThreadBranch,
@@ -31,6 +33,7 @@ import {
   type EnvironmentState,
 } from "./store";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "./types";
+import { selectSideChatsOfThread } from "./storeSelectors";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 const remoteEnvironmentId = EnvironmentId.make("environment-remote");
@@ -659,6 +662,7 @@ describe("incremental orchestration updates", () => {
           {
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: false,
             id: originalThreadId,
             projectId: originalProjectId,
             title: "Original thread",
@@ -690,6 +694,7 @@ describe("incremental orchestration updates", () => {
           {
             handoffThreadId: null,
             sourceThreadId: null,
+            sideChat: false,
             id: recreatedThreadId,
             projectId: recreatedProjectId,
             title: "Recreated thread",
@@ -1483,5 +1488,83 @@ describe("incremental orchestration updates", () => {
       state: "running",
     });
     expect(threadsOf(next)[0]?.latestTurn?.sourceProposedPlan).toBeUndefined();
+  });
+});
+
+describe("side chats", () => {
+  const projectId = ProjectId.make("project-1");
+  const parentId = ThreadId.make("thread-parent");
+  const now = "2026-02-27T00:00:01.000Z";
+  const shell = (id: string, extra: { sideChat?: boolean; sourceThreadId?: ThreadId }) => ({
+    handoffThreadId: null,
+    sourceThreadId: extra.sourceThreadId ?? null,
+    sideChat: extra.sideChat ?? false,
+    id: ThreadId.make(id),
+    projectId,
+    title: id,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+    runtimeMode: DEFAULT_RUNTIME_MODE,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+    branch: null,
+    worktreePath: null,
+    latestTurn: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    pinnedAt: null,
+    doneAt: null,
+    attention: null,
+    goal: null,
+    tags: [],
+    session: null,
+    latestUserMessageAt: now,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    hasPendingFollowups: false,
+    runningSubagentCount: 0,
+    hasActionableProposedPlan: false,
+  });
+
+  it("keeps side chats out of every conversation list but beside their parent", () => {
+    const state = syncServerShellSnapshot(
+      makeEmptyState(),
+      {
+        snapshotSequence: 1,
+        updatedAt: now,
+        projects: [
+          {
+            id: projectId,
+            title: "Project",
+            workspaceRoot: "/tmp/project",
+            defaultModelSelection: null,
+            scripts: [],
+            threadTags: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        threads: [
+          shell("thread-parent", {}),
+          shell("thread-side", { sideChat: true, sourceThreadId: parentId }),
+          shell("thread-spin-off", { sourceThreadId: parentId }),
+        ],
+      },
+      localEnvironmentId,
+    );
+
+    const listed = ["thread-parent", "thread-spin-off"];
+    expect(selectSidebarThreadsAcrossEnvironments(state).map((thread) => thread.id)).toEqual(
+      listed,
+    );
+    expect(
+      selectSidebarThreadsForProjectRefs(state, [
+        { environmentId: localEnvironmentId, projectId },
+      ]).map((thread) => thread.id),
+    ).toEqual(listed);
+    expect(
+      selectSideChatsOfThread(state, scopeThreadRef(localEnvironmentId, parentId)).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["thread-side"]);
   });
 });

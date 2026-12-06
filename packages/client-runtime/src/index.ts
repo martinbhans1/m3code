@@ -32,5 +32,6 @@ export * from "./managedRelay.ts";
 export * from "./managedRelayState.ts";
 export * from "./deviceAuthorization.ts";
 export * from "./threadSearch.ts";
+export * from "./sideChats.ts";
 export * from "./searchQueryHistory.ts";
 export * from "./tableText.ts";

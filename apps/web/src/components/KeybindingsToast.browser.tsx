@@ -197,6 +197,7 @@ function createMinimalSnapshot(): OrchestrationReadModel {
       {
         handoffThreadId: null,
         sourceThreadId: null,
+        sideChat: false,
         id: THREAD_ID,
         projectId: PROJECT_ID,
         title: "Test thread",

@@ -59,6 +59,21 @@ function withEventBase(
 
 type PlannedOrchestrationEvent = Omit<OrchestrationEvent, "sequence">;
 
+/**
+ * The live side chats of a conversation. They are never listed on their own,
+ * so whatever happens to the conversation (archived, unarchived, deleted) has
+ * to happen to them too, or they are left behind where nobody can reach them.
+ */
+function listSideChatsOf(
+  readModel: OrchestrationReadModel,
+  parentThreadId: string,
+): ReadonlyArray<OrchestrationReadModel["threads"][number]> {
+  return readModel.threads.filter(
+    (thread) =>
+      thread.sideChat && thread.sourceThreadId === parentThreadId && thread.deletedAt === null,
+  );
+}
+
 type DecideOrchestrationCommandResult =
   | PlannedOrchestrationEvent
   | ReadonlyArray<PlannedOrchestrationEvent>;
@@ -194,16 +209,27 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         });
       }
       if (activeThreads.length > 0) {
+        // Deleting a conversation already deletes its side chats.
+        const activeThreadIds = new Set<string>(activeThreads.map((thread) => thread.id));
         return yield* decideCommandSequence({
           readModel,
           commands: [
-            ...activeThreads.map(
-              (thread): Extract<OrchestrationCommand, { type: "thread.delete" }> => ({
-                type: "thread.delete",
-                commandId: command.commandId,
-                threadId: thread.id,
-              }),
-            ),
+            ...activeThreads
+              .filter(
+                (thread) =>
+                  !(
+                    thread.sideChat &&
+                    thread.sourceThreadId !== null &&
+                    activeThreadIds.has(thread.sourceThreadId)
+                  ),
+              )
+              .map(
+                (thread): Extract<OrchestrationCommand, { type: "thread.delete" }> => ({
+                  type: "thread.delete",
+                  commandId: command.commandId,
+                  threadId: thread.id,
+                }),
+              ),
             {
               type: "project.delete",
               commandId: command.commandId,
@@ -240,7 +266,19 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
-      return {
+      // A side chat must hang off a live conversation in the same project:
+      // its whole point is to start with that conversation's context.
+      const sideChatParent =
+        command.sideChatOf === undefined
+          ? null
+          : yield* requireThread({ readModel, command, threadId: command.sideChatOf });
+      if (sideChatParent !== null && sideChatParent.projectId !== command.projectId) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Side chat parent '${sideChatParent.id}' belongs to a different project.`,
+        });
+      }
+      const createdEvent: Omit<OrchestrationEvent, "sequence"> = {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
@@ -261,6 +299,37 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           updatedAt: command.createdAt,
         },
       };
+      if (sideChatParent === null) {
+        return createdEvent;
+      }
+      // The parent link rides the same handoff activity a spin-off records, in
+      // the same decision, so no reader ever sees the thread without it.
+      const crypto = yield* Crypto.Crypto;
+      const activityId = EventId.make(yield* crypto.randomUUIDv4);
+      const sideChatLinkEvent: Omit<OrchestrationEvent, "sequence"> = {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: command.createdAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.activity-appended",
+        payload: {
+          threadId: command.threadId,
+          activity: buildHandoffActivity({
+            id: activityId,
+            handoff: {
+              direction: "sideChatOf",
+              counterpartThreadId: sideChatParent.id,
+              counterpartTitle: sideChatParent.title,
+              followupId: null,
+              createdAt: command.createdAt,
+            },
+            createdAt: command.createdAt,
+          }),
+        },
+      };
+      return [createdEvent, sideChatLinkEvent];
     }
 
     case "thread.delete": {
@@ -270,19 +339,24 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         threadId: command.threadId,
       });
       const occurredAt = yield* nowIso;
-      return {
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.deleted",
-        payload: {
-          threadId: command.threadId,
-          deletedAt: occurredAt,
-        },
-      };
+      const events: PlannedOrchestrationEvent[] = [];
+      // Side chats go with their conversation, in the same decision.
+      for (const threadId of [
+        command.threadId,
+        ...listSideChatsOf(readModel, command.threadId).map((thread) => thread.id),
+      ]) {
+        events.push({
+          ...(yield* withEventBase({
+            aggregateKind: "thread",
+            aggregateId: threadId,
+            occurredAt,
+            commandId: command.commandId,
+          })),
+          type: "thread.deleted",
+          payload: { threadId, deletedAt: occurredAt },
+        });
+      }
+      return events.length === 1 ? events[0]! : events;
     }
 
     case "thread.archive": {
@@ -292,20 +366,25 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         threadId: command.threadId,
       });
       const occurredAt = yield* nowIso;
-      return {
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.archived",
-        payload: {
-          threadId: command.threadId,
-          archivedAt: occurredAt,
-          updatedAt: occurredAt,
-        },
-      };
+      const events: PlannedOrchestrationEvent[] = [];
+      for (const threadId of [
+        command.threadId,
+        ...listSideChatsOf(readModel, command.threadId)
+          .filter((thread) => thread.archivedAt === null)
+          .map((thread) => thread.id),
+      ]) {
+        events.push({
+          ...(yield* withEventBase({
+            aggregateKind: "thread",
+            aggregateId: threadId,
+            occurredAt,
+            commandId: command.commandId,
+          })),
+          type: "thread.archived",
+          payload: { threadId, archivedAt: occurredAt, updatedAt: occurredAt },
+        });
+      }
+      return events.length === 1 ? events[0]! : events;
     }
 
     case "thread.unarchive": {
@@ -315,19 +394,26 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         threadId: command.threadId,
       });
       const occurredAt = yield* nowIso;
-      return {
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.unarchived",
-        payload: {
-          threadId: command.threadId,
-          updatedAt: occurredAt,
-        },
-      };
+      const events: PlannedOrchestrationEvent[] = [];
+      // Bringing a conversation back brings back the side chats beside it.
+      for (const threadId of [
+        command.threadId,
+        ...listSideChatsOf(readModel, command.threadId)
+          .filter((thread) => thread.archivedAt !== null)
+          .map((thread) => thread.id),
+      ]) {
+        events.push({
+          ...(yield* withEventBase({
+            aggregateKind: "thread",
+            aggregateId: threadId,
+            occurredAt,
+            commandId: command.commandId,
+          })),
+          type: "thread.unarchived",
+          payload: { threadId, updatedAt: occurredAt },
+        });
+      }
+      return events.length === 1 ? events[0]! : events;
     }
 
     case "thread.pin": {

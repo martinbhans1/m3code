@@ -1,7 +1,10 @@
 export { markdownFileIconSource } from "./src/markdownFileIcons";
 export {
+  MarkdownAppLinkHandlerProvider,
   MarkdownFileLinkHandlerProvider,
+  useMarkdownAppLinkHandler,
   useMarkdownFileLinkHandler,
+  type MarkdownAppLinkHandler,
   type MarkdownFileLinkHandler,
 } from "./src/markdownFileLinkHandler";
 export {

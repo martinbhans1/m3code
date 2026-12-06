@@ -6,12 +6,22 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime";
-import { AppWindowIcon, CornerUpLeftIcon } from "lucide-react";
+import { AppWindowIcon, CornerUpLeftIcon, MessageCircleQuestionIcon, PlusIcon } from "lucide-react";
 import { memo } from "react";
 import GitActionsControl from "../GitActionsControl";
 import { type DraftId } from "~/composerDraftStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "../ui/menu";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import ProjectScriptsControl, { type NewProjectScriptInput } from "../ProjectScriptsControl";
 import { OpenInPicker } from "./OpenInPicker";
@@ -46,6 +56,55 @@ interface ChatHeaderProps {
   /** How many pages agents have shown in this conversation; the button hides at zero. */
   pageCount?: number;
   onOpenPages?: (() => void) | undefined;
+  /** This conversation's side chats, most recently active first. */
+  sideChats?: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
+  /** Open a side chat beside this conversation: a new one without an id. Absent on drafts. */
+  onOpenSideChat?: ((sideChatThreadId?: ThreadId) => void) | undefined;
+}
+
+const EMPTY_SIDE_CHATS: NonNullable<ChatHeaderProps["sideChats"]> = [];
+
+/** The conversation's side chat menu: start one, or reopen one it already has. */
+function SideChatsMenu(props: {
+  sideChats: NonNullable<ChatHeaderProps["sideChats"]>;
+  onOpenSideChat: NonNullable<ChatHeaderProps["onOpenSideChat"]>;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground hover:cursor-pointer"
+        aria-label={
+          props.sideChats.length > 0
+            ? `Side chats in this conversation: ${props.sideChats.length}`
+            : "Side chats"
+        }
+      >
+        <MessageCircleQuestionIcon className="size-3.5" />
+        {props.sideChats.length > 0 ? props.sideChats.length : null}
+      </MenuTrigger>
+      <MenuPopup align="end" side="bottom" sideOffset={6} className="min-w-56 max-w-80">
+        <MenuItem onClick={() => props.onOpenSideChat()}>
+          <PlusIcon />
+          <span className="flex-1">New side chat</span>
+          <MenuShortcut>/side</MenuShortcut>
+        </MenuItem>
+        {props.sideChats.length > 0 ? (
+          <>
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuGroupLabel>Side chats</MenuGroupLabel>
+              {props.sideChats.map((sideChat) => (
+                <MenuItem key={sideChat.id} onClick={() => props.onOpenSideChat(sideChat.id)}>
+                  <MessageCircleQuestionIcon />
+                  <span className="min-w-0 flex-1 truncate">{sideChat.title}</span>
+                </MenuItem>
+              ))}
+            </MenuGroup>
+          </>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
 }
 
 export function shouldShowOpenInPicker(input: {
@@ -81,6 +140,8 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   pageCount = 0,
   onOpenPages,
+  sideChats = EMPTY_SIDE_CHATS,
+  onOpenSideChat,
 }: ChatHeaderProps) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isMobile = useIsMobile();
@@ -203,6 +264,9 @@ export const ChatHeader = memo(function ChatHeader({
                 : `${pageCount} pages shown in this conversation`}
             </TooltipPopup>
           </Tooltip>
+        ) : null}
+        {onOpenSideChat ? (
+          <SideChatsMenu sideChats={sideChats} onOpenSideChat={onOpenSideChat} />
         ) : null}
         {activeProjectScripts && (
           <ProjectScriptsControl

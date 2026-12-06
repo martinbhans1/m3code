@@ -37,6 +37,14 @@ export type ComposerCommandItem =
       readonly skill: ServerProviderSkill;
       readonly label: string;
       readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "side-chat";
+      /** The markdown link choosing it puts into the message. */
+      readonly link: string;
+      readonly label: string;
+      readonly description: string;
     };
 
 interface ComposerCommandPopoverProps {
@@ -94,12 +102,20 @@ function itemIcon(item: ComposerCommandItem) {
       return "terminal" as const;
     case "skill":
       return "cube" as const;
+    case "side-chat":
+      return "bubble.left.and.bubble.right" as const;
     case "path":
       return null;
   }
 }
 
-function groupLabel(triggerKind: ComposerTriggerKind | null): string | null {
+function groupLabel(
+  triggerKind: ComposerTriggerKind | null,
+  items: ReadonlyArray<ComposerCommandItem>,
+): string | null {
+  if (triggerKind === "path" && items.some((item) => item.type === "side-chat")) {
+    return "Side chats and files";
+  }
   switch (triggerKind) {
     case "slash-command":
       return "Commands";
@@ -175,7 +191,7 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   props: ComposerCommandPopoverProps,
 ) {
   const isDarkMode = useColorScheme() === "dark";
-  const label = groupLabel(props.triggerKind);
+  const label = groupLabel(props.triggerKind, props.items);
 
   return (
     <PopoverSurface isDarkMode={isDarkMode}>

@@ -162,6 +162,7 @@ describe("OrchestrationEngine", () => {
           session: null,
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         },
       ],
     };
@@ -315,6 +316,7 @@ describe("OrchestrationEngine", () => {
       session: null,
       handoffThreadId: null,
       sourceThreadId: null,
+      sideChat: false,
     };
 
     // Boot sees an empty projection; the other process commits the thread

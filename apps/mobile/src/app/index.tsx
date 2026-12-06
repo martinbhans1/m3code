@@ -19,7 +19,7 @@ export default function HomeRouteScreen() {
     projects,
     serverConfigByEnvironmentId,
     state: catalogState,
-    threads,
+    listedThreads,
   } = useRemoteCatalog();
   const orchestratorProjectKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -201,7 +201,7 @@ export default function HomeRouteScreen() {
 
       <HomeScreen
         projects={projects}
-        threads={threads}
+        threads={listedThreads}
         catalogState={catalogState}
         savedConnectionsById={savedConnectionsById}
         searchQuery={searchQuery}

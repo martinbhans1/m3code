@@ -148,6 +148,7 @@ export interface ThreadShellActivitySummary {
   readonly runningSubagentCount: number;
   readonly handoffThreadId: ThreadId | null;
   readonly sourceThreadId: ThreadId | null;
+  readonly sideChat: boolean;
 }
 
 /**
@@ -159,13 +160,15 @@ export interface ThreadShellActivitySummary {
 export function deriveThreadShellActivitySummary(
   activities: ReadonlyArray<ProjectionThreadActivity>,
 ): ThreadShellActivitySummary {
-  const { handoffThreadId, sourceThreadId } = deriveHandoffThreadIdsFromActivities(activities);
+  const { handoffThreadId, sourceThreadId, sideChat } =
+    deriveHandoffThreadIdsFromActivities(activities);
   return {
     pendingUserInputCount: derivePendingUserInputCountFromActivities(activities),
     pendingFollowupCount: derivePendingFollowupCountFromActivities(activities),
     runningSubagentCount: deriveRunningSubagentCountFromActivities(activities),
     handoffThreadId,
     sourceThreadId,
+    sideChat,
   };
 }
 
@@ -325,7 +328,11 @@ export function derivePendingFollowupCountFromActivities(
  */
 export function deriveHandoffThreadIdsFromActivities(
   activities: ReadonlyArray<ProjectionThreadActivity>,
-): { readonly handoffThreadId: ThreadId | null; readonly sourceThreadId: ThreadId | null } {
+): {
+  readonly handoffThreadId: ThreadId | null;
+  readonly sourceThreadId: ThreadId | null;
+  readonly sideChat: boolean;
+} {
   const ordered = [...activities].toSorted(
     (left, right) =>
       left.createdAt.localeCompare(right.createdAt) ||
@@ -334,6 +341,7 @@ export function deriveHandoffThreadIdsFromActivities(
 
   let handoffThreadId: ThreadId | null = null;
   let sourceThreadId: ThreadId | null = null;
+  let sideChat = false;
   for (const activity of ordered) {
     if (activity.kind !== HANDOFF_ACTIVITY_KIND) {
       continue;
@@ -353,12 +361,15 @@ export function deriveHandoffThreadIdsFromActivities(
     }
     if (handoff?.direction === "continuedIn") {
       handoffThreadId = ThreadId.make(counterpartThreadId);
-    } else if (handoff?.direction === "spunOffFrom") {
+    } else if (handoff?.direction === "spunOffFrom" || handoff?.direction === "sideChatOf") {
+      // A side chat hangs off its parent by the same link a spin-off does; the
+      // flag is what keeps it beside the parent instead of in the sidebar.
       sourceThreadId = ThreadId.make(counterpartThreadId);
+      sideChat = handoff.direction === "sideChatOf";
     }
   }
 
-  return { handoffThreadId, sourceThreadId };
+  return { handoffThreadId, sourceThreadId, sideChat };
 }
 
 export function deriveHasActionableProposedPlan(input: {

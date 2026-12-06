@@ -4,6 +4,7 @@ import type {
   MessageId,
   ModelSelection,
   OrchestrationThread,
+  OrchestrationThreadShell,
   ProviderApprovalDecision,
   ProviderInteractionMode,
   RuntimeMode,
@@ -42,6 +43,7 @@ import {
 } from "./ThreadComposer";
 import { ThreadFeed } from "./ThreadFeed";
 import { ThreadGoalBar } from "./ThreadGoalBar";
+import { SIDE_CHATS_ROW_HEIGHT, ThreadSideChatBar, ThreadSideChatsRow } from "./ThreadSideChats";
 
 export interface ThreadDetailScreenProps {
   readonly selectedThread: OrchestrationThread;
@@ -102,6 +104,19 @@ export interface ThreadDetailScreenProps {
     customAnswer: string,
   ) => void;
   readonly onSubmitUserInput: () => Promise<void>;
+  /** This conversation's side chats. Empty in a side chat: they do not nest. */
+  readonly sideChats: ReadonlyArray<OrchestrationThreadShell>;
+  /** Whether `/side` and "New side chat" are offered here. */
+  readonly offersSideChat: boolean;
+  readonly onOpenSideChat: (threadId: ThreadId) => void;
+  readonly onNewSideChat: () => void;
+  /** Set when this thread is itself a side chat: the conversation it belongs to. */
+  readonly sideChatOf: {
+    readonly parentTitle: string;
+    readonly canAddToChat: boolean;
+    readonly onOpenParent: () => void;
+    readonly onAddToChat: () => void;
+  } | null;
   readonly showContent?: boolean;
 }
 
@@ -244,7 +259,9 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
   const composerOverlapHeight = composerChrome + composerBottomInset;
   const activeWorkIndicatorHeight =
     props.activeWorkStartedAt || props.pendingFollowupCount > 0 ? WORKING_INDICATOR_HEIGHT : 0;
-  const estimatedOverlayHeight = composerOverlapHeight + activeWorkIndicatorHeight;
+  const sideChatsRowHeight = props.sideChats.length > 0 ? SIDE_CHATS_ROW_HEIGHT : 0;
+  const estimatedOverlayHeight =
+    composerOverlapHeight + activeWorkIndicatorHeight + sideChatsRowHeight;
   const [measuredOverlayHeight, setMeasuredOverlayHeight] = useState(0);
   // The goal line floats under the header, so the feed starts below it.
   const [goalBarHeight, setGoalBarHeight] = useState(0);
@@ -358,13 +375,24 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               composerExpanded={composerExpanded}
               skills={selectedProviderSkills}
               onSteerQueuedMessage={props.onSteerQueuedMessage}
+              onOpenSideChat={props.onOpenSideChat}
             />
           </View>
         ) : (
           <View style={{ flex: 1 }} />
         )}
 
-        {showContent ? (
+        {showContent && props.sideChatOf ? (
+          <ThreadSideChatBar
+            key={props.selectedThread.id}
+            parentTitle={props.sideChatOf.parentTitle}
+            canAddToChat={props.sideChatOf.canAddToChat}
+            top={headerHeight}
+            onOpenParent={props.sideChatOf.onOpenParent}
+            onAddToChat={props.sideChatOf.onAddToChat}
+            onLayout={handleGoalBarLayout}
+          />
+        ) : showContent ? (
           <ThreadGoalBar
             key={props.selectedThread.id}
             goal={props.selectedThread.goal}
@@ -383,6 +411,12 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
             offset={{ closed: 0, opened: 0 }}
           >
             <View onLayout={handleOverlayLayout}>
+              <ThreadSideChatsRow
+                sideChats={props.sideChats}
+                onOpenSideChat={props.onOpenSideChat}
+                onNewSideChat={props.onNewSideChat}
+              />
+
               {props.activeWorkStartedAt || props.pendingFollowupCount > 0 ? (
                 <View className="flex-row items-center">
                   {props.activeWorkStartedAt ? (
@@ -432,6 +466,8 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                 activeThreadBusy={props.activeThreadBusy}
                 environmentId={props.environmentId}
                 projectCwd={props.projectWorkspaceRoot}
+                offersSideChat={props.offersSideChat}
+                sideChats={props.sideChats}
                 bottomInset={composerBottomInset}
                 onChangeDraftMessage={props.onChangeDraftMessage}
                 onPickDraftImages={props.onPickDraftImages}

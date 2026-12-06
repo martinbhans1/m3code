@@ -64,6 +64,7 @@ function makeSidebarThreadSummary(
   return {
     handoffThreadId: null,
     sourceThreadId: null,
+    sideChat: false,
     interactionMode: DEFAULT_INTERACTION_MODE,
     session: null,
     createdAt: "2026-01-01T00:00:00.000Z",

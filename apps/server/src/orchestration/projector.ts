@@ -1,9 +1,11 @@
-import type { OrchestrationEvent, OrchestrationReadModel, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationEvent, OrchestrationReadModel } from "@t3tools/contracts";
 import {
+  HANDOFF_ACTIVITY_KIND,
   OrchestrationCheckpointSummary,
   OrchestrationMessage,
   OrchestrationSession,
   OrchestrationThread,
+  ThreadId,
 } from "@t3tools/contracts";
 import { isAttentionSuperseded, isDoneStampSuperseded } from "@t3tools/shared/threadDisposition";
 import * as Effect from "effect/Effect";
@@ -73,6 +75,31 @@ function updateThread(
   patch: ThreadPatch,
 ): OrchestrationThread[] {
   return threads.map((thread) => (thread.id === threadId ? { ...thread, ...patch } : thread));
+}
+
+/**
+ * A side chat's link to its conversation, read off the one activity that
+ * records it. Commands decide on this model alone (archiving or deleting a
+ * conversation takes its side chats along), and its activity list is capped,
+ * so the link is kept on the thread rather than re-derived from the log.
+ */
+function sideChatLinkFromActivity(
+  activity: OrchestrationThread["activities"][number],
+): Pick<OrchestrationThread, "sideChat" | "sourceThreadId"> | Record<string, never> {
+  if (activity.kind !== HANDOFF_ACTIVITY_KIND) return {};
+  const payload =
+    typeof activity.payload === "object" && activity.payload !== null
+      ? (activity.payload as Record<string, unknown>)
+      : null;
+  const handoff =
+    payload?.handoff && typeof payload.handoff === "object"
+      ? (payload.handoff as Record<string, unknown>)
+      : null;
+  const counterpart = handoff?.counterpartThreadId;
+  if (handoff?.direction !== "sideChatOf" || typeof counterpart !== "string" || !counterpart) {
+    return {};
+  }
+  return { sideChat: true, sourceThreadId: ThreadId.make(counterpart) };
 }
 
 function decodeForEvent<A>(
@@ -770,6 +797,7 @@ export function projectEvent(
             ...nextBase,
             threads: updateThread(nextBase.threads, payload.threadId, {
               activities,
+              ...sideChatLinkFromActivity(payload.activity),
               updatedAt: event.occurredAt,
             }),
           };

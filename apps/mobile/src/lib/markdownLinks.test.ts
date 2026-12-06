@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMarkdownLinkPresentation } from "@t3tools/mobile-markdown-text/links";
+import { parseSideChatLinkTarget, sideChatReferenceLink } from "@t3tools/shared/sideChat";
 
 describe("resolveMarkdownLinkPresentation", () => {
+  it("keeps a side chat link tappable, so the app can open the side chat", () => {
+    const link = sideChatReferenceLink({ threadId: "thread-side-1", title: "Why is CI red?" });
+    const href = /\]\(([^)]+)\)$/.exec(link)?.[1] ?? "";
+    expect(resolveMarkdownLinkPresentation(href)).toEqual({ kind: "link", href });
+    expect(parseSideChatLinkTarget(href)).toBe("thread-side-1");
+  });
+
   it("extracts external link hosts", () => {
     expect(resolveMarkdownLinkPresentation("https://example.com/docs?q=1")).toEqual({
       kind: "external",

@@ -373,6 +373,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           },
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         },
       ]);
 
@@ -452,6 +453,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           hasActionableProposedPlan: false,
           handoffThreadId: null,
           sourceThreadId: null,
+          sideChat: false,
         },
       ]);
 
