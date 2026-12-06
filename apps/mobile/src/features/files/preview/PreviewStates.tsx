@@ -1,3 +1,5 @@
+import { previewErrorMessage } from "@t3tools/shared/filePreview/parse";
+import { Component, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
 
 import { AppText as Text } from "../../../components/AppText";
@@ -32,6 +34,35 @@ export function PreviewNotice(props: {
       />
     </View>
   );
+}
+
+/**
+ * Catches a renderer that throws on a strange file (a malformed SVG, an
+ * unexpected model) so the screen shows a message instead of crashing.
+ */
+export class PreviewErrorBoundary extends Component<
+  { readonly resetKey: string; readonly children: ReactNode },
+  { readonly error: string | null; readonly resetKey: string }
+> {
+  override state = { error: null as string | null, resetKey: this.props.resetKey };
+
+  static getDerivedStateFromError(cause: unknown) {
+    return { error: previewErrorMessage(cause) };
+  }
+
+  static getDerivedStateFromProps(
+    props: { readonly resetKey: string },
+    state: { readonly error: string | null; readonly resetKey: string },
+  ) {
+    return props.resetKey === state.resetKey ? null : { error: null, resetKey: props.resetKey };
+  }
+
+  override render() {
+    if (this.state.error !== null) {
+      return <PreviewNotice title="Couldn't preview this file" detail={this.state.error} />;
+    }
+    return this.props.children;
+  }
 }
 
 /** A one-line note above a preview ("Showing the first 2 million cells"). */
