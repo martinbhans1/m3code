@@ -3,7 +3,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { pipe } from "effect/Function";
-import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ProjectScript,
+  type ThreadId,
+  type UploadChatAttachment,
+} from "@t3tools/contracts";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import {
   ActionSheetIOS,
@@ -26,6 +31,10 @@ import {
   buildThreadTerminalNavigation,
 } from "../../lib/routes";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { routeComposerSend } from "../../lib/sideChatSend";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { clearComposerDraft, composerDraftsAtom } from "../../state/use-composer-drafts";
+import { useSelectedThreadSideChats } from "../../state/use-selected-thread-side-chats";
 import { connectionTone } from "../connection/connectionTone";
 
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
@@ -102,6 +111,8 @@ export function ThreadRouteScreen() {
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
   const { followups } = useSelectedThreadFollowups();
+  const sideChats = useSelectedThreadSideChats();
+  const [startingSideChat, setStartingSideChat] = useState(false);
   const commands = useSelectedThreadCommands({
     refreshSelectedThreadGitStatus: gitActions.refreshSelectedThreadGitStatus,
   });
@@ -266,6 +277,147 @@ export function ThreadRouteScreen() {
     ],
   );
 
+  const openThread = useCallback(
+    (targetThreadId: ThreadId) => {
+      if (!selectedThread) return;
+      void router.push(
+        buildThreadRoutePath({
+          environmentId: selectedThread.environmentId,
+          threadId: targetThreadId,
+        }),
+      );
+    },
+    [router, selectedThread],
+  );
+
+  // Starts a side chat of this conversation and opens it. `sentDraftText` is the
+  // composer text it came from: cleared once the side chat exists, unless the
+  // user has typed something else since.
+  const startSideChatAndOpen = useCallback(
+    async (
+      prompt: string,
+      attachments: ReadonlyArray<UploadChatAttachment>,
+      sentDraftText: string | null,
+    ) => {
+      if (!selectedThread || startingSideChat) return;
+      setStartingSideChat(true);
+      try {
+        const sideChatId = await sideChats.startSideChat(prompt, attachments);
+        const draftKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+        if (
+          sentDraftText !== null &&
+          (appAtomRegistry.get(composerDraftsAtom)[draftKey]?.text ?? "") === sentDraftText
+        ) {
+          clearComposerDraft(draftKey);
+        }
+        openThread(sideChatId);
+      } catch (error) {
+        Alert.alert(
+          "Side chat not started",
+          error instanceof Error ? error.message : "Could not start a side chat.",
+        );
+      } finally {
+        setStartingSideChat(false);
+      }
+    },
+    [openThread, selectedThread, sideChats, startingSideChat],
+  );
+
+  // "New side chat" without a question typed yet. Android has no text prompt,
+  // so there the composer takes the question after `/side`.
+  const askForSideChatQuestion = useCallback(
+    (sentDraftText: string | null, attachments: ReadonlyArray<UploadChatAttachment>) => {
+      if (Platform.OS === "ios") {
+        Alert.prompt(
+          "New side chat",
+          "Ask a quick question without interrupting this conversation.",
+          (text) => {
+            const prompt = text.trim();
+            if (prompt.length > 0) void startSideChatAndOpen(prompt, attachments, sentDraftText);
+          },
+          "plain-text",
+        );
+        return;
+      }
+      if (composer.draftMessage.trim().length === 0) {
+        composer.onChangeDraftMessage("/side ");
+      }
+      Alert.alert("New side chat", "Type your question after /side, then send it.");
+    },
+    [composer, startSideChatAndOpen],
+  );
+
+  // `/side` never reaches this conversation's agent: it starts a side chat.
+  const handleComposerSend = useCallback(
+    (steer: boolean) => {
+      const route = routeComposerSend({
+        text: composer.draftMessage,
+        inSideChat: sideChats.isSideChat,
+      });
+      switch (route.kind) {
+        case "message":
+          if (steer) composer.onSteerMessage();
+          else composer.onSendMessage();
+          return;
+        case "side-chat-nested":
+          Alert.alert(
+            "Side chats cannot start side chats",
+            "Start it from the main conversation instead.",
+          );
+          return;
+        case "side-chat-needs-question":
+          askForSideChatQuestion(composer.draftMessage, composer.draftAttachments);
+          return;
+        case "side-chat":
+          void startSideChatAndOpen(route.prompt, composer.draftAttachments, composer.draftMessage);
+          return;
+      }
+    },
+    [askForSideChatQuestion, composer, sideChats.isSideChat, startSideChatAndOpen],
+  );
+  const handleSendMessage = useCallback(() => handleComposerSend(false), [handleComposerSend]);
+  const handleSteerMessage = useCallback(() => handleComposerSend(true), [handleComposerSend]);
+  const handleNewSideChat = useCallback(
+    () => askForSideChatQuestion(null, []),
+    [askForSideChatQuestion],
+  );
+
+  const parentThreadId = sideChats.parentThreadId;
+  const openParentThread = useCallback(() => {
+    if (!selectedThread || parentThreadId === null) return;
+    // Back to the conversation if it is where the side chat was opened from;
+    // otherwise this screen becomes it.
+    router.dismissTo(
+      buildThreadRoutePath({
+        environmentId: selectedThread.environmentId,
+        threadId: parentThreadId,
+      }),
+    );
+  }, [parentThreadId, router, selectedThread]);
+  const { addToParentDraft } = sideChats;
+  const addSideChatToParent = useCallback(() => {
+    addToParentDraft();
+    openParentThread();
+  }, [addToParentDraft, openParentThread]);
+  const sideChatOf = useMemo(
+    () =>
+      sideChats.isSideChat
+        ? {
+            parentTitle: sideChats.parentThread?.title ?? "its conversation",
+            canAddToChat: sideChats.canAddToParent,
+            onOpenParent: openParentThread,
+            onAddToChat: addSideChatToParent,
+          }
+        : null,
+    [
+      addSideChatToParent,
+      openParentThread,
+      sideChats.canAddToParent,
+      sideChats.isSideChat,
+      sideChats.parentThread?.title,
+    ],
+  );
+
   if (!environmentId || !threadId) {
     return <OpeningThreadLoadingScreen />;
   }
@@ -335,6 +487,7 @@ export function ThreadRouteScreen() {
         "plain-text",
         selectedThreadDetail.title,
       );
+    const offersSideChat = !sideChats.isSideChat;
     if (Platform.OS !== "ios") {
       // Android has no text prompt; the goal line above the feed edits it there.
       Alert.alert(selectedThreadDetail.title, goal ? `Goal: ${goal}` : "No goal yet", [
@@ -342,6 +495,7 @@ export function ThreadRouteScreen() {
           text: isCompleted ? "Reopen" : "Mark completed",
           onPress: () => void commands.onSetThreadCompleted(!isCompleted),
         },
+        ...(offersSideChat ? [{ text: "New side chat", onPress: handleNewSideChat }] : []),
         { text: "Cancel", style: "cancel" },
       ]);
       return;
@@ -350,6 +504,7 @@ export function ThreadRouteScreen() {
       isCompleted ? "Reopen" : "Mark completed",
       goal ? "Edit goal" : "Set goal",
       "Rename",
+      ...(offersSideChat ? ["New side chat"] : []),
       "Cancel",
     ];
     ActionSheetIOS.showActionSheetWithOptions(
@@ -363,6 +518,7 @@ export function ThreadRouteScreen() {
         if (index === 0) void commands.onSetThreadCompleted(!isCompleted);
         else if (index === 1) editGoal();
         else if (index === 2) rename();
+        else if (index === 3 && offersSideChat) handleNewSideChat();
       },
     );
   };
@@ -469,8 +625,8 @@ export function ThreadRouteScreen() {
           onRemoveDraftImage={composer.onRemoveDraftImage}
           serverConfig={serverConfig}
           onStopThread={commands.onStopThread}
-          onSendMessage={composer.onSendMessage}
-          onSteerMessage={composer.onSteerMessage}
+          onSendMessage={handleSendMessage}
+          onSteerMessage={handleSteerMessage}
           onSteerQueuedMessage={composer.onSteerQueuedMessage}
           onUpdateThreadModelSelection={commands.onUpdateThreadModelSelection}
           onUpdateThreadRuntimeMode={commands.onUpdateThreadRuntimeMode}
@@ -479,6 +635,11 @@ export function ThreadRouteScreen() {
           onSelectUserInputOption={requests.onSelectUserInputOption}
           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
           onSubmitUserInput={requests.onSubmitUserInput}
+          sideChats={sideChats.sideChats}
+          offersSideChat={!sideChats.isSideChat}
+          onOpenSideChat={openThread}
+          onNewSideChat={handleNewSideChat}
+          sideChatOf={sideChatOf}
         />
 
         <ThreadNavigationDrawer

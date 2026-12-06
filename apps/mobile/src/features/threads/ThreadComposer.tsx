@@ -1,8 +1,14 @@
 import { isLiquidGlassSupported, LiquidGlassView } from "@callstack/liquid-glass";
+import {
+  matchSideChatMentionItems,
+  SIDE_CHAT_SLASH_COMMAND,
+  SIDE_CHAT_SLASH_COMMAND_DESCRIPTION,
+} from "@t3tools/client-runtime";
 import type {
   EnvironmentId,
   ModelSelection,
   OrchestrationThread,
+  OrchestrationThreadShell,
   ProviderInteractionMode,
   RuntimeMode,
   ServerConfig as T3ServerConfig,
@@ -54,6 +60,8 @@ import { useComposerPathSearch } from "../../state/use-composer-path-search";
 import { CLAUDE_AGENT_EFFORT_OPTIONS } from "./claudeEffortOptions";
 import { ComposerCommandPopover, type ComposerCommandItem } from "./ComposerCommandPopover";
 
+const NO_SIDE_CHATS: ReadonlyArray<OrchestrationThreadShell> = [];
+
 /**
  * Height of the collapsed composer (pill + vertical padding, excluding safe-area inset).
  * Exported so the parent can compute feed overlap / content insets.
@@ -78,6 +86,10 @@ export interface ThreadComposerProps {
   readonly activeThreadBusy: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
+  /** Offer `/side` in the command menu. Off inside a side chat: they do not nest. */
+  readonly offersSideChat?: boolean;
+  /** This conversation's side chats, offered by the `@` picker. */
+  readonly sideChats?: ReadonlyArray<OrchestrationThreadShell>;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftImages: () => Promise<void>;
@@ -250,6 +262,9 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     query: composerTrigger?.kind === "path" ? composerTrigger.query : null,
   });
 
+  const sideChats = props.sideChats ?? NO_SIDE_CHATS;
+  const offersSideChat = props.offersSideChat ?? false;
+  const selectedThreadId = props.selectedThread.id;
   const composerMenuItems: ComposerCommandItem[] = useMemo(() => {
     if (!composerTrigger) return [];
 
@@ -277,6 +292,17 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           label: "/default",
           description: "Switch to default mode",
         },
+        ...(offersSideChat
+          ? [
+              {
+                id: `cmd:${SIDE_CHAT_SLASH_COMMAND}`,
+                type: "slash-command" as const,
+                command: SIDE_CHAT_SLASH_COMMAND,
+                label: `/${SIDE_CHAT_SLASH_COMMAND}`,
+                description: SIDE_CHAT_SLASH_COMMAND_DESCRIPTION,
+              },
+            ]
+          : []),
       ];
       const builtIn = allBuiltIn.filter((item) => item.command.includes(q));
 
@@ -379,7 +405,20 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     }
 
     if (composerTrigger.kind === "path") {
-      return pathSearch.entries.map((entry) => {
+      // The conversation's own side chats come first: choosing one brings its
+      // answer into the message.
+      const sideChatItems: ComposerCommandItem[] = matchSideChatMentionItems({
+        threads: sideChats,
+        parentId: selectedThreadId,
+        query: composerTrigger.query,
+      }).map((item) => ({
+        id: item.id,
+        type: "side-chat" as const,
+        link: item.link,
+        label: item.title,
+        description: "Side chat",
+      }));
+      const pathItems: ComposerCommandItem[] = pathSearch.entries.map((entry) => {
         const parts = entry.path.split("/");
         return {
           id: `path:${entry.path}`,
@@ -390,10 +429,18 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
         };
       });
+      return [...sideChatItems, ...pathItems];
     }
 
     return [];
-  }, [composerTrigger, pathSearch.entries, selectedProviderStatus]);
+  }, [
+    composerTrigger,
+    offersSideChat,
+    pathSearch.entries,
+    selectedProviderStatus,
+    selectedThreadId,
+    sideChats,
+  ]);
 
   // ── Handle command selection ──────────────────────────────
   const {
@@ -438,6 +485,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         replacement = `${serializeComposerFileLink(item.path)} `;
       } else if (item.type === "skill") {
         replacement = `$${item.skill.name} `;
+      } else if (item.type === "side-chat") {
+        replacement = `${item.link} `;
       } else if (item.type === "slash-command") {
         replacement = `/${item.command} `;
       } else if (item.type === "provider-slash-command") {
