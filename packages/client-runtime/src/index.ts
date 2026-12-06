@@ -36,3 +36,4 @@ export * from "./sideChats.ts";
 export * from "./searchQueryHistory.ts";
 export * from "./tableText.ts";
 export * from "./threadSnooze.ts";
+export * from "./secretRequest.ts";

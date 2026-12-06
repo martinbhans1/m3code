@@ -39,6 +39,7 @@ import { ProviderInstanceRegistryHydrationLive } from "./provider/Layers/Provide
 import { ProjectToolServerSyncLive } from "./provider/Layers/ProjectToolServerSync.ts";
 import { TerminalManagerLive } from "./terminal/Layers/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -378,7 +379,10 @@ const RuntimeDependenciesLive = RuntimeCoreDependenciesLive.pipe(
   Layer.provide(NetService.layer),
 );
 
-const RuntimeServicesLive = ServerRuntimeStartupLive.pipe(
+// Secret requests are one in-memory table shared by the MCP tool that waits on
+// a card and the RPC that answers it, so both must see the same instance.
+const RuntimeServicesLive = SecretRequests.layer.pipe(
+  Layer.provideMerge(ServerRuntimeStartupLive),
   Layer.provideMerge(RuntimeDependenciesLive),
 );
 

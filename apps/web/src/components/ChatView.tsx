@@ -229,6 +229,7 @@ import { resolveEffectiveEnvMode, resolveEnvironmentOptionLabel } from "./Branch
 import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
+import { SecretRequestCards } from "./chat/SecretRequestCards";
 import { buildResumeInterruptedPrompt, deriveBackgroundWork } from "../backgroundWork";
 import { isIdleCompactionMessageId } from "@t3tools/shared/idleCompaction";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -6438,6 +6439,14 @@ function ChatViewContent(props: ChatViewProps) {
                       turnIsRunning={isWorking}
                       canResume={!isSendBusy && !isConnecting && !activeEnvironmentUnavailable}
                       onResume={() => void onResumeInterruptedWork()}
+                    />
+                  ) : null}
+                  {isServerThread && activeThread ? (
+                    <SecretRequestCards
+                      environmentId={activeThread.environmentId}
+                      threadId={activeThread.id}
+                      activities={threadActivities}
+                      latestTurn={activeThread.latestTurn}
                     />
                   ) : null}
                   <ComposerBannerStack className="relative z-0" items={composerBannerItems} />

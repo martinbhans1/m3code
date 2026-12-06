@@ -3,6 +3,7 @@ import {
   EMPTY_THREAD_DETAIL_ATOM,
   EMPTY_THREAD_DETAIL_STATE,
   createThreadDetailManager,
+  derivePendingSecretRequests,
   getThreadDetailTargetKey,
   threadDetailStateAtom,
   type ThreadDetailState,
@@ -35,7 +36,8 @@ function shouldKeepThreadDetailWarm(state: ThreadDetailState): boolean {
 
   return (
     derivePendingApprovals(thread.activities).length > 0 ||
-    derivePendingUserInputs(thread.activities).length > 0
+    derivePendingUserInputs(thread.activities).length > 0 ||
+    derivePendingSecretRequests(thread.activities, thread.latestTurn).length > 0
   );
 }
 

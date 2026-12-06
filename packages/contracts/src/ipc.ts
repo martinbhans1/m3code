@@ -21,6 +21,7 @@ import type {
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "./review.ts";
 import type { FilesystemBrowseInput, FilesystemBrowseResult } from "./filesystem.ts";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "./assets.ts";
+import type { SecretRequestAnswerInput } from "./secretRequest.ts";
 import type {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
@@ -1149,6 +1150,9 @@ export interface EnvironmentApi {
   };
   assets: {
     createUrl: (input: AssetCreateUrlInput) => Promise<AssetCreateUrlResult>;
+  };
+  secretRequests: {
+    answer: (input: SecretRequestAnswerInput) => Promise<void>;
   };
   sourceControl: {
     lookupRepository: (

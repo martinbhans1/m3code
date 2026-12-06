@@ -111,6 +111,9 @@ export interface WsRpcClient {
   readonly assets: {
     readonly createUrl: RpcUnaryMethod<typeof WS_METHODS.assetsCreateUrl>;
   };
+  readonly secretRequests: {
+    readonly answer: RpcUnaryMethod<typeof WS_METHODS.secretRequestAnswer>;
+  };
   readonly sourceControl: {
     readonly lookupRepository: RpcUnaryMethod<typeof WS_METHODS.sourceControlLookupRepository>;
     readonly cloneRepository: RpcUnaryMethod<typeof WS_METHODS.sourceControlCloneRepository>;
@@ -297,6 +300,10 @@ export function createWsRpcClient(
     assets: {
       createUrl: (input) =>
         transport.request((client) => client[WS_METHODS.assetsCreateUrl](input)),
+    },
+    secretRequests: {
+      answer: (input) =>
+        transport.request((client) => client[WS_METHODS.secretRequestAnswer](input)),
     },
     sourceControl: {
       lookupRepository: (input) =>

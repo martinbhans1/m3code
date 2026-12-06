@@ -45,6 +45,7 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ClientOrchestrationCommand,
   ORCHESTRATION_WS_METHODS,
@@ -214,6 +215,9 @@ export const WS_METHODS = {
   previewAutomationRespond: "previewAutomation.respond",
   previewAutomationReportOwner: "previewAutomation.reportOwner",
   previewAutomationClearOwner: "previewAutomation.clearOwner",
+
+  // Secret requests
+  secretRequestAnswer: "secretRequest.answer",
 
   // Server meta
   serverGetConfig: "server.getConfig",
@@ -727,6 +731,13 @@ export const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess,
   stream: true,
 });
 
+// The payload carries the secret the user typed. It is never logged, traced or
+// persisted: the server writes it to an owner-only file for the waiting agent.
+export const WsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.secretRequestAnswer, {
+  payload: SecretRequestAnswerInput,
+  error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -788,6 +799,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewAutomationRespondRpc,
   WsPreviewAutomationReportOwnerRpc,
   WsPreviewAutomationClearOwnerRpc,
+  WsSecretRequestAnswerRpc,
   WsSubscribePreviewEventsRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsSubscribeServerConfigRpc,

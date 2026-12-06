@@ -1458,6 +1458,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   `mcp_servers.t3-code.url=${mcpSession.endpoint}`,
                   "-c",
                   'mcp_servers.t3-code.bearer_token_env_var="T3_MCP_BEARER_TOKEN"',
+                  // Codex gives up on an MCP call after 60s by default, but
+                  // `request_secret` waits for the user to type into a card
+                  // (up to an hour).
+                  "-c",
+                  "mcp_servers.t3-code.tool_timeout_sec=3660",
                 ],
               }
             : {}),

@@ -267,6 +267,7 @@ function createMockEnvironmentApi(input: {
         expiresAt: Date.now() + 60_000,
       })),
     },
+    secretRequests: {} as EnvironmentApi["secretRequests"],
     sourceControl: {} as EnvironmentApi["sourceControl"],
     vcs: {} as EnvironmentApi["vcs"],
     git: {} as EnvironmentApi["git"],
