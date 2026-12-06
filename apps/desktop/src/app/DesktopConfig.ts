@@ -41,6 +41,7 @@ export const DesktopConfig = Config.all({
   devServerUrl: Config.url("VITE_DEV_SERVER_URL").pipe(Config.option),
   devIsolatedState: optionalBoolean("T3CODE_DEV_ISOLATED_STATE"),
   appUserModelIdOverride: trimmedString("T3CODE_DESKTOP_APP_USER_MODEL_ID"),
+  remoteM3ServerEntryPath: trimmedString("M3CODE_REMOTE_SERVER_ENTRY_PATH"),
   devRemoteT3ServerEntryPath: trimmedString("T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH"),
   configuredBackendPort: Config.port("T3CODE_PORT").pipe(Config.option),
   commitHashOverride: trimmedString("T3CODE_COMMIT_HASH"),

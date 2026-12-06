@@ -22,29 +22,33 @@ const SANDBOX_CSP = "sandbox allow-scripts allow-forms allow-popups";
 describe("assetResponseHeaders", () => {
   it("serves attachment-store files inside a sandboxed, opaque origin", () => {
     for (const path of ["/store/page.html", "/store/PAGE.HTM", "/store/x.xhtml", "/store/x.svg"]) {
-      const headers = assetResponseHeaders({ path, sandboxed: true });
+      const headers = assetResponseHeaders({ path });
       expect(headers["Content-Security-Policy"], path).toBe(SANDBOX_CSP);
       expect(headers["X-Content-Type-Options"], path).toBe("nosniff");
     }
-    expect(
-      assetResponseHeaders({ path: "/store/page.html", sandboxed: true })["Content-Type"],
-    ).toBe("text/html; charset=utf-8");
+    expect(assetResponseHeaders({ path: "/store/page.html" })["Content-Type"]).toBe(
+      "text/html; charset=utf-8",
+    );
   });
 
   it("never grants same-origin or modals", () => {
-    const policy = assetResponseHeaders({ path: "page.html", sandboxed: true })[
-      "Content-Security-Policy"
-    ];
+    const policy = assetResponseHeaders({ path: "page.html" })["Content-Security-Policy"];
     expect(policy).not.toContain("allow-same-origin");
     expect(policy).not.toContain("allow-modals");
   });
 
-  it("leaves the user's own project files exactly as before", () => {
-    for (const path of ["/workspace/index.html", "/workspace/logo.svg", "/workspace/shot.png"]) {
-      expect(assetResponseHeaders({ path, sandboxed: false }), path).toEqual({
-        "Cache-Control": "private, max-age=3600",
-        "X-Content-Type-Options": "nosniff",
-      });
+  it("also isolates workspace assets and allows anonymous sibling module and font loads", () => {
+    for (const path of [
+      "/workspace/index.html",
+      "/workspace/logo.svg",
+      "/workspace/shot.png",
+      "/workspace/module.mjs",
+    ]) {
+      const headers = assetResponseHeaders({ path });
+      expect(headers["Content-Security-Policy"]).toBe(SANDBOX_CSP);
+      expect(headers["Cache-Control"]).toBe("no-store");
+      expect(headers["Access-Control-Allow-Origin"]).toBe("*");
+      expect(headers).not.toHaveProperty("Access-Control-Allow-Credentials");
     }
   });
 });
@@ -137,7 +141,7 @@ it.effect("serves an html_render page reached through a workspace URL with the s
   ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, servicesLayer))),
 );
 
-it.effect("serves the user's own project HTML without a sandbox", () =>
+it.effect("serves workspace HTML with the same sandbox as attachments", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -152,9 +156,10 @@ it.effect("serves the user's own project HTML without a sandbox", () =>
       );
 
       expect(response.status).toBe(200);
-      expect(response.headers["content-security-policy"]).toBeUndefined();
+      expect(response.headers["content-security-policy"]).toBe(SANDBOX_CSP);
       expect(response.headers["x-content-type-options"]).toBe("nosniff");
-      expect(response.headers["cache-control"]).toBe("private, max-age=3600");
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["access-control-allow-origin"]).toBe("*");
       expect(yield* response.text).toBe("<p>project</p>");
     }),
   ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, servicesLayer))),

@@ -51,3 +51,39 @@ exporters and relay diagnostics require configured destinations; they are
 separate from product analytics. Remote sharing also has its own authentication
 and routing configuration. This change does not constitute an audit of every
 dependency, integration, or remote endpoint.
+
+## Browser previews
+
+Preview websites cannot request clipboard access, location, notifications, or
+other browser permissions. Both Electron permission request and permission check
+handlers deny these capabilities. A per-site consent interface is not currently
+available.
+
+All signed filesystem assets, including workspace HTML and SVG, are served with
+a response-level sandbox and an opaque origin. Scripts and forms can run inside
+the preview, but the page cannot use the app's origin, storage, or authenticated
+API session. Signed sibling assets allow anonymous CORS reads so module scripts
+and fonts continue to load. Assets are no longer cached by the browser.
+
+## SSH environments
+
+M3 Code does not download the upstream `t3` package, run a generic `t3` command
+from the remote host's PATH, or discover and reuse an unrelated T3 server.
+
+To use SSH, install and build this m3code fork on the remote host with its runtime
+dependencies. On the computer running the desktop app, set the user environment
+variable `M3CODE_REMOTE_SERVER_ENTRY_PATH` to the absolute path of the remote
+server entry point, for example `/srv/m3code/apps/server/dist/bin.mjs`, then
+restart the desktop app. This path refers to the remote machine, not a local
+file. The remote Node.js version must satisfy the app's supported version range.
+Keep that remote checkout updated with the m3code version you intend to run.
+
+If no absolute entry-point path is configured, SSH connection setup stops with
+an explanation before making an SSH connection. The previous
+`T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH` override remains supported in development
+builds only. No m3code npm package is assumed to exist.
+
+Managed remote state is isolated under `~/.m3`; launch metadata is under
+`~/.m3/ssh-launch`. Existing upstream servers and their `~/.t3` state are left
+alone. This is a new m3code state directory, so old upstream conversations are
+not automatically imported.

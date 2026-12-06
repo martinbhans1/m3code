@@ -51,12 +51,12 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(token, "report.html")).toEqual({
         kind: "file",
         path: htmlPath,
-        sandboxed: false,
+        sandboxed: true,
       });
       expect(yield* resolveAsset(token, "report.css")).toEqual({
         kind: "file",
         path: cssPath,
-        sandboxed: false,
+        sandboxed: true,
       });
       expect(yield* resolveAsset(token, "../secret.txt")).toBeNull();
       expect(yield* resolveAsset(token, ".env")).toBeNull();
@@ -167,7 +167,7 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(token, "anything.png")).toEqual({
         kind: "file",
         path: canonicalImagePath,
-        sandboxed: false,
+        sandboxed: true,
       });
 
       for (const rejected of [
@@ -208,7 +208,7 @@ describe("AssetAccess", () => {
           faviconSuffix.slice(0, faviconSeparatorIndex),
           faviconSuffix.slice(faviconSeparatorIndex + 1),
         ),
-      ).toEqual({ kind: "file", path: faviconPath, sandboxed: false });
+      ).toEqual({ kind: "file", path: faviconPath, sandboxed: true });
 
       yield* fileSystem.remove(faviconPath);
       const fallbackResult = yield* issueAssetUrl({

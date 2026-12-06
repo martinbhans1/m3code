@@ -134,6 +134,21 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
+  it.effect("accepts an explicit remote m3code server path in packaged builds", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment(
+        { isPackaged: true },
+        {
+          M3CODE_REMOTE_SERVER_ENTRY_PATH: " /srv/m3code/apps/server/dist/bin.mjs ",
+        },
+      );
+      assert.deepEqual(
+        environment.remoteM3ServerEntryPath,
+        Option.some("/srv/m3code/apps/server/dist/bin.mjs"),
+      );
+    }),
+  );
+
   it.effect("uses a configured app user model id override", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment(

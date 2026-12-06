@@ -89,14 +89,14 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 }
 
 describe("ssh tunnel scripts", () => {
-  it("builds the remote t3 runner with npx and npm fallbacks", () => {
+  it("requires an explicit remote m3code entry point without package fallbacks", () => {
     const script = buildRemoteT3RunnerScript({ nodeEngineRange: TEST_NODE_ENGINE_RANGE });
 
     assert.include(script, "T3_NODE_SCRIPT_PATH=''");
-    assert.include(script, 'exec t3 "$@"');
-    assert.include(script, "exec npx --yes 't3@latest' \"$@\"");
-    assert.include(script, "exec npm exec --yes 't3@latest' -- \"$@\"");
-    assert.include(script, "could not install 't3@latest'");
+    assert.include(script, "Configure M3CODE_REMOTE_SERVER_ENTRY_PATH");
+    assert.notInclude(script, "exec t3 ");
+    assert.notInclude(script, "npx");
+    assert.notInclude(script, "npm exec");
     assert.include(script, 'prepend_path_if_dir "$HOME/.local/bin"');
     assert.include(script, `T3_NODE_ENGINE_RANGE='${TEST_NODE_ENGINE_RANGE}'`);
     assert.include(script, "remote_node_satisfies_engine()");
@@ -120,14 +120,9 @@ describe("ssh tunnel scripts", () => {
     assert.notInclude(script, TEST_NODE_ENGINE_RANGE);
   });
 
-  it("shell-quotes package specs in the remote t3 runner", () => {
-    const script = buildRemoteT3RunnerScript({
-      packageSpec: "t3@nightly; touch /tmp/t3-owned",
-    });
-
-    assert.include(script, "exec npx --yes 't3@nightly; touch /tmp/t3-owned' \"$@\"");
-    assert.include(script, "exec npm exec --yes 't3@nightly; touch /tmp/t3-owned' -- \"$@\"");
-    assert.notInclude(script, "exec npx --yes t3@nightly; touch /tmp/t3-owned");
+  it("shell-quotes remote server paths", () => {
+    const script = buildRemoteT3RunnerScript({ nodeScriptPath: "/srv/m3's server/bin.mjs" });
+    assert.include(script, "T3_NODE_SCRIPT_PATH='/srv/m3'\\''s server/bin.mjs'");
   });
 
   it("builds the remote t3 runner with a node script override", () => {
@@ -171,47 +166,69 @@ describe("ssh tunnel scripts", () => {
     assert.include(buildRemoteLaunchScript(), '--base-dir "$DEFAULT_SERVER_HOME"');
     assert.notInclude(buildRemoteLaunchScript(), "server-home");
     assert.include(buildRemoteLaunchScript(), "Remote T3 server did not become ready");
-    assert.include(buildRemoteLaunchScript({ packageSpec: "t3@nightly" }), "t3@nightly");
+    assert.include(
+      buildRemoteLaunchScript({ nodeScriptPath: "/srv/m3/bin.mjs" }),
+      "T3_NODE_SCRIPT_PATH='/srv/m3/bin.mjs'",
+    );
     assert.include(
       buildRemotePairingScript(target),
       '"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json',
     );
     assert.include(buildRemotePairingScript(target), 'PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"');
     assert.notInclude(buildRemotePairingScript(target), "server-home");
-    assert.include(buildRemotePairingScript(target, { packageSpec: "t3@nightly" }), "t3@nightly");
+    assert.include(
+      buildRemotePairingScript(target, { nodeScriptPath: "/srv/m3/bin.mjs" }),
+      "T3_NODE_SCRIPT_PATH='/srv/m3/bin.mjs'",
+    );
     assert.include(
       buildRemoteStopScript(target),
       'if [ "$REMOTE_MANAGED" != "external" ] && [ -n "$REMOTE_PID" ]',
     );
     assert.include(buildRemoteStopScript(target), 'kill "$REMOTE_PID" 2>/dev/null || true');
     assert.include(buildRemoteStopScript(target), 'rm -f "$PID_FILE" "$PORT_FILE" "$MANAGED_FILE"');
-    assert.include(
-      buildRemoteLaunchScript(),
-      'DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"',
-    );
-    assert.include(buildRemoteLaunchScript(), "resolve_default_runtime_port()");
-    assert.include(
-      buildRemoteLaunchScript(),
-      'DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port',
-    );
-    assert.include(
-      buildRemoteLaunchScript(),
-      "if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port))",
-    );
-    assert.include(buildRemoteLaunchScript(), 'PID_TO_STOP="${REMOTE_PID:-$DEFAULT_RUNTIME_PID}"');
-    assert.include(buildRemoteLaunchScript(), 'REMOTE_PORT="$DEFAULT_REMOTE_PORT"');
-    assert.include(buildRemoteLaunchScript(), 'rm -f "$PID_FILE"');
-    assert.include(buildRemoteLaunchScript(), "printf 'external\\n' >\"$MANAGED_FILE\"");
-    assert.include(buildRemoteLaunchScript(), 'if [ -z "$REMOTE_PORT" ]; then');
-    assert.isBelow(
-      buildRemoteLaunchScript().indexOf('if [ "$REMOTE_MANAGED" = "managed" ]'),
-      buildRemoteLaunchScript().indexOf("printf 'external\\n' >\"$MANAGED_FILE\""),
-    );
-    assert.isBelow(
-      buildRemoteLaunchScript().indexOf('DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port'),
-      buildRemoteLaunchScript().indexOf('elif [ -n "$REMOTE_PID" ]'),
-    );
+    const launch = buildRemoteLaunchScript({ nodeScriptPath: "/srv/m3/bin.mjs" });
+    assert.include(launch, 'STATE_DIR="$HOME/.m3/ssh-launch/$STATE_KEY"');
+    assert.include(launch, 'DEFAULT_SERVER_HOME="$HOME/.m3"');
+    assert.notInclude(launch, "resolve_default_runtime_port");
+    assert.notInclude(launch, "server-runtime.json");
+    assert.notInclude(launch, "exec t3 ");
+    assert.isBelow(launch.indexOf('case "$T3_NODE_SCRIPT_PATH"'), launch.indexOf("mkdir -p"));
   });
+
+  it.effect("rejects an unconfigured SSH runner before any process is spawned", () =>
+    Effect.gen(function* () {
+      const manager = yield* SshEnvironmentManager;
+      const result = yield* Effect.result(
+        manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox.example",
+          username: null,
+          port: null,
+        }),
+      );
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.include(String(result.failure), "M3CODE_REMOTE_SERVER_ENTRY_PATH");
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.die("SSH must not run without a configured m3code path"),
+            ),
+          ),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          SshPasswordPrompt.disabledLayer,
+          SshEnvironmentManager.layer(),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
@@ -365,7 +382,9 @@ describe("ssh tunnel scripts", () => {
       Layer.succeed(HttpClient.HttpClient, testHttpClient),
       Layer.succeed(NetService.NetService, testNetService),
       SshPasswordPrompt.disabledLayer,
-      SshEnvironmentManager.layer(),
+      SshEnvironmentManager.layer({
+        resolveCliRunner: Effect.succeed({ nodeScriptPath: "/srv/m3/bin.mjs" }),
+      }),
     );
     const target = {
       alias: "devbox",

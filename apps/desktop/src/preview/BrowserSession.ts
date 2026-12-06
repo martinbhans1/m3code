@@ -57,9 +57,11 @@ const make = Effect.gen(function* BrowserSessionMake() {
             .replace(/Electron\/[\d.]+ /, "")
             .replace(/\s*t3code\/[\d.]+/, "");
           browserSession.setUserAgent(userAgent);
-          browserSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-            const allowed = ["clipboard-read", "clipboard-write", "notifications", "geolocation"];
-            callback(allowed.includes(permission));
+          // Preview content is untrusted, including local project pages. Keep
+          // both permission paths closed until there is an explicit consent UI.
+          browserSession.setPermissionCheckHandler(() => false);
+          browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+            callback(false);
           });
           const next = new Map(sessions);
           next.set(partition, browserSession);

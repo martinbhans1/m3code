@@ -84,42 +84,13 @@ export type ResolvedAsset =
   | {
       readonly kind: "file";
       readonly path: string;
-      /**
-       * The file lives in the attachment store, where agents write
-       * (`html_render` pages, files dropped there directly). It is served in
-       * an opaque, sandboxed origin whatever its extension or the route that
-       * reached it, so it can never act as the app.
-       */
-      readonly sandboxed: boolean;
+      /** Filesystem content always has an opaque origin, including workspace previews. */
+      readonly sandboxed: true;
     }
   | { readonly kind: "project-favicon-fallback" };
 
-/** Whether a canonical file path lies inside the attachment store. */
-const isInAttachmentStore = Effect.fn("AssetAccess.isInAttachmentStore")(function* (
-  filePath: string,
-) {
-  const config = yield* ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const roots = new Set([path.resolve(config.attachmentsDir)]);
-  const canonicalRoot = yield* fileSystem
-    .realPath(config.attachmentsDir)
-    .pipe(Effect.orElseSucceed(() => null));
-  if (canonicalRoot) roots.add(canonicalRoot);
-  for (const root of roots) {
-    const relative = path.relative(root, filePath);
-    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-      return true;
-    }
-  }
-  return false;
-});
-
 const workspaceAsset = (filePath: string) =>
-  Effect.map(
-    isInAttachmentStore(filePath),
-    (sandboxed): ResolvedAsset => ({ kind: "file", path: filePath, sandboxed }),
-  );
+  Effect.succeed<ResolvedAsset>({ kind: "file", path: filePath, sandboxed: true });
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {
   try {

@@ -12,6 +12,7 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
       readonly clearCache: ReturnType<typeof vi.fn>;
       readonly clearStorageData: ReturnType<typeof vi.fn>;
       readonly getUserAgent: ReturnType<typeof vi.fn>;
+      readonly setPermissionCheckHandler: ReturnType<typeof vi.fn>;
       readonly setPermissionRequestHandler: ReturnType<typeof vi.fn>;
       readonly setUserAgent: ReturnType<typeof vi.fn>;
     }
@@ -37,6 +38,7 @@ describe("BrowserSession", () => {
         clearCache: vi.fn(() => Promise.resolve()),
         clearStorageData: vi.fn(() => Promise.resolve()),
         getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
+        setPermissionCheckHandler: vi.fn(),
         setPermissionRequestHandler: vi.fn(),
         setUserAgent: vi.fn(),
       };
@@ -56,6 +58,47 @@ describe("BrowserSession", () => {
       assert.strictEqual(partition, "persist:t3code-preview-f051bb2c68cb7b2fe969");
       assert.strictEqual(first, second);
       assert.strictEqual(fromPartition.mock.calls.length, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("denies sensitive requests and checks from main frames and subframes", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      yield* browserSessions.getSession("audit");
+      const session = [...sessions.values()][0]!;
+      const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (
+        webContents: null,
+        permission: string,
+        callback: (allowed: boolean) => void,
+        details: { requestingUrl: string; isMainFrame: boolean },
+      ) => void;
+      const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (
+        webContents: null,
+        permission: string,
+        origin: string,
+      ) => boolean;
+      for (const origin of [
+        "https://untrusted.example",
+        "http://localhost:5173",
+        "file://",
+        "null",
+      ]) {
+        for (const permission of [
+          "clipboard-read",
+          "clipboard-sanitized-write",
+          "geolocation",
+          "notifications",
+          "media",
+          "unknown",
+        ]) {
+          assert.strictEqual(check(null, permission, origin), false);
+          for (const isMainFrame of [true, false]) {
+            const callback = vi.fn();
+            request(null, permission, callback, { requestingUrl: origin, isMainFrame });
+            assert.deepEqual(callback.mock.calls, [[false]]);
+          }
+        }
+      }
     }).pipe(Effect.provide(layer)),
   );
 

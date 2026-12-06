@@ -165,31 +165,22 @@ export const otlpTracesProxyRouteLayer = HttpRouter.add(
   ),
 );
 
-// Files in the attachment store (an `html_render` page, anything an agent
-// dropped there) are not the app. The sandbox gives the document an opaque
-// origin: its scripts run, but the app's cookies, storage and API are out of
-// reach even when it is opened directly rather than in its sandboxed frame. No
-// modals: a page shows without a click and must not raise blocking dialogs.
-// Workspace files keep the plain headers so the user's own project pages
-// behave in the in-app browser as they do anywhere else.
+// Every signed filesystem asset is untrusted content, not part of the app.
+// Enforce the opaque origin at the response layer even for direct navigation.
 const SANDBOXED_ASSET_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms allow-popups";
 
 /** Response headers for a file served from the signed asset route. */
-export function assetResponseHeaders(asset: {
-  readonly path: string;
-  readonly sandboxed: boolean;
-}): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Cache-Control": "private, max-age=3600",
+export function assetResponseHeaders(asset: { readonly path: string }): Record<string, string> {
+  return {
+    "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": SANDBOXED_ASSET_CONTENT_SECURITY_POLICY,
+    // Module scripts and fonts in opaque-origin previews still need to load
+    // their signed sibling assets. The capability URL authorizes these reads;
+    // cookies are neither required nor permitted by this CORS policy.
+    "Access-Control-Allow-Origin": "*",
+    ...(/\.html?$/i.test(asset.path) ? { "Content-Type": "text/html; charset=utf-8" } : {}),
   };
-  if (asset.sandboxed) {
-    headers["Content-Security-Policy"] = SANDBOXED_ASSET_CONTENT_SECURITY_POLICY;
-    if (/\.html?$/i.test(asset.path)) {
-      headers["Content-Type"] = "text/html; charset=utf-8";
-    }
-  }
-  return headers;
 }
 
 export const assetRouteLayer = HttpRouter.add(
