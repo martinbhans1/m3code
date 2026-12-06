@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useMemo, useState } from "react";
 
+import { derivePendingSecretRequests } from "@t3tools/client-runtime";
 import { ApprovalRequestId, CommandId, type ProviderApprovalDecision } from "@t3tools/contracts";
 import { Atom } from "effect/unstable/reactivity";
 
@@ -72,6 +73,13 @@ export function useSelectedThreadRequests() {
     [selectedThread],
   );
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const pendingSecretRequests = useMemo(
+    () =>
+      selectedThread
+        ? derivePendingSecretRequests(selectedThread.activities, selectedThread.latestTurn)
+        : [],
+    [selectedThread],
+  );
   const activePendingUserInputDrafts =
     activePendingUserInput && selectedThreadShell
       ? (userInputDraftsByRequestKey[
@@ -168,6 +176,7 @@ export function useSelectedThreadRequests() {
     activePendingUserInputAnswers,
     respondingApprovalId,
     respondingUserInputId,
+    pendingSecretRequests,
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,

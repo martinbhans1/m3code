@@ -10,6 +10,7 @@ import type {
   ServerConfig as T3ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import type { PendingSecretRequest } from "@t3tools/client-runtime";
 import { formatElapsed } from "@t3tools/shared/orchestrationTiming";
 import * as Haptics from "expo-haptics";
 import { useHeaderHeight } from "expo-router/build/react-navigation/elements";
@@ -35,6 +36,7 @@ import type {
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { PendingUserInputCard } from "./PendingUserInputCard";
+import { SecretRequestCard } from "./SecretRequestCard";
 import {
   COMPOSER_COLLAPSED_CHROME,
   COMPOSER_EXPANDED_CHROME,
@@ -57,6 +59,7 @@ export interface ThreadDetailScreenProps {
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string> | null;
   readonly respondingUserInputId: ApprovalRequestId | null;
+  readonly pendingSecretRequests: ReadonlyArray<PendingSecretRequest>;
   readonly draftMessage: string;
   readonly draftAttachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly connectionStateLabel: "ready" | "connecting" | "reconnecting" | "disconnected" | "idle";
@@ -397,8 +400,18 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                 </View>
               ) : null}
 
-              {props.activePendingApproval || props.activePendingUserInput ? (
+              {props.activePendingApproval ||
+              props.activePendingUserInput ||
+              props.pendingSecretRequests.length > 0 ? (
                 <View className="gap-3 px-4 pb-3" style={{ flexShrink: 0 }}>
+                  {props.pendingSecretRequests.map((request) => (
+                    <SecretRequestCard
+                      key={request.secretRequestId}
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      request={request}
+                    />
+                  ))}
                   {props.activePendingApproval ? (
                     <PendingApprovalCard
                       approval={props.activePendingApproval}

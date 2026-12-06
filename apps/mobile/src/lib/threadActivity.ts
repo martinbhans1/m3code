@@ -1,4 +1,8 @@
-import { ApprovalRequestId, isToolLifecycleItemType } from "@t3tools/contracts";
+import {
+  ApprovalRequestId,
+  isToolLifecycleItemType,
+  SECRET_REQUEST_REQUESTED_ACTIVITY_KIND,
+} from "@t3tools/contracts";
 import type {
   CommandId,
   EnvironmentId,
@@ -243,6 +247,8 @@ function deriveWorkLogEntries(
       continue;
     }
     if (activity.kind === "context-window.updated") continue;
+    // An open secret request is its own card; the feed keeps only how it ended.
+    if (activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND) continue;
     if (activity.summary === "Checkpoint captured") continue;
     if (isPlanBoundaryToolActivity(activity)) continue;
     entries.push(toDerivedWorkLogEntry(activity));
