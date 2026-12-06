@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Image, ScrollView, Text, useColorScheme, View } from "react-native";
 import type { MarkdownNode } from "react-native-nitro-markdown/headless";
 
 import { CopyTextButton } from "./CopyTextButton";
 import { useMarkdownImageRenderer } from "./markdownImageRenderer";
+import { type MarkdownTableData, useMarkdownTableActions } from "./markdownTableActions";
 import { MarkdownTextPrimitive } from "./MarkdownTextPrimitive";
 import {
   nativeMarkdownDocumentRuns,
@@ -310,11 +311,42 @@ function collectTableRows(node: MarkdownNode): MarkdownNode[] {
   return rows;
 }
 
+/** The table as the reader sees it: each cell's visible text, and the header's alignment. */
+function tableDataFor(rows: ReadonlyArray<MarkdownNode>): MarkdownTableData {
+  return {
+    rows: rows.map((row) =>
+      (row.children ?? []).map((cell) =>
+        nativeMarkdownTextRuns(cell)
+          .map((run) => run.text)
+          .join(""),
+      ),
+    ),
+    aligns: (rows[0]?.children ?? []).map((cell) => cell.align),
+  };
+}
+
 function NativeTable(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
-  const rows = collectTableRows(props.node);
+  const rows = useMemo(() => collectTableRows(props.node), [props.node]);
+  const table = useMemo(() => tableDataFor(rows), [rows]);
+  const renderActions = useMarkdownTableActions();
+  const actions = renderActions?.({ table, textStyle: props.textStyle });
+  if (actions == null) return <NativeTableGrid rows={rows} textStyle={props.textStyle} />;
+  return (
+    <View style={{ gap: 4 }}>
+      <NativeTableGrid rows={rows} textStyle={props.textStyle} />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>{actions}</View>
+    </View>
+  );
+}
+
+function NativeTableGrid(props: {
+  readonly rows: ReadonlyArray<MarkdownNode>;
+  readonly textStyle: NativeMarkdownTextStyle;
+}) {
+  const { rows } = props;
   return (
     <ScrollView horizontal bounces={false} showsHorizontalScrollIndicator={false}>
       <View

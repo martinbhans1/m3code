@@ -26,6 +26,12 @@ export {
   type MarkdownImageRenderInput,
 } from "./src/markdownImageRenderer";
 export {
+  MarkdownTableActionsProvider,
+  type MarkdownTableActionsInput,
+  type MarkdownTableActionsRenderer,
+  type MarkdownTableData,
+} from "./src/markdownTableActions";
+export {
   SelectableMarkdownText,
   type MarkdownCodeHighlighter,
   type MarkdownHighlightedToken,

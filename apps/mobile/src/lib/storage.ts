@@ -14,6 +14,7 @@ import {
 const CONNECTIONS_KEY = "t3code.connections";
 const PREFERENCES_KEY = "t3code.preferences";
 const AGENT_AWARENESS_DEVICE_ID_KEY = "t3code.agent-awareness.device-id";
+const SEARCH_HISTORY_KEY = "t3code.search-history";
 const SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION = 1;
 const SHELL_SNAPSHOT_CACHE_DIRECTORY = "shell-snapshots";
 
@@ -239,6 +240,15 @@ export async function savePreferencesPatch(
   };
   await writeStorageItem(PREFERENCES_KEY, JSON.stringify(next));
   return next;
+}
+
+/** Recent home-screen searches; the caller validates the shape. */
+export async function loadSearchHistory(): Promise<unknown> {
+  return await readJsonStorageItem<unknown>(SEARCH_HISTORY_KEY);
+}
+
+export async function saveSearchHistory(queries: ReadonlyArray<string>): Promise<void> {
+  await writeStorageItem(SEARCH_HISTORY_KEY, JSON.stringify(queries));
 }
 
 export async function loadOrCreateAgentAwarenessDeviceId(): Promise<string> {

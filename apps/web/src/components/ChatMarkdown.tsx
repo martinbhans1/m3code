@@ -64,9 +64,15 @@ import { useTheme } from "../hooks/useTheme";
 import { useClientSetting } from "../hooks/useSettings";
 import {
   chatMarkdownClipboardPayload,
+  serializeTableElementForChat,
   serializeTableElementToCsv,
   serializeTableElementToMarkdown,
 } from "../markdown-clipboard";
+import {
+  canWriteClipboardItems,
+  writeClipboardPng,
+  writeClipboardTextAndHtml,
+} from "../lib/richClipboard";
 import {
   normalizeMarkdownLinkDestination,
   resolveMarkdownFileLinkMeta,
@@ -334,6 +340,12 @@ function getHighlighterPromise(language: string): Promise<DiffsHighlighter> {
   return promise;
 }
 
+type TableCopyFormat = "markdown" | "csv" | "text" | "image";
+
+// Loaded on first use; the clipboard write still starts inside the click.
+const renderTablePng = (table: HTMLTableElement) =>
+  import("./chat/tablePng").then((module) => module.renderTablePng(table));
+
 function MarkdownTable({
   children,
   node: _node,
@@ -353,18 +365,26 @@ function MarkdownTable({
     setExpanded((value) => !value);
   }
 
-  const handleCopy = useCallback((format: "markdown" | "csv") => {
+  const handleCopy = useCallback((format: TableCopyFormat) => {
     const table = containerRef.current?.querySelector("table");
     if (!table || typeof navigator === "undefined" || navigator.clipboard == null) {
       return;
     }
-    const text =
-      format === "markdown"
-        ? serializeTableElementToMarkdown(table)
-        : serializeTableElementToCsv(table);
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => {
+    let write: Promise<void>;
+    if (format === "image") {
+      write = writeClipboardPng(() => renderTablePng(table));
+    } else if (format === "text") {
+      const { text, html } = serializeTableElementForChat(table);
+      write = writeClipboardTextAndHtml(text, html);
+    } else {
+      write = navigator.clipboard.writeText(
+        format === "markdown"
+          ? serializeTableElementToMarkdown(table)
+          : serializeTableElementToCsv(table),
+      );
+    }
+    void write.then(
+      () => {
         if (copiedTimerRef.current != null) {
           clearTimeout(copiedTimerRef.current);
         }
@@ -373,8 +393,22 @@ function MarkdownTable({
           setCopied(false);
           copiedTimerRef.current = null;
         }, 1200);
-      })
-      .catch(() => undefined);
+      },
+      (error: unknown) => {
+        // Plain-text copies have always failed quietly; the new formats say why.
+        if (format !== "image" && format !== "text") return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title:
+              format === "image"
+                ? "Couldn't copy the table as an image"
+                : "Couldn't copy the table",
+            description: error instanceof Error ? error.message : "The clipboard refused the copy.",
+          }),
+        );
+      },
+    );
   }, []);
 
   useEffect(
@@ -444,6 +478,10 @@ function MarkdownTable({
           <MenuPopup align="end">
             <MenuItem onClick={() => handleCopy("markdown")}>Copy as Markdown</MenuItem>
             <MenuItem onClick={() => handleCopy("csv")}>Copy as CSV</MenuItem>
+            <MenuItem onClick={() => handleCopy("text")}>Copy as text</MenuItem>
+            {canWriteClipboardItems() ? (
+              <MenuItem onClick={() => handleCopy("image")}>Copy as image</MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
       </div>
