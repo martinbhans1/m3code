@@ -375,6 +375,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               composerExpanded={composerExpanded}
               skills={selectedProviderSkills}
               onSteerQueuedMessage={props.onSteerQueuedMessage}
+              onOpenSideChat={props.onOpenSideChat}
             />
           </View>
         ) : (
