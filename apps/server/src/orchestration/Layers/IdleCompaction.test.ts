@@ -129,6 +129,11 @@ describe("decideIdleCompaction", () => {
     ],
     ["the thread is marked done", { thread: makeThread({ doneAt: iso(T0) }) }, "thread_done"],
     [
+      "the thread is snoozed",
+      { thread: makeThread({ snoozedUntil: iso(T0 + 24 * HOUR_MS) }) },
+      "thread_snoozed",
+    ],
+    [
       "the thread is not on Claude",
       {
         thread: makeThread({

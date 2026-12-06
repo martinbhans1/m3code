@@ -5,6 +5,7 @@ import {
   type OrchestrationCommand,
   type OrchestrationEvent,
   type OrchestrationReadModel,
+  type OrchestrationThread,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { appendThreadTagEntries } from "@t3tools/shared/threadTags";
@@ -58,6 +59,45 @@ function withEventBase(
 }
 
 type PlannedOrchestrationEvent = Omit<OrchestrationEvent, "sequence">;
+
+/**
+ * Activity that ends a snooze early: the agent saying something new, or
+ * needing the user (an approval, a question, a "needs you" flag), or the user
+ * picking the conversation back up. Emitted ahead of the triggering event, in
+ * the same command, so the wake is atomic with the activity that caused it.
+ * Nothing when the thread is not snoozed.
+ */
+const wakeSnoozedThreadOnActivity = Effect.fn("wakeSnoozedThreadOnActivity")(function* (input: {
+  readonly thread: OrchestrationThread;
+  readonly commandId: OrchestrationCommand["commandId"];
+  readonly occurredAt: string;
+}) {
+  if (input.thread.snoozedUntil == null) {
+    return [] as PlannedOrchestrationEvent[];
+  }
+  const event: PlannedOrchestrationEvent = {
+    ...(yield* withEventBase({
+      aggregateKind: "thread",
+      aggregateId: input.thread.id,
+      occurredAt: input.occurredAt,
+      commandId: input.commandId,
+    })),
+    type: "thread.unsnoozed",
+    payload: {
+      threadId: input.thread.id,
+      reason: "activity",
+      wokeAt: input.occurredAt,
+      updatedAt: input.occurredAt,
+    },
+  };
+  return [event];
+});
+
+/** Activity kinds that mean the agent is blocked on the user. */
+const SNOOZE_WAKING_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
+  "approval.requested",
+  "user-input.requested",
+]);
 
 type DecideOrchestrationCommandResult =
   | PlannedOrchestrationEvent
@@ -431,13 +471,22 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // No invariant on the previous verdict: an agent re-stating "needs you"
       // with a new reason, or the user dismissing a flag that already cleared,
       // must both succeed silently.
-      yield* requireThread({
+      const thread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
       });
       const occurredAt = yield* nowIso;
-      return {
+      // The agent saying it is blocked on the user ends a snooze.
+      const wakeEvents =
+        command.attention?.state === "needs_you"
+          ? yield* wakeSnoozedThreadOnActivity({
+              thread,
+              commandId: command.commandId,
+              occurredAt,
+            })
+          : [];
+      const attentionEvent: PlannedOrchestrationEvent = {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
@@ -448,6 +497,110 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           threadId: command.threadId,
           attention: command.attention,
+          updatedAt: occurredAt,
+        },
+      };
+      return [...wakeEvents, attentionEvent];
+    }
+
+    case "thread.snooze": {
+      yield* requireThreadNotArchived({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      const occurredAt = yield* nowIso;
+      // A wake time already passed would hide the thread and wake it in the
+      // same breath. The negated comparison also rejects an unparseable time:
+      // NaN fails every comparison, and an unreadable wake time must never
+      // persist, because nothing would ever wake it.
+      if (!(Date.parse(command.snoozedUntil) > Date.parse(occurredAt))) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Thread '${command.threadId}' cannot be snoozed until ${command.snoozedUntil}: that time is not in the future.`,
+        });
+      }
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.snoozed",
+        payload: {
+          threadId: command.threadId,
+          snoozedUntil: command.snoozedUntil,
+          snoozedAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      };
+    }
+
+    case "thread.unsnooze": {
+      const thread = yield* requireThread({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      const occurredAt = yield* nowIso;
+      // Idempotent: waking a thread that is already awake (a double click, two
+      // devices) re-states its current wake stamp instead of failing, and does
+      // not lift it to the top a second time.
+      const isSnoozed = thread.snoozedUntil != null;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.unsnoozed",
+        payload: {
+          threadId: command.threadId,
+          reason: "user",
+          wokeAt: isSnoozed ? occurredAt : (thread.snoozeWokeAt ?? null),
+          updatedAt: isSnoozed ? occurredAt : thread.updatedAt,
+        },
+      };
+    }
+
+    case "thread.snooze.expire": {
+      const thread = yield* requireThread({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      // The timer was scheduled for one particular snooze. If the user has
+      // since woken it, or re-snoozed it to another time, this firing is stale.
+      if (
+        thread.snoozedUntil == null ||
+        Date.parse(thread.snoozedUntil) !== Date.parse(command.snoozedUntil)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Thread '${command.threadId}' is no longer snoozed until ${command.snoozedUntil}.`,
+        });
+      }
+      const occurredAt = yield* nowIso;
+      if (Date.parse(thread.snoozedUntil) > Date.parse(occurredAt)) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Thread '${command.threadId}' is snoozed until ${thread.snoozedUntil}, which has not passed yet.`,
+        });
+      }
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.unsnoozed",
+        payload: {
+          threadId: command.threadId,
+          reason: "timer",
+          wokeAt: occurredAt,
           updatedAt: occurredAt,
         },
       };
@@ -602,7 +755,13 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           createdAt: command.createdAt,
         },
       };
-      return [userMessageEvent, turnStartRequestedEvent];
+      // Writing into a snoozed conversation is picking it back up.
+      const wakeEvents = yield* wakeSnoozedThreadOnActivity({
+        thread: targetThread,
+        commandId: command.commandId,
+        occurredAt: command.createdAt,
+      });
+      return [...wakeEvents, userMessageEvent, turnStartRequestedEvent];
     }
 
     case "thread.turn.interrupt": {
@@ -773,12 +932,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
 
     case "thread.message.assistant.complete": {
-      yield* requireThread({
+      const thread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
       });
-      return {
+      // A finished agent message is new information the user should see, so
+      // it ends a snooze. Waking on completion rather than on the first
+      // streamed fragment fires once per message, never mid-sentence.
+      const wakeEvents = yield* wakeSnoozedThreadOnActivity({
+        thread,
+        commandId: command.commandId,
+        occurredAt: command.createdAt,
+      });
+      const messageEvent: PlannedOrchestrationEvent = {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
@@ -798,6 +965,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           updatedAt: command.createdAt,
         },
       };
+      return [...wakeEvents, messageEvent];
     }
 
     case "thread.proposed-plan.upsert": {
@@ -937,11 +1105,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
 
     case "thread.activity.append": {
-      yield* requireThread({
+      const thread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
       });
+      // An approval or a question is the agent blocked on the user; hiding it
+      // behind a snooze would stall the work until the wake time.
+      const wakeEvents = SNOOZE_WAKING_ACTIVITY_KINDS.has(command.activity.kind)
+        ? yield* wakeSnoozedThreadOnActivity({
+            thread,
+            commandId: command.commandId,
+            occurredAt: command.createdAt,
+          })
+        : [];
       const requestId =
         typeof command.activity.payload === "object" &&
         command.activity.payload !== null &&
@@ -950,7 +1127,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ? ((command.activity.payload as { requestId: string })
               .requestId as OrchestrationEvent["metadata"]["requestId"])
           : undefined;
-      return {
+      const activityEvent: PlannedOrchestrationEvent = {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
@@ -964,6 +1141,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           activity: command.activity,
         },
       };
+      return wakeEvents.length === 0 ? activityEvent : [...wakeEvents, activityEvent];
     }
 
     default: {
