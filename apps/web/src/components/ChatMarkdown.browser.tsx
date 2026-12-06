@@ -58,7 +58,11 @@ vi.mock("../browser/openFileInPreview", async (importOriginal) => ({
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
-import { serializeTableElementToCsv, serializeTableElementToMarkdown } from "../markdown-clipboard";
+import {
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToMarkdown,
+} from "../markdown-clipboard";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 
@@ -935,6 +939,71 @@ describe("ChatMarkdown", () => {
           ["Name,Count", '"widget, ""deluxe""",2', "plain,1"].join("\n"),
         );
       } finally {
+        await screen.unmount();
+      }
+    });
+
+    it("lines a table up with spaces for chat apps, counting wide characters twice", async () => {
+      const source = [
+        "| City | Amount |",
+        "| --- | ---: |",
+        "| **Oslo** | 1,200 |",
+        "| 東京 | 5 |",
+        "| 🇺🇸 `NYC` | 12 |",
+      ].join("\n");
+      const screen = await render(<ChatMarkdown text={source} cwd="/repo/project" />);
+
+      try {
+        const table = document.querySelector(".chat-markdown table")!;
+        const aligned = [
+          "City    Amount",
+          "------  ------",
+          "Oslo     1,200",
+          "東京         5",
+          "🇺🇸 NYC      12",
+        ].join("\n");
+        expect(serializeTableElementForChat(table)).toEqual({
+          text: `\`\`\`\n${aligned}\n\`\`\``,
+          html: `<meta charset="utf-8"><pre>${aligned}</pre>`,
+        });
+      } finally {
+        await screen.unmount();
+      }
+    });
+
+    it("copies a table as text and as an image from the copy menu", async () => {
+      const source = ["| Name | Count |", "| --- | ---: |", "| alpha | 2 |"].join("\n");
+      const written: ClipboardItem[] = [];
+      const write = vi
+        .spyOn(navigator.clipboard, "write")
+        .mockImplementation(async (items: ClipboardItems) => {
+          written.push(...items);
+        });
+      const screen = await render(<ChatMarkdown text={source} cwd="/repo/project" />);
+
+      try {
+        await page.getByRole("button", { name: "Copy table" }).click();
+        await page.getByRole("menuitem", { name: "Copy as text" }).click();
+        await vi.waitFor(() => expect(written).toHaveLength(1));
+        const textItem = written[0]!;
+        expect(textItem.types).toEqual(["text/plain", "text/html"]);
+        expect(await (await textItem.getType("text/plain")).text()).toBe(
+          ["```", "Name   Count", "-----  -----", "alpha      2", "```"].join("\n"),
+        );
+
+        await page.getByRole("button", { name: "Copied" }).click();
+        await page.getByRole("menuitem", { name: "Copy as image" }).click();
+        await vi.waitFor(() => expect(written).toHaveLength(2));
+        const imageItem = written[1]!;
+        expect(imageItem.types).toEqual(["image/png"]);
+        const png = await imageItem.getType("image/png");
+        expect(png.type).toBe("image/png");
+        const bitmap = await createImageBitmap(png);
+        const table = document.querySelector(".chat-markdown table")!.getBoundingClientRect();
+        expect(bitmap.width).toBeGreaterThan(table.width);
+        expect(bitmap.height).toBeGreaterThan(table.height);
+      } finally {
+        write.mockRestore();
         await screen.unmount();
       }
     });
