@@ -116,6 +116,10 @@ function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
+function childState(parent: CharacterState): CharacterState {
+  return { ...parent, picture: null };
+}
+
 export function parseRtf(source: string): DocModel {
   if (!source.trimStart().startsWith("{\\rtf")) throw new Error("This is not an RTF document.");
   const builder = new DocBuilder();
@@ -185,8 +189,7 @@ export function parseRtf(source: string): DocModel {
       stack.push(state);
       // A group starts with a copy of its parent's state; the parent's is
       // restored from the stack when the group closes.
-      // oxlint-disable-next-line no-accumulating-spread
-      state = { ...state, picture: null };
+      state = childState(state);
       index += 1;
       // `{\*\dest ...}` — an ignorable destination we do not understand.
       if (source.startsWith("\\*", index)) state.skip = true;

@@ -17,7 +17,14 @@ import {
   FolderTree,
   Globe2,
   LoaderCircle,
+  Code2,
+  RefreshCw,
 } from "lucide-react";
+import {
+  FILE_PREVIEW_KIND_LABELS,
+  filePreviewKind,
+  previewHasSource,
+} from "@t3tools/shared/filePreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
@@ -54,6 +61,7 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import { fileBreadcrumbs } from "./filePath";
 import { isMarkdownPreviewFile, isSqlFile } from "./filePreviewMode";
 import { RunSqlDialog } from "../database/RunSqlDialog";
+import { RichFilePreview } from "./preview/RichFilePreview";
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
   confirmProjectFileQueryData,
@@ -595,7 +603,25 @@ export default function FilePreviewPanel({
 }: FilePreviewPanelProps) {
   const { resolvedTheme } = useTheme();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const file = useProjectFileQuery(environmentId, cwd, relativePath);
+  // Files with a rich preview (documents, spreadsheets, PDFs, images, archives…)
+  // are drawn from their raw bytes; their text is read only for the source view.
+  const previewKind = relativePath ? filePreviewKind(relativePath) : "text";
+  const hasRichPreview = previewKind !== "text" && previewKind !== "markdown";
+  const richHasSource = hasRichPreview && previewHasSource(previewKind);
+  const previewFileKey = JSON.stringify([environmentId, cwd, relativePath]);
+  const [sourceView, setSourceView] = useState<{
+    fileKey: string;
+    revealRequestId: number;
+  } | null>(null);
+  const showRichPreview =
+    hasRichPreview &&
+    !(
+      richHasSource &&
+      sourceView?.fileKey === previewFileKey &&
+      sourceView.revealRequestId === revealRequestId
+    );
+  const [richReload, setRichReload] = useState({ fileKey: "", count: 0 });
+  const file = useProjectFileQuery(environmentId, cwd, showRichPreview ? null : relativePath);
   const { copyToClipboard: copyFileContents, isCopied: fileCopied } = useCopyToClipboard({
     onError: (error) =>
       toastManager.add(
@@ -769,6 +795,60 @@ export default function FilePreviewPanel({
               enableShortcut={false}
             />
           ) : null}
+          {showRichPreview ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    className="shrink-0"
+                    pressed={false}
+                    onPressedChange={() =>
+                      setRichReload((value) => ({
+                        fileKey: previewFileKey,
+                        count: value.fileKey === previewFileKey ? value.count + 1 : 1,
+                      }))
+                    }
+                    aria-label="Reload preview"
+                    variant="ghost"
+                    size="sm"
+                  >
+                    <RefreshCw className="size-3.5" />
+                  </Toggle>
+                }
+              />
+              <TooltipPopup>Reload preview</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {richHasSource ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    className="shrink-0"
+                    pressed={!showRichPreview}
+                    onPressedChange={(source) => {
+                      setSourceView(source ? { fileKey: previewFileKey, revealRequestId } : null);
+                    }}
+                    aria-label={showRichPreview ? "Show source" : "Show preview"}
+                    variant="ghost"
+                    size="sm"
+                  >
+                    {showRichPreview ? (
+                      <Code2 className="size-3.5" />
+                    ) : (
+                      <Eye className="size-3.5" />
+                    )}
+                    {showRichPreview ? "Source" : "Preview"}
+                  </Toggle>
+                }
+              />
+              <TooltipPopup>
+                {showRichPreview
+                  ? "Show and edit the source"
+                  : `Show as ${FILE_PREVIEW_KIND_LABELS[previewKind].toLowerCase()}`}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
           {isMarkdown ? (
             <Tooltip>
               <TooltipTrigger
@@ -886,7 +966,22 @@ export default function FilePreviewPanel({
             relativePath ? "flex" : "hidden",
           )}
         >
-          {relativePath && file.error && file.data === null ? (
+          {relativePath && showRichPreview ? (
+            <RichFilePreview
+              key={previewFileKey}
+              source={{
+                type: "workspace",
+                environmentId,
+                cwd,
+                relativePath,
+                threadId: threadRef.threadId,
+              }}
+              kind={previewKind}
+              name={relativePath}
+              cwd={cwd}
+              reloadKey={richReload.fileKey === previewFileKey ? richReload.count : 0}
+            />
+          ) : relativePath && file.error && file.data === null ? (
             <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
               {file.error}
             </div>

@@ -11,7 +11,9 @@ import { isIdleCompactionMessageId } from "@t3tools/shared/idleCompaction";
 import {
   createContext,
   Fragment,
+  lazy,
   memo,
+  Suspense,
   use,
   useCallback,
   useDeferredValue,
@@ -143,6 +145,10 @@ import {
   parseReviewCommentMessageSegments,
   type ReviewCommentContext,
 } from "../../reviewCommentContext";
+
+// Loaded on first open: the preview stack (and the parsers behind it) never
+// weighs on the timeline itself.
+const AttachmentPreviewDialog = lazy(() => import("../files/preview/AttachmentPreviewDialog"));
 
 // ---------------------------------------------------------------------------
 // Context — shared state consumed by every row component via Context.
@@ -1055,6 +1061,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const regularImages = regularAttachments.filter((attachment) => attachment.type !== "file");
   const regularFiles = regularAttachments.filter((attachment) => attachment.type === "file");
   const canRevertAgentWork = typeof row.revertTurnCount === "number";
+  const [previewedFile, setPreviewedFile] = useState<
+    NonNullable<TimelineMessage["attachments"]>[number] | null
+  >(null);
 
   return (
     <div className="group flex flex-col items-end gap-1">
@@ -1095,19 +1104,31 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         {regularFiles.length > 0 && (
           <div className="mb-2 flex max-w-[420px] flex-wrap gap-2">
             {regularFiles.map((file: NonNullable<TimelineMessage["attachments"]>[number]) => (
-              <div
+              <button
+                type="button"
                 key={file.id}
-                className="flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2"
-                title={file.name}
+                className="flex max-w-[220px] cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2 text-left hover:bg-accent"
+                title={`Preview ${file.name}`}
+                onClick={() => setPreviewedFile(file)}
               >
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                   <FileTextIcon className="size-4" />
                 </span>
                 <span className="truncate text-xs font-medium text-foreground">{file.name}</span>
-              </div>
+              </button>
             ))}
           </div>
         )}
+        {previewedFile ? (
+          <Suspense fallback={null}>
+            <AttachmentPreviewDialog
+              environmentId={ctx.activeThreadEnvironmentId}
+              attachment={previewedFile}
+              cwd={ctx.markdownCwd}
+              onClose={() => setPreviewedFile(null)}
+            />
+          </Suspense>
+        ) : null}
         {previewAnnotations.map((annotation, index) => (
           <UserMessagePreviewAnnotationCard
             key={annotation.id}
