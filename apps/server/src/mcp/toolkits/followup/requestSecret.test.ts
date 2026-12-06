@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/unstable/ai";
 
 import { ServerConfig } from "../../../config.ts";
@@ -26,6 +27,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { FollowupToolkitHandlersLive } from "./handlers.ts";
 import { FollowupToolkit } from "./tools.ts";
 
+const toJson = Schema.encodeSync(Schema.UnknownFromJsonString);
 const threadId = ThreadId.make("thread-request-secret");
 const SECRET = "sk-live-do-not-leak-0123456789";
 
@@ -159,8 +161,8 @@ it.effect("request_secret hands the agent a file path, and the value stays out o
     assert.strictEqual(yield* fileSystem.readFileString(structured.file), SECRET);
     // What the provider records as the tool result - its prompt history - and
     // everything sent to the event log only ever hold the path.
-    assert.isFalse(JSON.stringify(result).includes(SECRET));
-    assert.isFalse(JSON.stringify(dispatched).includes(SECRET));
+    assert.isFalse(toJson(result).includes(SECRET));
+    assert.isFalse(toJson(dispatched).includes(SECRET));
   }).pipe(Effect.provide(TestLayer)),
 );
 

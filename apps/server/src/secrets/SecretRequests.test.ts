@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
@@ -28,6 +29,7 @@ import {
   SecretRequests,
 } from "./SecretRequests.ts";
 
+const toJson = Schema.encodeSync(Schema.UnknownFromJsonString);
 const threadId = ThreadId.make("thread-secret-test");
 const SECRET = "hunter2-very-private-value";
 
@@ -90,7 +92,7 @@ const makeHarness = () => {
   );
 
   const logger = Logger.make(({ message }) => {
-    logLines.push(JSON.stringify(message));
+    logLines.push(toJson(message));
   });
 
   const layer = SecretRequestsLayer.pipe(
@@ -154,7 +156,7 @@ it.effect("a saved secret reaches the agent only as a private file, never the lo
 
     // The redaction guarantee: no command - and so no event or projection
     // row - and no log line carries the value.
-    const persisted = JSON.stringify(harness.dispatched);
+    const persisted = toJson(harness.dispatched);
     assert.isFalse(persisted.includes(SECRET));
     assert.isFalse(harness.logLines.join("\n").includes(SECRET));
   }).pipe(Effect.provide(harness.layer));
@@ -299,7 +301,7 @@ it.effect("a card left open by a server restart closes when someone answers it",
       secretRequestId: "secret-orphan",
       status: "cancelled",
     });
-    assert.isFalse(JSON.stringify(harness.dispatched).includes(SECRET));
+    assert.isFalse(toJson(harness.dispatched).includes(SECRET));
   }).pipe(Effect.provide(harness.layer));
 });
 
