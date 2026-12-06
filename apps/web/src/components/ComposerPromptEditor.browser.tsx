@@ -12,6 +12,7 @@ import {
   replaceTextRange,
 } from "~/composer-logic";
 import { buildQuoteInsertion } from "~/quoteSelection";
+import type { ServerProviderSkill } from "@t3tools/contracts";
 
 const QUOTE_SOURCE = "<quote>\nquoted line\n</quote>";
 const QUOTED_PROMPT = `${QUOTE_SOURCE}\n`;
@@ -390,6 +391,74 @@ describe("ComposerPromptEditor quote blocks", () => {
       page.getByTestId("composer-editor").element().querySelector("[data-composer-quote-block]"),
     ).toBeNull();
 
+    await screen.unmount();
+  });
+});
+
+function SkillsRefreshHarness(props: { initialValue: string; skills: ServerProviderSkill[] }) {
+  const [state, setState] = useState({ value: props.initialValue, cursor: 0 });
+  return (
+    <ComposerPromptEditor
+      value={state.value}
+      cursor={state.cursor}
+      terminalContexts={[]}
+      skills={props.skills}
+      disabled={false}
+      placeholder="Ask anything"
+      onRemoveTerminalContext={() => {}}
+      onChange={(nextValue, nextCursor) => {
+        setState({ value: nextValue, cursor: nextCursor });
+      }}
+      onPaste={() => {}}
+    />
+  );
+}
+
+const REFRESHED_SKILLS: ServerProviderSkill[] = [
+  {
+    name: "agent-browser",
+    path: "/skills/agent-browser",
+    enabled: true,
+    displayName: "Agent Browser",
+  } as ServerProviderSkill,
+];
+
+describe("ComposerPromptEditor skill list refresh", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("leaves the typed text alone when a provider status push changes the skill list", async () => {
+    // A rebuild here wipes the word a phone keyboard is composing, which the
+    // keyboard then re-types: letters vanish and reappear mid-sentence.
+    const screen = await render(<SkillsRefreshHarness initialValue="hello there" skills={[]} />);
+    const editor = page.getByTestId("composer-editor").element();
+    const textNodeBefore = editor.querySelector("span[data-lexical-text]");
+    expect(textNodeBefore?.textContent).toBe("hello there");
+
+    await screen.rerender(
+      <SkillsRefreshHarness initialValue="hello there" skills={REFRESHED_SKILLS} />,
+    );
+
+    const textNodeAfter = editor.querySelector("span[data-lexical-text]");
+    expect(textNodeAfter).toBe(textNodeBefore);
+    await screen.unmount();
+  });
+
+  it("still relabels a skill chip already in the prompt when the skill list arrives", async () => {
+    const screen = await render(
+      <SkillsRefreshHarness initialValue="use the $agent-browser now" skills={[]} />,
+    );
+    await screen.rerender(
+      <SkillsRefreshHarness initialValue="use the $agent-browser now" skills={REFRESHED_SKILLS} />,
+    );
+    await expect
+      .poll(
+        () =>
+          page.getByTestId("composer-editor").element().querySelector("[data-composer-skill-chip]")
+            ?.textContent ?? "",
+      )
+      .toContain("Agent Browser");
     await screen.unmount();
   });
 });

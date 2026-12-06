@@ -1860,7 +1860,25 @@ function ComposerPromptEditorInner({
     const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
     const contextsChanged = terminalContextsSignatureRef.current !== terminalContextsSignature;
-    const skillsChanged = skillsSignatureRef.current !== skillsSignature;
+    let skillsChanged = skillsSignatureRef.current !== skillsSignature;
+    let deferSkillRefresh = false;
+    // The skill list arrives with every provider status push from the server.
+    // Rebuilding the editor for it while the user types wipes the word a phone
+    // keyboard is still composing, which the keyboard then re-types: letters
+    // vanish and reappear. Only rebuild when the prompt actually shows a skill
+    // chip, and never mid-composition (the next render retries).
+    if (skillsChanged && previousSnapshot.value === value && !contextsChanged) {
+      const promptShowsSkill = splitPromptIntoComposerSegments(value, terminalContexts).some(
+        (segment) => segment.type === "skill",
+      );
+      if (!promptShowsSkill) {
+        skillsSignatureRef.current = skillsSignature;
+        skillsChanged = false;
+      } else if (editor.isComposing()) {
+        skillsChanged = false;
+        deferSkillRefresh = true;
+      }
+    }
     if (
       previousSnapshot.value === value &&
       previousSnapshot.cursor === normalizedCursor &&
@@ -1877,7 +1895,9 @@ function ComposerPromptEditorInner({
       terminalContextIds: terminalContexts.map((context) => context.id),
     };
     terminalContextsSignatureRef.current = terminalContextsSignature;
-    skillsSignatureRef.current = skillsSignature;
+    if (!deferSkillRefresh) {
+      skillsSignatureRef.current = skillsSignature;
+    }
 
     const rootElement = editor.getRootElement();
     const isFocused = Boolean(rootElement && document.activeElement === rootElement);
