@@ -12,6 +12,7 @@ import {
   type OrchestrationThreadActivity,
   type OrchestrationProposedPlanId,
   ProviderDriverKind,
+  SECRET_REQUEST_REQUESTED_ACTIVITY_KIND,
   type ToolLifecycleItemType,
   type UserInputQuestion,
   type ThreadId,
@@ -837,6 +838,9 @@ export function deriveWorkLogEntries(
     // Handoffs get their own timeline card — a bare work-log line would bury
     // the one thing the notice exists to offer, which is the link.
     if (activity.kind === "thread.handoff") continue;
+    // An open secret request is its own card above the composer; the work log
+    // keeps only how it ended.
+    if (activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND) continue;
     if (activity.summary === "Checkpoint captured") continue;
     if (isPlanBoundaryToolActivity(activity)) continue;
     entries.push(toDerivedWorkLogEntry(activity));
