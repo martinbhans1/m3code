@@ -19,6 +19,7 @@ two of work), L (bigger).
 ## Worth building (ranked by value)
 
 ### 1. See each subagent's whole conversation, nested under its card — M, V
+
 - **What the user gets:** expand a subagent and read what it thought, which
   tools it ran and what it saw, live, instead of only its final summary.
 - **How:** option `forwardSubagentText: true`. By default the SDK only forwards
@@ -35,6 +36,7 @@ two of work), L (bigger).
   carry `agent_id`, `agent_type` and `agent_transcript_path`, see item 4).
 
 ### 2. A live "doing X right now" line per subagent — S, V
+
 - **What the user gets:** each running subagent shows a short present-tense line
   ("Reading the auth module") that refreshes about every 30 seconds.
 - **How:** option `agentProgressSummaries: true`. The text arrives in the
@@ -44,6 +46,7 @@ two of work), L (bigger).
   subagent's prompt cache).
 
 ### 3. Stop, or push to the background, one subagent — S/M, V
+
 - **What the user gets:** a stop button on a single runaway subagent without
   interrupting the whole turn; and a "send to background" button so the main
   conversation carries on while a slow subagent keeps working.
@@ -52,13 +55,14 @@ two of work), L (bigger).
   Neither is called anywhere today; the background-work bar has no controls.
 
 ### 4. Hand a note to a subagent — M, V for the mechanism, I for the UX
+
 - **What the user gets:** "tell the reviewer agent to also check the tests".
 - **Reality check:** there is **no** SDK call that types into a running
   subagent (verified: nothing in the typings targets a subagent with a user
   message). Two real levers:
   - **Hooks (V):** passing in-process `hooks` for `SubagentStart` and
     `SubagentStop`. Both can return `additionalContext`; for SubagentStop the
-    typings say the subagent receives it as feedback *and keeps going*. So a
+    typings say the subagent receives it as feedback _and keeps going_. So a
     queued note can be delivered the moment the subagent tries to finish, or at
     start. We pass no `hooks` option today.
   - **Via the main thread (I):** send the main conversation a message asking it
@@ -68,6 +72,7 @@ two of work), L (bigger).
   when it next pauses").
 
 ### 5. Stop showing retracted replies; explain retries — S, V
+
 - **What the user gets:** when Claude refuses and the CLI silently retries on a
   fallback model, the refused half-reply disappears as it should, and a calm
   "retried on <model>" note appears. During API hiccups, "retrying (2 of 10)"
@@ -79,6 +84,7 @@ two of work), L (bigger).
   Claude system message" warning; the retracted text stays on screen.
 
 ### 6. Branch a conversation from any earlier message — M, V
+
 - **What the user gets:** "try again from here" as a new thread, keeping the
   original intact.
 - **How:** `resume` + `resumeSessionAt` (we already use both) + option
@@ -87,6 +93,7 @@ two of work), L (bigger).
 - **Catch:** needs product work on how forked threads appear in the sidebar.
 
 ### 7. Steer while it works — S/M, V (behaviour I)
+
 - **What the user gets:** type a correction mid-turn and choose "now" (lands at
   the next step) versus "after this turn"; or add context without starting a
   turn.
@@ -95,6 +102,7 @@ two of work), L (bigger).
   currently handles sending during a running turn.
 
 ### 8. Import and manage sessions started in the terminal — M, V
+
 - **What the user gets:** pick up a Claude Code session started in a terminal
   and continue it in M3 Code, with its title and history.
 - **How:** `listSessions`, `getSessionInfo`, `getSessionMessages`, plus
@@ -117,7 +125,7 @@ two of work), L (bigger).
 - **Subagent picker / app-defined agents (M, V):** `supportedAgents()` lists
   available subagent types with their model; the `agents` option defines our
   own (each with `model`, `effort`, `tools`, `background`, `maxTurns`), and the
-  `agent` option starts a thread *as* a named agent.
+  `agent` option starts a thread _as_ a named agent.
 - **MCP server status (S, V):** `mcpServerStatus()`, `reconnectMcpServer()`,
   `toggleMcpServer()` for a "tools connected / needs auth / failed" indicator.
 - **Quiet the unknown-message warnings (S, V):** `notification`,

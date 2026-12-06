@@ -31,6 +31,7 @@ const clientSettings: ClientSettings = {
   },
   sidebarProjectSortOrder: "manual",
   sidebarThreadSortOrder: "created_at",
+  sidebarNestSpunOffThreads: true,
   sidebarThreadPreviewCount: 6,
   sidebarThreadShowMoreIncrement: 5,
   systemNotificationsEnabled: true,
