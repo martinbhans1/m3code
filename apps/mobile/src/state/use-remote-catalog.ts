@@ -10,6 +10,7 @@ import {
   scopeThreadShell,
 } from "@t3tools/client-runtime";
 
+import { threadActivityMs } from "../lib/threadSnooze";
 import { ConnectedEnvironmentSummary } from "./remote-runtime-types";
 import type { SavedRemoteConnection } from "../lib/connection";
 import { useCachedShellSnapshotMetadata, useShellSnapshotStates } from "./use-shell-snapshot";
@@ -29,13 +30,14 @@ const projectsSortOrder = Order.mapInput(
   }),
 );
 
+// Newest activity first; a conversation woken from a snooze counts as active from its wake.
 const threadsSortOrder = Order.mapInput(
   Order.Struct({
-    activityAt: Order.flip(Order.String),
+    activityAt: Order.flip(Order.Number),
     environmentId: Order.String,
   }),
   (thread: EnvironmentScopedThreadShell) => ({
-    activityAt: thread.updatedAt ?? thread.createdAt,
+    activityAt: threadActivityMs(thread),
     environmentId: thread.environmentId,
   }),
 );

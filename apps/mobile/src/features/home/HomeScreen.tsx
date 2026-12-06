@@ -1,8 +1,9 @@
-import type {
-  EnvironmentScopedProjectShell,
-  EnvironmentScopedThreadShell,
-  ScopedThreadSearchResult,
-  VcsStatusState,
+import {
+  formatSnoozeWake,
+  type EnvironmentScopedProjectShell,
+  type EnvironmentScopedThreadShell,
+  type ScopedThreadSearchResult,
+  type VcsStatusState,
 } from "@t3tools/client-runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { threadMatchesListFilter } from "@t3tools/shared/threadTags";
@@ -18,11 +19,18 @@ import { EmptyState } from "../../components/EmptyState";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey } from "../../lib/scopedEntities";
+import { splitHomeThreads, threadActivityMs } from "../../lib/threadSnooze";
 import { relativeTime } from "../../lib/time";
 import type { RemoteCatalogState } from "../../state/use-remote-catalog";
 import { useThreadMessageSearch } from "../../state/use-thread-message-search";
 import { useVcsStatus } from "../../state/use-vcs-status";
 import { threadStatusTone } from "../threads/threadPresentation";
+import {
+  ThreadSnoozeSheet,
+  useSnoozeNowMs,
+  wakeThread,
+  type SnoozeTarget,
+} from "../threads/ThreadSnoozeSheet";
 
 /* ─── Types ──────────────────────────────────────────────────────────── */
 
@@ -56,14 +64,17 @@ function pinnedTime(thread: EnvironmentScopedThreadShell): number {
   return thread.pinnedAt ? new Date(thread.pinnedAt).getTime() : 0;
 }
 
-const projectGroupActivityOrder = Order.mapInput(
-  Order.Struct({
-    activityAt: Order.flip(Order.Number),
-  }),
-  (group: ProjectGroup) => ({
-    activityAt: new Date(group.threads[0]!.updatedAt ?? group.threads[0]!.createdAt).getTime(),
-  }),
-);
+// Groups arrive with their threads newest first, so the first one dates the group.
+function projectGroupActivityOrder(nowMs: number) {
+  return Order.mapInput(
+    Order.Struct({
+      activityAt: Order.flip(Order.Number),
+    }),
+    (group: ProjectGroup) => ({
+      activityAt: threadActivityMs(group.threads[0]!, nowMs),
+    }),
+  );
+}
 
 /* ─── Status indicator colors ────────────────────────────────────────── */
 
@@ -218,6 +229,7 @@ function ThreadRow(props: {
   readonly thread: EnvironmentScopedThreadShell;
   readonly projectCwd: string | null;
   readonly onPress: () => void;
+  readonly onLongPress: () => void;
   readonly isLast: boolean;
 }) {
   const separatorColor = useThemeColor("--color-separator");
@@ -237,7 +249,11 @@ function ThreadRow(props: {
   const gitParts = gitSummaryParts(gitStatus);
 
   return (
-    <Pressable onPress={props.onPress} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+    <Pressable
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+    >
       <View
         style={{
           flexDirection: "row",
@@ -377,6 +393,105 @@ function threadKey(environmentId: EnvironmentId, threadId: string): string {
   return `${environmentId}:${threadId}`;
 }
 
+/* ─── Snoozed section ────────────────────────────────────────────────── */
+
+function SnoozedSection(props: {
+  readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
+  readonly nowMs: number;
+  readonly projectTitleByKey: ReadonlyMap<string, string>;
+  readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
+  readonly onLongPressThread: (thread: EnvironmentScopedThreadShell) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const separatorColor = useThemeColor("--color-separator");
+  const iconSubtleColor = useThemeColor("--color-icon-subtle");
+  if (props.threads.length === 0) return null;
+
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Snoozed, ${props.threads.length}`}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((current) => !current)}
+        hitSlop={8}
+        className="flex-row items-center gap-2.5 px-1 pb-2"
+      >
+        <SymbolView name="moon.zzz" size={15} tintColor={iconSubtleColor} type="monochrome" />
+        <Text
+          className="flex-1 text-[12px] font-t3-medium uppercase text-foreground-muted"
+          style={{ letterSpacing: 0.5 }}
+        >
+          {`Snoozed · ${props.threads.length}`}
+        </Text>
+        <SymbolView
+          name={expanded ? "chevron.up" : "chevron.down"}
+          size={11}
+          tintColor={iconSubtleColor}
+          type="monochrome"
+        />
+      </Pressable>
+      {expanded ? (
+        <View
+          className="overflow-hidden rounded-[20px] bg-card"
+          style={{ borderCurve: "continuous" }}
+        >
+          {props.threads.map((thread, index) => (
+            <View
+              key={threadKey(thread.environmentId, thread.id)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                borderBottomWidth: index === props.threads.length - 1 ? 0 : 1,
+                borderBottomColor: separatorColor,
+              }}
+            >
+              <Pressable
+                onPress={() => props.onSelectThread(thread)}
+                onLongPress={() => props.onLongPressThread(thread)}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  opacity: pressed ? 0.7 : 1,
+                  paddingLeft: 16,
+                  paddingVertical: 10,
+                  gap: 2,
+                })}
+              >
+                <Text className="text-[15px] font-t3-medium text-foreground" numberOfLines={1}>
+                  {thread.title}
+                </Text>
+                <Text className="text-[11px] text-foreground-tertiary" numberOfLines={1}>
+                  {[
+                    props.projectTitleByKey.get(
+                      scopedProjectKey(thread.environmentId, thread.projectId),
+                    ),
+                    `wakes ${formatSnoozeWake(thread.snoozedUntil!, { now: props.nowMs })}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Wake ${thread.title} now`}
+                onPress={() => void wakeThread(thread)}
+                hitSlop={6}
+                style={({ pressed }) => ({
+                  opacity: pressed ? 0.6 : 1,
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                })}
+              >
+                <Text className="text-[13px] font-t3-bold text-foreground-muted">Wake</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /* ─── Main screen ────────────────────────────────────────────────────── */
 
 export function HomeScreen(props: HomeScreenProps) {
@@ -426,6 +541,26 @@ export function HomeScreen(props: HomeScreenProps) {
     projectTitleByKey,
   ]);
 
+  /* Snoozed conversations leave the list until they wake; woken ones count as fresh activity */
+  const snoozeNowMs = useSnoozeNowMs(props.threads);
+  const [snoozeTarget, setSnoozeTarget] = useState<SnoozeTarget | null>(null);
+  const searching = props.searchQuery.trim().length > 0;
+  const { listedThreads, snoozedThreads } = useMemo(() => {
+    const { listed, snoozed } = splitHomeThreads(filteredThreads, {
+      nowMs: snoozeNowMs,
+      searching,
+    });
+    return {
+      listedThreads: Arr.sort(
+        listed,
+        Order.mapInput(Order.flip(Order.Number), (thread: EnvironmentScopedThreadShell) =>
+          threadActivityMs(thread, snoozeNowMs),
+        ),
+      ),
+      snoozedThreads: snoozed,
+    };
+  }, [filteredThreads, snoozeNowMs, searching]);
+
   /* Search inside conversations on the server, alongside the instant title filter */
   const environmentIdsKey = useMemo(
     () => [...new Set(props.threads.map((thread) => thread.environmentId))].toSorted().join("|"),
@@ -448,7 +583,7 @@ export function HomeScreen(props: HomeScreenProps) {
   /* Group filtered threads by project */
   const projectGroups = useMemo<ReadonlyArray<ProjectGroup>>(() => {
     const byProject = new Map<string, EnvironmentScopedThreadShell[]>();
-    for (const thread of filteredThreads) {
+    for (const thread of listedThreads) {
       const key = scopedProjectKey(thread.environmentId, thread.projectId);
       const existing = byProject.get(key);
       if (existing) existing.push(thread);
@@ -491,18 +626,19 @@ export function HomeScreen(props: HomeScreenProps) {
     }
 
     return [
-      ...Arr.sort(orchestratorGroups, projectGroupActivityOrder),
+      ...Arr.sort(orchestratorGroups, projectGroupActivityOrder(snoozeNowMs)),
       ...Arr.sort(
         pinnedGroups,
         Order.mapInput(Order.Number, (group: ProjectGroup) => pinnedTime(group.threads[0]!)),
       ),
-      ...Arr.sort(activityGroups, projectGroupActivityOrder),
+      ...Arr.sort(activityGroups, projectGroupActivityOrder(snoozeNowMs)),
     ];
-  }, [props.projects, props.orchestratorProjectKeys, filteredThreads]);
+  }, [props.projects, props.orchestratorProjectKeys, listedThreads, snoozeNowMs]);
 
   /* Empty states */
   const hasAnyThreads = props.threads.length > 0;
-  const hasResults = filteredThreads.length > 0 || messageHits.length > 0;
+  const hasResults =
+    listedThreads.length > 0 || snoozedThreads.length > 0 || messageHits.length > 0;
   const signedOutLabels = props.catalogState.signedOutEnvironmentLabels;
   const emptyState = deriveEmptyState({
     catalogState: props.catalogState,
@@ -583,6 +719,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     thread={thread}
                     projectCwd={group.project.workspaceRoot}
                     onPress={() => props.onSelectThread(thread)}
+                    onLongPress={() => setSnoozeTarget(thread)}
                     isLast={i === visibleThreads.length - 1}
                   />
                 ))}
@@ -591,6 +728,15 @@ export function HomeScreen(props: HomeScreenProps) {
           );
         })
       )}
+      {hasAnyThreads ? (
+        <SnoozedSection
+          threads={snoozedThreads}
+          nowMs={snoozeNowMs}
+          projectTitleByKey={projectTitleByKey}
+          onSelectThread={props.onSelectThread}
+          onLongPressThread={setSnoozeTarget}
+        />
+      ) : null}
       {messageSearch.active && hasAnyThreads && (hasResults || messageSearch.pending) ? (
         <View>
           <View className="flex-row items-center gap-2.5 px-1 pb-2">
@@ -627,6 +773,7 @@ export function HomeScreen(props: HomeScreenProps) {
           )}
         </View>
       ) : null}
+      <ThreadSnoozeSheet target={snoozeTarget} onClose={() => setSnoozeTarget(null)} />
     </ScrollView>
   );
 }
