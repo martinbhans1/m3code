@@ -37,7 +37,7 @@ const DEFAULT_LIST_LIMIT = 50;
 /** What the agent reads once its secret card has closed. */
 export const SECRET_REQUEST_NOTES = {
   saved:
-    "Use the file only inside the command that needs it, e.g. \"$(cat <file>)\". Never print, echo, copy or commit it. It is deleted after 24 hours; ask again if you need it later.",
+    'Use the file only inside the command that needs it, e.g. "$(cat <file>)". Never print, echo, copy or commit it. It is deleted after 24 hours; ask again if you need it later.',
   declined:
     "The user declined. Do not ask for it in chat or another way; say what is blocked and carry on without it.",
   cancelled:

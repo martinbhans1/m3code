@@ -195,11 +195,13 @@ const make = Effect.gen(function* () {
     );
 
   const removeFile = (file: string) =>
-    fileSystem.remove(file, { force: true }).pipe(
-      Effect.catchCause(() =>
-        Effect.logWarning("Could not delete an unused secret request file"),
-      ),
-    );
+    fileSystem
+      .remove(file, { force: true })
+      .pipe(
+        Effect.catchCause(() =>
+          Effect.logWarning("Could not delete an unused secret request file"),
+        ),
+      );
 
   const writeSecretFile = (value: string) =>
     Effect.gen(function* () {
@@ -308,9 +310,7 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrElse((): SecretRequestOutcome => ({ status: "timed_out" }))),
         // Whatever ends the wait - an answer, the turn, the clock, or the
         // agent's call being aborted - closes the card exactly once.
-        Effect.onExit((exit) =>
-          close(Exit.isSuccess(exit) ? exit.value.status : "cancelled"),
-        ),
+        Effect.onExit((exit) => close(Exit.isSuccess(exit) ? exit.value.status : "cancelled")),
       );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": outcome.status });
       return outcome;

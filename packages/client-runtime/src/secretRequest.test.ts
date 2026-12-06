@@ -67,10 +67,14 @@ describe("derivePendingSecretRequests", () => {
 describe("secretRequestAnswerInput", () => {
   it("sends the value exactly as typed, whitespace included", () => {
     assert.deepStrictEqual(
-      secretRequestAnswerInput(threadId, { secretRequestId: "a" }, {
-        type: "save",
-        secret: " pass word ",
-      }),
+      secretRequestAnswerInput(
+        threadId,
+        { secretRequestId: "a" },
+        {
+          type: "save",
+          secret: " pass word ",
+        },
+      ),
       {
         threadId,
         secretRequestId: "a",

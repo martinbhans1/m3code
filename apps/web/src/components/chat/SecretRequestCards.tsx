@@ -47,7 +47,9 @@ const SecretRequestCard = memo(function SecretRequestCard({
 
   const send = async (kind: "save" | "decline") => {
     const input =
-      kind === "save" ? saveInput : secretRequestAnswerInput(threadId, request, { type: "decline" });
+      kind === "save"
+        ? saveInput
+        : secretRequestAnswerInput(threadId, request, { type: "decline" });
     const api = readEnvironmentApi(environmentId);
     if (!input || !api || busy) return;
     setBusy(kind);
