@@ -562,6 +562,8 @@ const makeConversationSearch = Effect.gen(function* () {
   ) {
     // Every live thread's labels, ranked in JS: a few thousand short rows read in
     // milliseconds, and word-by-word title matching is awkward to express in SQL.
+    // Side chats are left out here and in every search below: they live beside
+    // their conversation and are never a result of their own, on any client.
     const rankThread = makeThreadMetadataRanker(query);
     const rows = yield* reader<ThreadMetadataRow>`
       SELECT
@@ -575,6 +577,7 @@ const makeConversationSearch = Effect.gen(function* () {
       FROM projection_threads AS thread
       JOIN projection_projects AS project ON project.project_id = thread.project_id
       WHERE thread.deleted_at IS NULL
+        AND thread.is_side_chat = 0
         AND project.deleted_at IS NULL
         AND (${includeArchived ? 1 : 0} = 1 OR thread.archived_at IS NULL)
         AND (${updatedSince} IS NULL OR thread.updated_at >= ${updatedSince})
@@ -625,6 +628,7 @@ const makeConversationSearch = Effect.gen(function* () {
         JOIN projection_projects AS project ON project.project_id = thread.project_id
         WHERE projection_thread_messages_fts MATCH ${ftsQuery}
           AND thread.deleted_at IS NULL
+          AND thread.is_side_chat = 0
           AND project.deleted_at IS NULL
           AND (${includeArchived ? 1 : 0} = 1 OR thread.archived_at IS NULL)
           AND (${updatedSince} IS NULL OR thread.updated_at >= ${updatedSince})
@@ -739,6 +743,7 @@ const makeConversationSearch = Effect.gen(function* () {
       JOIN projection_projects AS project ON project.project_id = thread.project_id
       WHERE message.is_streaming = 0
         AND thread.deleted_at IS NULL
+        AND thread.is_side_chat = 0
         AND project.deleted_at IS NULL
         AND (${includeArchived ? 1 : 0} = 1 OR thread.archived_at IS NULL)
         AND (${updatedSince} IS NULL OR thread.updated_at >= ${updatedSince})
@@ -792,6 +797,7 @@ const makeConversationSearch = Effect.gen(function* () {
       FROM projection_threads AS thread
       JOIN projection_projects AS project ON project.project_id = thread.project_id
       WHERE thread.deleted_at IS NULL
+        AND thread.is_side_chat = 0
         AND project.deleted_at IS NULL
         AND (${includeArchived ? 1 : 0} = 1 OR thread.archived_at IS NULL)
         AND (${updatedSince} IS NULL OR thread.updated_at >= ${updatedSince})
