@@ -55,7 +55,11 @@ import {
 } from "../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../review/reviewModel";
 import { cn } from "../../lib/cn";
-import { buildThreadFileNavigation } from "../../lib/routes";
+import { buildThreadAttachmentNavigation, buildThreadFileNavigation } from "../../lib/routes";
+import { PierreEntryIcon } from "../../components/PierreEntryIcon";
+import { FILE_PREVIEW_KIND_LABELS, filePreviewKind } from "@t3tools/shared/filePreview";
+import { formatByteSize } from "@t3tools/shared/filePreview/bytes";
+import { attachmentCountLabel, attachmentShowsInline } from "../files/preview/previewModel";
 import type { MobileLayoutVariant } from "../../lib/mobileLayout";
 import {
   MarkdownFileLinkHandlerProvider,
@@ -143,6 +147,61 @@ const ThreadAttachmentImage = memo(function ThreadAttachmentImage(props: {
         <View className={props.className} />
       )}
     </TouchableOpacity>
+  );
+});
+
+interface FeedFileAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
+/**
+ * A chat attachment the phone does not draw inline (documents, sheets,
+ * archives, HEIC photos...): a chip that opens the full preview.
+ */
+const ThreadAttachmentFileChip = memo(function ThreadAttachmentFileChip(props: {
+  readonly attachment: FeedFileAttachment;
+  readonly inUserBubble: boolean;
+  readonly onOpen: (attachment: FeedFileAttachment) => void;
+}) {
+  const { attachment } = props;
+  const kind = filePreviewKind(attachment.name, attachment.mimeType);
+  const detail = `${kind === "text" ? "File" : FILE_PREVIEW_KIND_LABELS[kind]} · ${formatByteSize(
+    attachment.sizeBytes,
+  )}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${attachment.name}`}
+      onPress={() => props.onOpen(attachment)}
+      className={cn(
+        "min-h-12 flex-row items-center gap-2.5 rounded-[14px] px-3 py-2 active:opacity-70",
+        props.inUserBubble
+          ? "bg-white/15"
+          : "mt-1.5 border border-neutral-200 bg-white dark:border-white/[0.08] dark:bg-neutral-900",
+      )}
+    >
+      <PierreEntryIcon path={attachment.name} kind="file" size={22} />
+      <View className="min-w-0 flex-1">
+        <Text
+          numberOfLines={1}
+          className={cn("font-t3-medium text-[14px]", props.inUserBubble ? "text-white" : null)}
+        >
+          {attachment.name}
+        </Text>
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "text-xs",
+            props.inUserBubble ? "text-white/75" : "text-neutral-600 dark:text-neutral-400",
+          )}
+        >
+          {detail}
+        </Text>
+      </View>
+    </Pressable>
   );
 });
 
@@ -824,6 +883,7 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string) => void;
     readonly onToggleTurnFold: (turnId: TurnId) => void;
     readonly onPressImage: (uri: string) => void;
+    readonly onOpenAttachment: (attachment: FeedFileAttachment) => void;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly userBubbleColor: string | import("react-native").ColorValue;
     readonly markdownStyles: MarkdownStyleSets;
@@ -908,16 +968,25 @@ function renderFeedEntry(
                 />
               </CollapsibleUserMessage>
             ) : null}
-            {attachments.map((attachment) => (
-              <ThreadAttachmentImage
-                key={attachment.id}
-                environmentId={props.environmentId}
-                httpBaseUrl={props.httpBaseUrl}
-                attachmentId={attachment.id}
-                className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
-                onPressImage={props.onPressImage}
-              />
-            ))}
+            {attachments.map((attachment) =>
+              attachmentShowsInline(attachment) ? (
+                <ThreadAttachmentImage
+                  key={attachment.id}
+                  environmentId={props.environmentId}
+                  httpBaseUrl={props.httpBaseUrl}
+                  attachmentId={attachment.id}
+                  className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
+                  onPressImage={props.onPressImage}
+                />
+              ) : (
+                <ThreadAttachmentFileChip
+                  key={attachment.id}
+                  attachment={attachment}
+                  inUserBubble
+                  onOpen={props.onOpenAttachment}
+                />
+              ),
+            )}
           </View>
           <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
             <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
@@ -963,17 +1032,26 @@ function renderFeedEntry(
             </Markdown>
           )
         ) : null}
-        {attachments.map((attachment) => (
-          <ThreadAttachmentImage
-            key={attachment.id}
-            environmentId={props.environmentId}
-            httpBaseUrl={props.httpBaseUrl}
-            attachmentId={attachment.id}
-            wrapperClassName="mt-1.5"
-            className="aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
-            onPressImage={props.onPressImage}
-          />
-        ))}
+        {attachments.map((attachment) =>
+          attachmentShowsInline(attachment) ? (
+            <ThreadAttachmentImage
+              key={attachment.id}
+              environmentId={props.environmentId}
+              httpBaseUrl={props.httpBaseUrl}
+              attachmentId={attachment.id}
+              wrapperClassName="mt-1.5"
+              className="aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
+              onPressImage={props.onPressImage}
+            />
+          ) : (
+            <ThreadAttachmentFileChip
+              key={attachment.id}
+              attachment={attachment}
+              inUserBubble={false}
+              onOpen={props.onOpenAttachment}
+            />
+          ),
+        )}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -1004,8 +1082,7 @@ function renderFeedEntry(
           </Text>
           {entry.queuedMessage.attachments.length > 0 ? (
             <Text className="font-t3-medium text-xs text-white/75">
-              {entry.queuedMessage.attachments.length} image
-              {entry.queuedMessage.attachments.length === 1 ? "" : "s"} attached
+              {attachmentCountLabel(entry.queuedMessage.attachments.length)}
             </Text>
           ) : null}
         </View>
@@ -1429,6 +1506,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [props.environmentId, props.threadId, router],
   );
+  const openAttachment = useCallback(
+    (attachment: FeedFileAttachment) => {
+      router.push(
+        buildThreadAttachmentNavigation(
+          { environmentId: props.environmentId, threadId: props.threadId },
+          attachment,
+        ),
+      );
+    },
+    [props.environmentId, props.threadId, router],
+  );
   const reviewCommentColors = useReviewCommentColors();
   const listAppearanceData = useMemo(
     () => ({
@@ -1650,6 +1738,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         onToggleWorkRow,
         onToggleTurnFold,
         onPressImage,
+        onOpenAttachment: openAttachment,
         iconSubtleColor,
         userBubbleColor,
         markdownStyles,
@@ -1670,6 +1759,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       reviewCommentBubbleWidth,
       onCopyWorkRow,
       onPressImage,
+      openAttachment,
       onToggleTurnFold,
       onToggleWorkGroup,
       onToggleWorkRow,
