@@ -65,6 +65,9 @@ const rpcClientMock = {
     executeSql: vi.fn(),
     testConnection: vi.fn(),
   },
+  secretRequests: {
+    answer: vi.fn(),
+  },
   filesystem: {
     browse: vi.fn(),
   },
