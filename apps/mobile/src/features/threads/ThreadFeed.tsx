@@ -60,9 +60,12 @@ import type { MobileLayoutVariant } from "../../lib/mobileLayout";
 import {
   MarkdownFileLinkHandlerProvider,
   MarkdownImageRendererProvider,
+  MarkdownTableActionsProvider,
   useMarkdownFileLinkHandler,
   type MarkdownImageRenderer,
+  type MarkdownTableActionsRenderer,
 } from "@t3tools/mobile-markdown-text";
+import { TableCopyActions } from "./TableCopyActions";
 import { markdownFileIconSource } from "@t3tools/mobile-markdown-text/file-icons";
 import {
   resolveMarkdownLinkPresentation,
@@ -296,6 +299,9 @@ interface ReviewCommentColors {
   readonly mutedText: ColorValue;
   readonly codeBackground: ColorValue;
 }
+
+/** Copy as image / copy as text, under every table in the feed. */
+const renderTableActions: MarkdownTableActionsRenderer = (input) => <TableCopyActions {...input} />;
 
 const failedMarkdownFaviconHosts = new Set<string>();
 const markdownLinkStyles = StyleSheet.create({
@@ -1704,55 +1710,57 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   return (
     <MarkdownFileLinkHandlerProvider value={openFileLink}>
       <MarkdownImageRendererProvider value={renderMarkdownImage}>
-        <View style={{ flex: 1 }}>
-          <KeyboardAvoidingLegendList
-            ref={listRef}
-            key={props.threadId}
-            style={{ flex: 1 }}
-            automaticallyAdjustsScrollIndicatorInsets={false}
-            contentInset={{ top: 0, bottom: 0 }}
-            scrollIndicatorInsets={{ top: topContentInset, bottom: 0 }}
-            alignItemsAtEnd
-            maintainScrollAtEnd={{
-              animated: false,
-              on: {
-                dataChange: true,
-                itemLayout: true,
-                layout: true,
-              },
-            }}
-            data={presentedFeed}
-            extraData={listAppearanceData}
-            renderItem={renderItem}
-            keyExtractor={(entry) => `${entry.type}:${entry.id}`}
-            getItemType={(entry) =>
-              entry.type === "message" ? `message:${entry.message.role}` : entry.type
-            }
-            keyboardShouldPersistTaps="always"
-            keyboardDismissMode="none"
-            estimatedItemSize={180}
-            initialScrollAtEnd
-            onContentSizeChange={onListContentSizeChange}
-            onLoad={onListLoad}
-            onScroll={onListScroll}
-            scrollEventThrottle={16}
-            ListHeaderComponent={<View style={{ height: topContentInset }} />}
-            contentContainerStyle={{
-              paddingTop: 12,
-              paddingBottom: bottomContentInset,
-              paddingHorizontal: horizontalPadding,
-            }}
-          />
-        </View>
+        <MarkdownTableActionsProvider value={renderTableActions}>
+          <View style={{ flex: 1 }}>
+            <KeyboardAvoidingLegendList
+              ref={listRef}
+              key={props.threadId}
+              style={{ flex: 1 }}
+              automaticallyAdjustsScrollIndicatorInsets={false}
+              contentInset={{ top: 0, bottom: 0 }}
+              scrollIndicatorInsets={{ top: topContentInset, bottom: 0 }}
+              alignItemsAtEnd
+              maintainScrollAtEnd={{
+                animated: false,
+                on: {
+                  dataChange: true,
+                  itemLayout: true,
+                  layout: true,
+                },
+              }}
+              data={presentedFeed}
+              extraData={listAppearanceData}
+              renderItem={renderItem}
+              keyExtractor={(entry) => `${entry.type}:${entry.id}`}
+              getItemType={(entry) =>
+                entry.type === "message" ? `message:${entry.message.role}` : entry.type
+              }
+              keyboardShouldPersistTaps="always"
+              keyboardDismissMode="none"
+              estimatedItemSize={180}
+              initialScrollAtEnd
+              onContentSizeChange={onListContentSizeChange}
+              onLoad={onListLoad}
+              onScroll={onListScroll}
+              scrollEventThrottle={16}
+              ListHeaderComponent={<View style={{ height: topContentInset }} />}
+              contentContainerStyle={{
+                paddingTop: 12,
+                paddingBottom: bottomContentInset,
+                paddingHorizontal: horizontalPadding,
+              }}
+            />
+          </View>
 
-        <ImageViewing
-          images={expandedImage ? [{ uri: expandedImage }] : []}
-          imageIndex={0}
-          visible={expandedImage !== null}
-          onRequestClose={() => setExpandedImage(null)}
-          swipeToCloseEnabled
-          doubleTapToZoomEnabled
-        />
+          <ImageViewing
+            images={expandedImage ? [{ uri: expandedImage }] : []}
+            imageIndex={0}
+            visible={expandedImage !== null}
+            onRequestClose={() => setExpandedImage(null)}
+            swipeToCloseEnabled
+            doubleTapToZoomEnabled
+          />
+        </MarkdownTableActionsProvider>
       </MarkdownImageRendererProvider>
     </MarkdownFileLinkHandlerProvider>
   );

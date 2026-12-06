@@ -13,11 +13,95 @@ export interface TableTextInput {
   readonly aligns?: ReadonlyArray<string | null | undefined>;
 }
 
-// CJK, emoji, flags and keycaps take two columns: close enough to East Asian
-// Width for the monospace fonts chat apps use.
-const EMOJI_OR_FLAG = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+type CodePointRange = readonly [number, number];
+
+function inRanges(value: number, ranges: ReadonlyArray<CodePointRange>): boolean {
+  return ranges.some(([start, end]) => value >= start && value <= end);
+}
+
+/**
+ * Unicode property classes where the engine has them. Built at runtime and
+ * guarded: a JavaScript engine without them (some React Native builds) would
+ * otherwise fail to load this module at all. The ranges below stand in.
+ */
+function propertyRegex(source: string): RegExp | null {
+  try {
+    return new RegExp(source, "u");
+  } catch {
+    return null;
+  }
+}
+
+const PICTOGRAPHIC_PROPERTY = propertyRegex("\\p{Extended_Pictographic}");
+const EMOJI_PRESENTATION_PROPERTY = propertyRegex("\\p{Emoji_Presentation}");
+const MARK_PROPERTY = propertyRegex("\\p{M}");
+const REGIONAL_INDICATORS: CodePointRange = [0x1f1e6, 0x1f1ff];
+const EMOJI_PRESENTATION = 0xfe0f;
+const PICTOGRAPHIC_RANGES: ReadonlyArray<CodePointRange> = [
+  [0x2190, 0x21ff],
+  [0x2300, 0x23ff],
+  [0x25a0, 0x27bf],
+  [0x2b00, 0x2bff],
+  [0x1f000, 0x1faff],
+];
+/** Drawn as emoji even without a selector: the symbols assistants put in tables most. */
+const EMOJI_PRESENTATION_RANGES: ReadonlyArray<CodePointRange> = [
+  [0x231a, 0x231b],
+  [0x23e9, 0x23ec],
+  [0x23f0, 0x23f0],
+  [0x23f3, 0x23f3],
+  [0x25fd, 0x25fe],
+  [0x2614, 0x2615],
+  [0x2648, 0x2653],
+  [0x267f, 0x267f],
+  [0x2693, 0x2693],
+  [0x26a1, 0x26a1],
+  [0x26aa, 0x26ab],
+  [0x26bd, 0x26be],
+  [0x26c4, 0x26c5],
+  [0x26ce, 0x26ce],
+  [0x26d4, 0x26d4],
+  [0x26ea, 0x26ea],
+  [0x26f2, 0x26f3],
+  [0x26f5, 0x26f5],
+  [0x26fa, 0x26fa],
+  [0x26fd, 0x26fd],
+  [0x2705, 0x2705],
+  [0x270a, 0x270b],
+  [0x2728, 0x2728],
+  [0x274c, 0x274c],
+  [0x274e, 0x274e],
+  [0x2753, 0x2755],
+  [0x2757, 0x2757],
+  [0x2795, 0x2797],
+  [0x27b0, 0x27b0],
+  [0x27bf, 0x27bf],
+  [0x2b1b, 0x2b1c],
+  [0x2b50, 0x2b50],
+  [0x2b55, 0x2b55],
+  [0x1f000, 0x1faff],
+];
+
+function isPictographic(codePoint: string, value: number): boolean {
+  return PICTOGRAPHIC_PROPERTY
+    ? PICTOGRAPHIC_PROPERTY.test(codePoint)
+    : inRanges(value, PICTOGRAPHIC_RANGES);
+}
+
+function hasEmojiPresentation(codePoint: string, value: number): boolean {
+  return EMOJI_PRESENTATION_PROPERTY
+    ? EMOJI_PRESENTATION_PROPERTY.test(codePoint)
+    : inRanges(value, EMOJI_PRESENTATION_RANGES);
+}
+const MARK_RANGES: ReadonlyArray<CodePointRange> = [
+  [0x0300, 0x036f],
+  [0x1ab0, 0x1aff],
+  [0x1dc0, 0x1dff],
+  [0x20d0, 0x20ff],
+  [0xfe20, 0xfe2f],
+];
 /** East Asian wide blocks: Hangul Jamo, CJK, Hangul syllables, compatibility and fullwidth forms. */
-const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
+const WIDE_RANGES: ReadonlyArray<CodePointRange> = [
   [0x1100, 0x115f],
   [0x2e80, 0xa4cf],
   [0xac00, 0xd7a3],
@@ -27,19 +111,31 @@ const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0xffe0, 0xffe6],
   [0x20000, 0x3fffd],
 ];
+const ZERO_WIDTH_JOINER = 0x200d;
+const COMBINING_KEYCAP = 0x20e3;
 
+function isRegionalIndicator(codePoint: string): boolean {
+  return inRanges(codePoint.codePointAt(0) ?? 0, [REGIONAL_INDICATORS]);
+}
+
+/**
+ * CJK, emoji, flags and keycaps take two columns: close enough to East Asian
+ * Width. A symbol like (c) or an arrow stays one column unless it is asked to
+ * draw as an emoji.
+ */
 function isWideGrapheme(grapheme: string): boolean {
-  if (EMOJI_OR_FLAG.test(grapheme)) return true;
+  const asEmoji = [...grapheme].some(
+    (codePoint) => codePoint.codePointAt(0) === EMOJI_PRESENTATION,
+  );
   for (const codePoint of grapheme) {
     const value = codePoint.codePointAt(0) ?? 0;
-    // A keycap (1️⃣) renders as an emoji.
-    if (value === 0x20e3) return true;
-    if (WIDE_RANGES.some(([start, end]) => value >= start && value <= end)) return true;
+    if (value === COMBINING_KEYCAP) return true;
+    if (inRanges(value, WIDE_RANGES) || isRegionalIndicator(codePoint)) return true;
+    if (hasEmojiPresentation(codePoint, value)) return true;
+    if (asEmoji && isPictographic(codePoint, value)) return true;
   }
   return false;
 }
-const COMBINING_MARK = /\p{M}/u;
-const ZERO_WIDTH_JOINER = 0x200d;
 
 /** Code points that join the grapheme before them and add no width. */
 function extendsGrapheme(codePoint: string): boolean {
@@ -48,13 +144,12 @@ function extendsGrapheme(codePoint: string): boolean {
     value === ZERO_WIDTH_JOINER ||
     value === 0xfe0e || // text presentation selector
     value === 0xfe0f || // emoji presentation selector
-    value === 0x20e3 || // combining keycap
+    value === COMBINING_KEYCAP ||
     (value >= 0x1f3fb && value <= 0x1f3ff) || // skin tone modifiers
     (value >= 0xe0020 && value <= 0xe007f) || // tag sequences (subdivision flags)
-    COMBINING_MARK.test(codePoint)
+    (MARK_PROPERTY ? MARK_PROPERTY.test(codePoint) : inRanges(value, MARK_RANGES))
   );
 }
-const REGIONAL_INDICATOR = /\p{Regional_Indicator}/u;
 
 let segmenter: Intl.Segmenter | null | undefined;
 
@@ -78,9 +173,9 @@ export function approximateGraphemes(text: string): string[] {
     const previous = graphemes.at(-1);
     const pairsFlag =
       previous !== undefined &&
-      REGIONAL_INDICATOR.test(codePoint) &&
+      isRegionalIndicator(codePoint) &&
       [...previous].length === 1 &&
-      REGIONAL_INDICATOR.test(previous);
+      isRegionalIndicator(previous);
     if (previous !== undefined && (joinNext || extendsGrapheme(codePoint) || pairsFlag)) {
       graphemes[graphemes.length - 1] = previous + codePoint;
     } else {

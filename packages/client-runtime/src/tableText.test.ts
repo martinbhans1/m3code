@@ -21,6 +21,15 @@ describe("monospaceWidth", () => {
     expect(monospaceWidth("1")).toBe(1);
   });
 
+  it("counts status emoji as two columns but plain symbols as one", () => {
+    expect(monospaceWidth("✅")).toBe(2);
+    expect(monospaceWidth("❌")).toBe(2);
+    expect(monospaceWidth("⚠️")).toBe(2);
+    expect(monospaceWidth("⚠")).toBe(1);
+    expect(monospaceWidth("©")).toBe(1);
+    expect(monospaceWidth("→")).toBe(1);
+  });
+
   it("does not count combining accents as extra columns", () => {
     expect(monospaceWidth("café")).toBe(4);
   });
