@@ -262,16 +262,20 @@ export function DataGrid(props: DataGridProps) {
     updateColumnRange(scrollXValue.current);
   }, [updateColumnRange]);
 
+  // The native scroll binding is created once; resizing a column must not
+  // re-attach it every frame, so the listener reads the latest range logic.
+  const updateColumnRangeRef = useRef(updateColumnRange);
+  updateColumnRangeRef.current = updateColumnRange;
   const onHorizontalScroll = useMemo(
     () =>
       Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
         useNativeDriver: true,
         listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
           scrollXValue.current = event.nativeEvent.contentOffset.x;
-          updateColumnRange(scrollXValue.current);
+          updateColumnRangeRef.current(scrollXValue.current);
         },
       }),
-    [scrollX, updateColumnRange],
+    [scrollX],
   );
 
   // Resizing: remember the size at the start of the drag and apply the
