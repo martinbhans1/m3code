@@ -19,6 +19,23 @@ beforeEach(() => {
 });
 
 describe("rightPanelStore", () => {
+  it("opens each side chat as its own tab beside its conversation, once", () => {
+    const store = useRightPanelStore.getState();
+    store.openSideChat(refA, "side-1");
+    store.openSideChat(refA, "side-2");
+    store.openSideChat(refA, "side-1");
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("sideChat:side-1");
+    expect(state.surfaces).toEqual([
+      { id: "sideChat:side-1", kind: "sideChat", threadId: "side-1" },
+      { id: "sideChat:side-2", kind: "sideChat", threadId: "side-2" },
+    ]);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
+    ).toEqual([]);
+  });
+
   it("drops the legacy singleton terminal surface during migration", () => {
     expect(
       migratePersistedRightPanelState({

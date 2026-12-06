@@ -23,6 +23,7 @@ export const RIGHT_PANEL_KINDS = [
   "preview",
   "terminal",
   "messageThread",
+  "sideChat",
   "htmlRender",
   "pages",
 ] as const;
@@ -68,6 +69,17 @@ export type RightPanelSurface =
     }
   | {
       /**
+       * A side chat beside this conversation: its own agent session, for a
+       * quick question that should not interrupt this one. The thread id is
+       * chosen when the tab opens, so a tab can stand for a side chat whose
+       * first message has not been sent yet.
+       */
+      id: `sideChat:${string}`;
+      kind: "sideChat";
+      threadId: string;
+    }
+  | {
+      /**
        * A page an agent showed with `html_render`, opened beside the
        * conversation so it stays in view while the chat scrolls on. It points
        * at the page rather than one stored version, so the tab follows the
@@ -101,7 +113,10 @@ interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
   open: (
     ref: ScopedThreadRef,
-    kind: Exclude<RightPanelKind, "file" | "terminal" | "messageThread" | "htmlRender">,
+    kind: Exclude<
+      RightPanelKind,
+      "file" | "terminal" | "messageThread" | "htmlRender" | "sideChat"
+    >,
   ) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (
@@ -112,6 +127,8 @@ interface RightPanelStoreState {
   ) => void;
   openTerminal: (ref: ScopedThreadRef, terminalId: string) => void;
   openMessageThread: (ref: ScopedThreadRef, anchorMessageId: string) => void;
+  /** Open (or switch to) the tab for one of this conversation's side chats. */
+  openSideChat: (ref: ScopedThreadRef, sideChatThreadId: string) => void;
   /**
    * Open a page's tab, or point the one already open at `version`. With
    * `background`, a tab the reader is on is left alone: the page gets its tab
@@ -142,7 +159,10 @@ interface RightPanelStoreState {
   toggleVisibility: (ref: ScopedThreadRef) => void;
   toggle: (
     ref: ScopedThreadRef,
-    kind: Exclude<RightPanelKind, "file" | "terminal" | "messageThread" | "htmlRender">,
+    kind: Exclude<
+      RightPanelKind,
+      "file" | "terminal" | "messageThread" | "htmlRender" | "sideChat"
+    >,
   ) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
@@ -154,7 +174,10 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
 };
 
 const singletonSurface = (
-  kind: Exclude<RightPanelKind, "file" | "preview" | "terminal" | "messageThread" | "htmlRender">,
+  kind: Exclude<
+    RightPanelKind,
+    "file" | "preview" | "terminal" | "messageThread" | "htmlRender" | "sideChat"
+  >,
 ): RightPanelSurface => {
   switch (kind) {
     case "diff":
@@ -196,6 +219,12 @@ const messageThreadSurface = (anchorMessageId: string): RightPanelSurface => ({
   id: `messageThread:${anchorMessageId}`,
   kind: "messageThread",
   anchorMessageId,
+});
+
+const sideChatSurface = (threadId: string): RightPanelSurface => ({
+  id: `sideChat:${threadId}`,
+  kind: "sideChat",
+  threadId,
 });
 
 const htmlRenderSurface = (page: {
@@ -366,6 +395,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) => ({
           byThreadKey: updateThread(state.byThreadKey, scopedThreadKey(ref), (current) =>
             upsertSurface(current, messageThreadSurface(anchorMessageId)),
+          ),
+        })),
+      openSideChat: (ref, sideChatThreadId) =>
+        set((state) => ({
+          byThreadKey: updateThread(state.byThreadKey, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, sideChatSurface(sideChatThreadId)),
           ),
         })),
       openHtmlRender: (ref, page, options) =>

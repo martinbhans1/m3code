@@ -119,7 +119,11 @@ import {
 } from "../../providerInstances";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import type { SessionPhase, Thread } from "../../types";
+import type { SessionPhase, SidebarThreadSummary, Thread } from "../../types";
+import {
+  matchSideChatMentionItems,
+  SIDE_CHAT_SLASH_COMMAND_DESCRIPTION,
+} from "@t3tools/client-runtime";
 import type { PendingUserInputDraftAnswer } from "../../pendingUserInput";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import {
@@ -462,6 +466,8 @@ export interface ChatComposerProps {
   draftId: DraftId | null;
 
   // Thread context
+  /** This conversation's side chats, which `@` can link into a message. */
+  sideChats?: ReadonlyArray<SidebarThreadSummary>;
   activeThreadId: ThreadId | null;
   activeThreadEnvironmentId: EnvironmentId | undefined;
   activeThread: Thread | undefined;
@@ -575,6 +581,8 @@ export interface ChatComposerProps {
   onExpandImage: (preview: ExpandedImagePreview) => void;
 }
 
+const EMPTY_SIDE_CHATS: ReadonlyArray<SidebarThreadSummary> = [];
+
 // --------------------------------------------------------------------------
 // Component
 // --------------------------------------------------------------------------
@@ -586,6 +594,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeKind,
     routeThreadRef,
     draftId,
+    sideChats = EMPTY_SIDE_CHATS,
     activeThreadId,
     activeThreadEnvironmentId: _activeThreadEnvironmentId,
     activeThread,
@@ -1044,14 +1053,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuItems = useMemo<ComposerCommandItem[]>(() => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      return workspaceEntries.entries.map((entry) => ({
-        id: `path:${entry.kind}:${entry.path}`,
-        type: "path",
-        path: entry.path,
-        pathKind: entry.kind,
-        label: basenameOfPath(entry.path),
-        description: entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))),
-      }));
+      // This conversation's side chats come first: `@` is how a side chat's
+      // answer is brought back into the main conversation.
+      const sideChatItems: ComposerCommandItem[] = activeThreadId
+        ? matchSideChatMentionItems({
+            threads: sideChats,
+            parentId: activeThreadId,
+            query: composerTrigger.query,
+          }).map((item) => ({
+            id: item.id,
+            type: "side-chat",
+            link: item.link,
+            label: item.title,
+            description: "Side chat",
+          }))
+        : [];
+      return [
+        ...sideChatItems,
+        ...workspaceEntries.entries.map(
+          (entry): ComposerCommandItem => ({
+            id: `path:${entry.kind}:${entry.path}`,
+            type: "path",
+            path: entry.path,
+            pathKind: entry.kind,
+            label: basenameOfPath(entry.path),
+            description: entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))),
+          }),
+        ),
+      ];
     }
     if (composerTrigger.kind === "slash-command") {
       const builtInSlashCommandItems = [
@@ -1083,6 +1112,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           label: "/usage",
           description: "Show plan usage for every configured provider",
         },
+        ...(isServerThread
+          ? [
+              {
+                id: "slash:side",
+                type: "slash-command" as const,
+                command: "side" as const,
+                label: "/side",
+                description: SIDE_CHAT_SLASH_COMMAND_DESCRIPTION,
+              },
+            ]
+          : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const providerSlashCommandItems = (selectedProviderStatus?.slashCommands ?? []).map(
         (command) => ({
@@ -1117,7 +1157,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     }
     return [];
-  }, [composerTrigger, selectedProvider, selectedProviderStatus, workspaceEntries.entries]);
+  }, [
+    activeThreadId,
+    composerTrigger,
+    isServerThread,
+    selectedProvider,
+    selectedProviderStatus,
+    sideChats,
+    workspaceEntries.entries,
+  ]);
 
   const composerMenuOpen = Boolean(composerTrigger);
   const composerMenuSearchKey = composerTrigger
@@ -1707,6 +1755,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!trigger) return;
       if (item.type === "path") {
         const replacement = `${serializeComposerFileLink(item.path)} `;
+        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          replacementRangeEnd,
+          replacement,
+          { expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd) },
+        );
+        if (applied) {
+          setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+      if (item.type === "side-chat" || (item.type === "slash-command" && item.command === "side")) {
+        // A side chat link, or `/side ` for the question to follow it. Either
+        // stays as text: the send decides what it means.
+        const replacement = item.type === "side-chat" ? `${item.link} ` : "/side ";
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,

@@ -1,6 +1,7 @@
+import { listSideChats } from "@t3tools/client-runtime";
 import { type ScopedProjectRef, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { selectEnvironmentState, type AppState, type EnvironmentState } from "./store";
-import { type Project, type Thread } from "./types";
+import { type Project, type SidebarThreadSummary, type Thread } from "./types";
 import { getThreadFromEnvironmentState } from "./threadDerivation";
 
 export function createProjectSelectorByRef(
@@ -65,4 +66,24 @@ export function createThreadSelectorAcrossEnvironments(
     }
     return undefined;
   });
+}
+
+/**
+ * The side chats opened beside one conversation, most recently active first.
+ * Read straight from the summaries, since every list selector leaves side
+ * chats out.
+ */
+export function selectSideChatsOfThread(
+  state: AppState,
+  ref: ScopedThreadRef | null | undefined,
+): SidebarThreadSummary[] {
+  if (!ref) return [];
+  const environmentState = selectEnvironmentState(state, ref.environmentId);
+  return listSideChats(
+    environmentState.threadIds.flatMap((threadId) => {
+      const thread = environmentState.sidebarThreadSummaryById[threadId];
+      return thread ? [thread] : [];
+    }),
+    ref.threadId,
+  );
 }

@@ -7,9 +7,10 @@ export type ComposerTriggerKind = "path" | "slash-command" | "skill";
  * Built-in composer commands. Two kinds live in this union: commands that
  * switch the thread's interaction mode (`plan`, `default`) and commands that
  * only open a local UI surface (`model`, `usage`). The latter are never sent
- * to a provider — see `parseStandaloneComposerSlashCommand`.
+ * to a provider — see `parseStandaloneComposerSlashCommand`. `side` asks the
+ * rest of the message in a side chat; see `parseSideChatCommand`.
  */
-export type ComposerSlashCommand = "model" | "plan" | "default" | "usage";
+export type ComposerSlashCommand = "model" | "plan" | "default" | "usage" | "side";
 
 /** The subset of {@link ComposerSlashCommand} that changes interaction mode. */
 export type ComposerInteractionModeSlashCommand = Extract<ComposerSlashCommand, "plan" | "default">;

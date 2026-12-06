@@ -12,7 +12,7 @@ import {
   type ServerProvider,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
   type TurnId,
   type KeybindingCommand,
   OrchestrationThreadActivity,
@@ -21,7 +21,15 @@ import {
   RuntimeMode,
   TerminalOpenInput,
 } from "@t3tools/contracts";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
+import {
+  appendSideChatLink,
+  buildSideChatStartCommand,
+  parseSideChatCommand,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+  type SideChatParent,
+} from "@t3tools/client-runtime";
 import { createModelSelection } from "@t3tools/shared/model";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { truncate } from "@t3tools/shared/String";
@@ -81,7 +89,12 @@ import {
   usePendingUserInputDraftStore,
 } from "../pendingUserInputDraftStore";
 import { selectEnvironmentState, selectProjectsAcrossEnvironments, useStore } from "../store";
-import { createProjectSelectorByRef, createThreadSelectorByRef } from "../storeSelectors";
+import {
+  createProjectSelectorByRef,
+  createThreadSelectorByRef,
+  selectSideChatsOfThread,
+} from "../storeSelectors";
+import { SideChatPanel } from "./chat/SideChatPanel";
 import { useUiStateStore } from "../uiStateStore";
 import {
   buildPlanImplementationThreadTitle,
@@ -1357,6 +1370,9 @@ function ChatViewContent(props: ChatViewProps) {
     [activeThread],
   );
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+  const sideChats = useStore(
+    useShallow((state) => selectSideChatsOfThread(state, activeThreadRef)),
+  );
   const activeQueuedTurns = useQueuedTurnStore((state) =>
     selectQueuedTurns(state.byThreadKey, activeThreadKey),
   );
@@ -4284,6 +4300,26 @@ function ChatViewContent(props: ChatViewProps) {
       composerRef.current?.resetCursorState();
       return;
     }
+    // `/side <question>` asks in a side chat beside this conversation; the
+    // main agent never sees it.
+    const sideChatCommand = parseSideChatCommand(trimmed);
+    if (sideChatCommand) {
+      if (!isStandaloneCommandCandidate) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "A side chat takes text only",
+            description: "Remove the attachments, or send without /side.",
+          }),
+        );
+        return;
+      }
+      if (!startSideChat(sideChatCommand.prompt)) return;
+      promptRef.current = "";
+      clearComposerDraftContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      return;
+    }
     if (!hasSendableContent) {
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -5150,6 +5186,95 @@ function ChatViewContent(props: ChatViewProps) {
   // offers would have the orchestrator go and do something, so it lands in the
   // composer where you can edit or discard it — the same contract the
   // orchestrator's own tools hold themselves to.
+  // ── Side chats ──────────────────────────────────────────────────────
+  // A side chat opens in a tab beside this conversation. Its thread id is
+  // chosen when the tab opens, and the thread itself is created with its first
+  // message, so an empty side chat never exists on the server.
+  const sideChatParent = useMemo<SideChatParent | null>(
+    () =>
+      activeThread && isServerThread
+        ? {
+            id: activeThread.id,
+            projectId: activeThread.projectId,
+            modelSelection: activeThread.modelSelection,
+            runtimeMode: activeThread.runtimeMode,
+            branch: activeThread.branch,
+            worktreePath: activeThread.worktreePath,
+          }
+        : null,
+    [activeThread, isServerThread],
+  );
+  const sideChatTitlesByThreadId = useMemo(
+    () => new Map(sideChats.map((sideChat) => [sideChat.id as string, sideChat.title])),
+    [sideChats],
+  );
+  const openSideChat = useCallback(
+    (sideChatThreadId?: string) => {
+      if (!activeThreadRef || !sideChatParent) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: "Side chats open once the conversation has started",
+          }),
+        );
+        return null;
+      }
+      const threadIdToOpen = sideChatThreadId ?? newThreadId();
+      useRightPanelStore.getState().openSideChat(activeThreadRef, threadIdToOpen);
+      return threadIdToOpen;
+    },
+    [activeThreadRef, sideChatParent],
+  );
+  /**
+   * `/side`: a bare one opens an empty side chat to type into; one with a
+   * question starts the side chat with it straight away. Returns false when
+   * nothing happened, so the composer keeps the text.
+   */
+  const startSideChat = (prompt: string): boolean => {
+    if (prompt.length === 0) return openSideChat() !== null;
+    const api = readEnvironmentApi(environmentId);
+    if (!api || !sideChatParent || activeEnvironmentUnavailable) {
+      openSideChat();
+      return false;
+    }
+    const sideChatThreadId = openSideChat();
+    if (sideChatThreadId === null) return false;
+    void api.orchestration
+      .dispatchCommand(
+        buildSideChatStartCommand({
+          parent: sideChatParent,
+          threadId: ThreadId.make(sideChatThreadId),
+          commandId: newCommandId(),
+          messageId: newMessageId(),
+          text: prompt,
+          createdAt: new Date().toISOString(),
+        }),
+      )
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Could not start the side chat",
+            description: error instanceof Error ? error.message : undefined,
+          }),
+        );
+      });
+    return true;
+  };
+  // "Add to chat": a link to the side chat at the end of this conversation's
+  // draft. The server hands the agent the side chat's messages with it.
+  const addSideChatToChat = useCallback(
+    (sideChat: { id: ThreadId; title: string }) => {
+      const handle = composerRef.current;
+      if (!handle) return;
+      const existing = handle.readSnapshot().value;
+      const next = appendSideChatLink(existing, sideChat);
+      if (next === existing) return;
+      handle.insertTextAtEnd(next.slice(existing.length));
+    },
+    [composerRef],
+  );
+
   const onBoardComposeMessage = useCallback(
     (prompt: string) => {
       const handle = composerRef.current;
@@ -6005,6 +6130,25 @@ function ChatViewContent(props: ChatViewProps) {
           />
         }
       />
+    ) : activeRightPanelSurface?.kind === "sideChat" && sideChatParent ? (
+      <SideChatPanel
+        key={activeRightPanelSurface.threadId}
+        environmentId={environmentId}
+        parent={sideChatParent}
+        sideChatThreadId={activeRightPanelSurface.threadId}
+        disabledReason={messageThreadDisabledReason}
+        onAddToChat={addSideChatToChat}
+        onNewSideChat={() => void openSideChat()}
+        timelineProps={{
+          onImageExpand: onExpandTimelineImage,
+          markdownCwd: gitCwd ?? undefined,
+          resolvedTheme,
+          timestampFormat,
+          workspaceRoot: activeWorkspaceRoot,
+          skills: activeProviderStatus?.skills ?? EMPTY_PROVIDER_SKILLS,
+          onOpenThread,
+        }}
+      />
     ) : activeRightPanelSurface?.kind === "htmlRender" ? (
       <HtmlPagePanel
         key={activeRightPanelSurface.pageKey}
@@ -6118,6 +6262,8 @@ function ChatViewContent(props: ChatViewProps) {
             rightPanelOpen={rightPanelOpen}
             pageCount={htmlPages.length}
             onOpenPages={openPagesSurface}
+            sideChats={sideChats}
+            onOpenSideChat={sideChatParent ? openSideChat : undefined}
           />
         </header>
 
@@ -6303,6 +6449,7 @@ function ChatViewContent(props: ChatViewProps) {
                       routeKind={routeKind}
                       routeThreadRef={routeThreadRef}
                       draftId={draftId}
+                      sideChats={sideChats}
                       activeThreadId={activeThreadId}
                       activeThreadEnvironmentId={activeThread?.environmentId}
                       activeThread={activeThread}
@@ -6450,6 +6597,7 @@ function ChatViewContent(props: ChatViewProps) {
           previewSessions={activePreviewState.sessions}
           terminalLabelsById={activeTerminalLabelsById}
           messageThreadLabelsByAnchorId={messageThreadLabelsByAnchorId}
+          sideChatTitlesByThreadId={sideChatTitlesByThreadId}
           pageTitlesByKey={htmlPageTitlesByKey}
           onActivate={activateRightPanelSurface}
           onCloseSurface={closeRightPanelSurface}
@@ -6481,6 +6629,7 @@ function ChatViewContent(props: ChatViewProps) {
             previewSessions={activePreviewState.sessions}
             terminalLabelsById={activeTerminalLabelsById}
             messageThreadLabelsByAnchorId={messageThreadLabelsByAnchorId}
+            sideChatTitlesByThreadId={sideChatTitlesByThreadId}
             pageTitlesByKey={htmlPageTitlesByKey}
             onActivate={activateRightPanelSurface}
             onCloseSurface={closeRightPanelSurface}

@@ -740,7 +740,11 @@ export function deriveHandoffs(
     if (!raw) {
       continue;
     }
-    const direction = raw.direction === "spunOffFrom" ? "spunOffFrom" : "continuedIn";
+    // A side chat links back to its conversation the way a spin-off does.
+    const direction =
+      raw.direction === "spunOffFrom" || raw.direction === "sideChatOf"
+        ? "spunOffFrom"
+        : "continuedIn";
     const counterpartThreadId =
       typeof raw.counterpartThreadId === "string" ? raw.counterpartThreadId : "";
     const counterpartTitle =
