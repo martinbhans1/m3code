@@ -78,6 +78,7 @@ import {
 } from "./conversationSearch/ConversationSearch.ts";
 import { makeRoutesLayer } from "./server.ts";
 import { ThreadLiveThoughtsLive } from "./orchestration/Layers/ThreadLiveThoughts.ts";
+import { SecretRequests } from "./secrets/SecretRequests.ts";
 import {
   CheckpointDiffQuery,
   type CheckpointDiffQueryShape,
@@ -721,6 +722,10 @@ const buildAppUnderTest = (options?: {
           Layer.mock(ConversationSearch)({
             search: () => Effect.succeed({ results: [], semanticStatus: "unavailable" }),
             ...options?.layers?.conversationSearch,
+          }),
+          Layer.mock(SecretRequests)({
+            request: () => Effect.die("SecretRequests not stubbed in this test"),
+            answer: () => Effect.die("SecretRequests not stubbed in this test"),
           }),
           ThreadLiveThoughtsLive,
         ),

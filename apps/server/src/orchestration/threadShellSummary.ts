@@ -18,6 +18,8 @@ import {
   FOLLOWUP_ACTIVITY_KIND,
   HANDOFF_ACTIVITY_KIND,
   type OrchestrationEvent,
+  SECRET_REQUEST_REQUESTED_ACTIVITY_KIND,
+  SECRET_REQUEST_RESOLVED_ACTIVITY_KIND,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -34,10 +36,14 @@ const SUBAGENT_TASK_TYPES: ReadonlySet<string> = new Set(["local_agent", "local_
 
 export const SUBAGENT_ACTIVITY_KINDS = ["task.started", "task.completed"] as const;
 
+// A secret card waiting on the user is an unanswered question like any other,
+// so the sidebar flags the conversation the same way.
 const USER_INPUT_ACTIVITY_KINDS = [
   "user-input.requested",
   "user-input.resolved",
   "provider.user-input.respond.failed",
+  SECRET_REQUEST_REQUESTED_ACTIVITY_KIND,
+  SECRET_REQUEST_RESOLVED_ACTIVITY_KIND,
 ] as const;
 
 /**
@@ -188,14 +194,28 @@ export function derivePendingUserInputCountFromActivities(
   );
 
   for (const activity of ordered) {
-    const requestId = extractActivityRequestId(activity.payload);
-    if (requestId === null) {
-      continue;
-    }
     const payload =
       typeof activity.payload === "object" && activity.payload !== null
         ? (activity.payload as Record<string, unknown>)
         : null;
+    if (
+      activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND ||
+      activity.kind === SECRET_REQUEST_RESOLVED_ACTIVITY_KIND
+    ) {
+      const secretRequestId = payload?.secretRequestId;
+      if (typeof secretRequestId !== "string") continue;
+      // Keyed apart from provider request ids so the two can never collide.
+      if (activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND) {
+        openRequestIds.add(`secret:${secretRequestId}`);
+      } else {
+        openRequestIds.delete(`secret:${secretRequestId}`);
+      }
+      continue;
+    }
+    const requestId = extractActivityRequestId(activity.payload);
+    if (requestId === null) {
+      continue;
+    }
     const detail = typeof payload?.detail === "string" ? payload.detail.toLowerCase() : null;
 
     if (activity.kind === "user-input.requested") {

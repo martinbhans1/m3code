@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 
 import { OrchestrationEngineService } from "../../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { SecretRequests } from "../../../secrets/SecretRequests.ts";
 import { ServerRuntimeStartup } from "../../../serverRuntimeStartup.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
@@ -32,6 +33,18 @@ import {
 import { FollowupToolError, FollowupToolkit } from "./tools.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
+
+/** What the agent reads once its secret card has closed. */
+export const SECRET_REQUEST_NOTES = {
+  saved:
+    "Use the file only inside the command that needs it, e.g. \"$(cat <file>)\". Never print, echo, copy or commit it. It is deleted after 24 hours; ask again if you need it later.",
+  declined:
+    "The user declined. Do not ask for it in chat or another way; say what is blocked and carry on without it.",
+  cancelled:
+    "The card closed because the turn ended or moved on. Ask again only if the secret is still needed.",
+  timed_out:
+    "No answer in time. Do not ask in chat; call request_secret again only if it is still needed.",
+} as const;
 
 const snapshotError = (action: string) => (cause: unknown) =>
   new FollowupToolError({
@@ -452,6 +465,33 @@ const handlers = {
         });
       }
       return { tags, proposed: proposals.map((tag) => tag.name) };
+    }),
+
+  request_secret: (input) =>
+    Effect.gen(function* () {
+      const invocation = yield* McpInvocationContext.McpInvocationContext;
+      const secretRequests = yield* SecretRequests;
+      const label = input.label.trim();
+      const reason = input.reason.trim();
+      if (label.length === 0 || reason.length === 0) {
+        return yield* new FollowupToolError({
+          message:
+            "Pass a `label` naming the secret and a `reason` saying what you will use it for.",
+        });
+      }
+      const placeholder = input.placeholder?.trim();
+      const outcome = yield* secretRequests
+        .request({
+          threadId: invocation.threadId,
+          label,
+          reason,
+          ...(placeholder ? { placeholder } : {}),
+          ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+        })
+        .pipe(Effect.mapError((error) => new FollowupToolError({ message: error.message })));
+      return outcome.status === "saved"
+        ? { status: outcome.status, file: outcome.file, note: SECRET_REQUEST_NOTES.saved }
+        : { status: outcome.status, note: SECRET_REQUEST_NOTES[outcome.status] };
     }),
 } satisfies Parameters<typeof FollowupToolkit.toLayer>[0];
 

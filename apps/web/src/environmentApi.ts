@@ -34,6 +34,9 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
     assets: {
       createUrl: rpcClient.assets.createUrl,
     },
+    secretRequests: {
+      answer: rpcClient.secretRequests.answer,
+    },
     sourceControl: {
       lookupRepository: rpcClient.sourceControl.lookupRepository,
       cloneRepository: rpcClient.sourceControl.cloneRepository,

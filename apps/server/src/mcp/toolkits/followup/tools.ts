@@ -5,6 +5,7 @@ import { Tool, Toolkit } from "effect/unstable/ai";
 
 import { OrchestrationEngineService } from "../../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { SecretRequests } from "../../../secrets/SecretRequests.ts";
 import { ServerRuntimeStartup } from "../../../serverRuntimeStartup.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -340,6 +341,55 @@ export const SetTagsTool = Tool.make("set_tags", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+export const RequestSecretInput = Schema.Struct({
+  label: Schema.String.annotate({
+    description: "Card title naming the secret, such as 'GitHub personal access token'.",
+  }),
+  reason: Schema.String.annotate({
+    description: "One line on what you will use it for, shown under the title.",
+  }),
+  placeholder: Schema.optional(
+    Schema.String.annotate({ description: "Hint inside the field, such as 'ghp_...'." }),
+  ),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })).annotate({
+      description: "How long to wait for the user. Default 10 minutes.",
+    }),
+  ),
+});
+
+export const RequestSecretResult = Schema.Struct({
+  status: Schema.Literals(["saved", "declined", "cancelled", "timed_out"]).annotate({
+    description:
+      "saved: the value is in `file`. declined: the user chose not to; do not ask again. cancelled: the turn ended or moved on. timed_out: no answer in time.",
+  }),
+  file: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "Owner-only file holding the value. Read it only inside the command that needs it.",
+    }),
+  ),
+  note: Schema.String.annotate({ description: "What to do next." }),
+});
+
+// The value never comes back through this tool: the user types it into a
+// private card, the server writes it to an owner-only file, and the agent gets
+// the path. Nothing the agent can print to the transcript holds the secret
+// unless it cats the file on its own, which the description forbids.
+export const RequestSecretTool = Tool.make("request_secret", {
+  description:
+    'Ask the user for a password, API key, token or other secret through a private card, and wait for the answer. Never ask for a secret in chat, and when the user asks how to give you one, call this instead of explaining. You never see the value: on `saved` you get a private `file` to read only inside the command that uses it, e.g. `TOKEN="$(cat <file>)" gh auth login --with-token <<< "$TOKEN"` or `curl -H "Authorization: Bearer $(cat <file>)" ...`. Never print, echo, cat on its own, copy or commit the file or its contents, and never put the value in a message, a file in the repo, or a task for another agent.',
+  parameters: RequestSecretInput,
+  success: RequestSecretResult,
+  failure: FollowupToolError,
+  dependencies: [McpInvocationContext.McpInvocationContext, SecretRequests],
+})
+  .annotate(Tool.Title, "Ask the user for a secret")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 export const FollowupToolkit = Toolkit.make(
   SuggestFollowupTool,
   ListFollowupsTool,
@@ -349,4 +399,5 @@ export const FollowupToolkit = Toolkit.make(
   SetGoalTool,
   ListTagsTool,
   SetTagsTool,
+  RequestSecretTool,
 );
