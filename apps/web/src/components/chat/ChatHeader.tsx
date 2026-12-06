@@ -15,6 +15,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import ProjectScriptsControl, { type NewProjectScriptInput } from "../ProjectScriptsControl";
 import { OpenInPicker } from "./OpenInPicker";
+import { ThreadSnoozeMenuButton } from "../ThreadSnooze";
 import { usePrimaryEnvironmentId } from "../../environments/primary/context";
 import { cn } from "~/lib/utils";
 
@@ -204,6 +205,9 @@ export const ChatHeader = memo(function ChatHeader({
             </TooltipPopup>
           </Tooltip>
         ) : null}
+        <ThreadSnoozeMenuButton
+          threadRef={scopeThreadRef(activeThreadEnvironmentId, activeThreadId)}
+        />
         {activeProjectScripts && (
           <ProjectScriptsControl
             scripts={activeProjectScripts}

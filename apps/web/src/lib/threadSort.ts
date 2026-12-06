@@ -1,3 +1,4 @@
+import { withSnoozeWake } from "@t3tools/client-runtime";
 import type { ProjectId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { Thread } from "../types";
@@ -5,6 +6,8 @@ import type { Thread } from "../types";
 export type ThreadSortInput = Pick<Thread, "createdAt" | "updatedAt"> & {
   latestUserMessageAt?: string | null;
   messages?: Pick<Thread["messages"][number], "createdAt" | "role">[];
+  /** When the thread last woke from a snooze; counts as fresh activity. */
+  snoozeWokeAt?: string | null | undefined;
 };
 
 export function toSortableTimestamp(iso: string | undefined): number | null {
@@ -52,12 +55,13 @@ export function getThreadSortTimestamp(
   thread: ThreadSortInput,
   sortOrder: SidebarThreadSortOrder | Exclude<SidebarProjectSortOrder, "manual">,
 ): number {
-  if (sortOrder === "created_at") {
-    return (
-      getFirstSortableTimestamp(thread.createdAt, thread.updatedAt) ?? Number.NEGATIVE_INFINITY
-    );
-  }
-  return getLatestUserMessageTimestamp(thread);
+  const base =
+    sortOrder === "created_at"
+      ? (getFirstSortableTimestamp(thread.createdAt, thread.updatedAt) ?? Number.NEGATIVE_INFINITY)
+      : getLatestUserMessageTimestamp(thread);
+  // A conversation coming back from a snooze lands at the top under either
+  // sort, as if it had just had activity, so the user notices it.
+  return withSnoozeWake(base, thread);
 }
 
 export function sortThreads<T extends Pick<Thread, "id"> & ThreadSortInput>(

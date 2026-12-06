@@ -241,3 +241,42 @@ describe("sortThreads", () => {
     expect(latestThread?.id).toBe(ThreadId.make("thread-3"));
   });
 });
+
+describe("sortThreads after a snooze wakes", () => {
+  // Oldest by every measure, but just woke from a snooze.
+  const woken = {
+    ...makeThread({
+      id: ThreadId.make("thread-woken"),
+      createdAt: "2026-03-01T09:00:00.000Z",
+      updatedAt: "2026-03-01T09:00:00.000Z",
+    }),
+    latestUserMessageAt: "2026-03-01T09:00:00.000Z",
+    snoozeWokeAt: "2026-03-09T12:00:00.000Z",
+  };
+  const busy = {
+    ...makeThread({
+      id: ThreadId.make("thread-busy"),
+      createdAt: "2026-03-09T08:00:00.000Z",
+      updatedAt: "2026-03-09T11:00:00.000Z",
+    }),
+    latestUserMessageAt: "2026-03-09T11:00:00.000Z",
+  };
+
+  it.each(["updated_at", "created_at"] as const)(
+    "puts the woken conversation at the top when sorting by %s",
+    (sortOrder) => {
+      expect(sortThreads([busy, woken], sortOrder).map((thread) => thread.id)).toEqual([
+        ThreadId.make("thread-woken"),
+        ThreadId.make("thread-busy"),
+      ]);
+    },
+  );
+
+  it("lets newer real activity overtake an older wake", () => {
+    const newer = { ...busy, latestUserMessageAt: "2026-03-09T13:00:00.000Z" };
+    expect(sortThreads([woken, newer], "updated_at").map((thread) => thread.id)).toEqual([
+      ThreadId.make("thread-busy"),
+      ThreadId.make("thread-woken"),
+    ]);
+  });
+});
