@@ -38,8 +38,6 @@ interface HomeScreenProps {
   readonly selectedTagsByProject: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Scoped keys of each environment's orchestrator project. */
   readonly orchestratorProjectKeys: ReadonlySet<string>;
-  /** Scoped keys of side chats: never listed, so message search leaves them out too. */
-  readonly sideChatThreadKeys: ReadonlySet<string>;
   readonly onAddConnection: () => void;
   readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
   readonly onSelectSearchResult: (result: ScopedThreadSearchResult) => void;
@@ -530,11 +528,10 @@ export function HomeScreen(props: HomeScreenProps) {
     if (!messageSearch.active) return [];
     // A thread already listed above because its title matched isn't repeated here.
     const shown = new Set(filteredThreads.map((t) => threadKey(t.environmentId, t.id)));
-    return messageSearch.results.filter((result) => {
-      const key = threadKey(result.environmentId, result.threadId);
-      return !shown.has(key) && !props.sideChatThreadKeys.has(key);
-    });
-  }, [messageSearch.active, messageSearch.results, filteredThreads, props.sideChatThreadKeys]);
+    return messageSearch.results.filter(
+      (result) => !shown.has(threadKey(result.environmentId, result.threadId)),
+    );
+  }, [messageSearch.active, messageSearch.results, filteredThreads]);
 
   /* Group filtered threads by project */
   const projectGroups = useMemo<ReadonlyArray<ProjectGroup>>(() => {
