@@ -98,6 +98,7 @@ export interface WsRpcClient {
   readonly projects: {
     readonly listEntries: RpcUnaryMethod<typeof WS_METHODS.projectsListEntries>;
     readonly readFile: RpcUnaryMethod<typeof WS_METHODS.projectsReadFile>;
+    readonly readFileBytes: RpcUnaryMethod<typeof WS_METHODS.projectsReadFileBytes>;
     readonly searchEntries: RpcUnaryMethod<typeof WS_METHODS.projectsSearchEntries>;
     readonly writeFile: RpcUnaryMethod<typeof WS_METHODS.projectsWriteFile>;
   };
@@ -280,6 +281,8 @@ export function createWsRpcClient(
         transport.request((client) => client[WS_METHODS.projectsListEntries](input)),
       readFile: (input) =>
         transport.request((client) => client[WS_METHODS.projectsReadFile](input)),
+      readFileBytes: (input) =>
+        transport.request((client) => client[WS_METHODS.projectsReadFileBytes](input)),
       searchEntries: (input) =>
         transport.request((client) => client[WS_METHODS.projectsSearchEntries](input)),
       writeFile: (input) =>

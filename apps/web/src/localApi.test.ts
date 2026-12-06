@@ -57,6 +57,7 @@ const rpcClientMock = {
   projects: {
     listEntries: vi.fn(),
     readFile: vi.fn(),
+    readFileBytes: vi.fn(),
     searchEntries: vi.fn(),
     writeFile: vi.fn(),
   },

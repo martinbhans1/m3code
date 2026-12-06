@@ -67,6 +67,25 @@ export const ProjectReadFileResult = Schema.Struct({
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
+/**
+ * Largest file the raw-bytes read will return. Binary previews (office
+ * documents, archives, databases, images) need the whole file, so unlike the
+ * text read this one refuses rather than truncates.
+ */
+export const PROJECT_READ_FILE_BYTES_MAX_BYTES = 25 * 1024 * 1024;
+
+/** Read a workspace file's raw bytes, for previews that cannot use text. */
+export const ProjectReadFileBytesInput = ProjectReadFileInput;
+export type ProjectReadFileBytesInput = typeof ProjectReadFileBytesInput.Type;
+
+export const ProjectReadFileBytesResult = Schema.Struct({
+  relativePath: TrimmedNonEmptyString,
+  byteLength: NonNegativeInt,
+  /** The whole file, base64-encoded. */
+  base64: Schema.String,
+});
+export type ProjectReadFileBytesResult = typeof ProjectReadFileBytesResult.Type;
+
 export class ProjectReadFileError extends Schema.TaggedErrorClass<ProjectReadFileError>()(
   "ProjectReadFileError",
   {
