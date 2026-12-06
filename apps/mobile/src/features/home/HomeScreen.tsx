@@ -41,6 +41,15 @@ interface HomeScreenProps {
   readonly onAddConnection: () => void;
   readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
   readonly onSelectSearchResult: (result: ScopedThreadSearchResult) => void;
+  /** Shown above the list while the search box is focused and empty. */
+  readonly recentSearches?: RecentSearchesProps | null;
+}
+
+interface RecentSearchesProps {
+  readonly queries: ReadonlyArray<string>;
+  readonly onPick: (query: string) => void;
+  readonly onRemove: (query: string) => void;
+  readonly onClear: () => void;
 }
 
 type ProjectGroupKind = "orchestrator" | "pinned" | "project";
@@ -373,6 +382,85 @@ function MessageHitRow(props: {
   );
 }
 
+function RecentSearches(props: RecentSearchesProps) {
+  const separatorColor = useThemeColor("--color-separator");
+  const iconColor = useThemeColor("--color-icon-muted");
+  return (
+    <View>
+      <View className="flex-row items-center gap-2.5 px-1 pb-2">
+        <Text
+          className="flex-1 text-[12px] font-t3-medium uppercase text-foreground-muted"
+          style={{ letterSpacing: 0.5 }}
+        >
+          Recent searches
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Clear recent searches"
+          hitSlop={8}
+          onPress={props.onClear}
+          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+        >
+          <Text className="text-[13px] text-foreground-muted">Clear</Text>
+        </Pressable>
+      </View>
+      <View
+        className="overflow-hidden rounded-[20px] bg-card"
+        style={{ borderCurve: "continuous" }}
+      >
+        {props.queries.map((query, index) => (
+          <View
+            key={query}
+            className="flex-row items-center"
+            style={{
+              borderBottomWidth: index === props.queries.length - 1 ? 0 : 1,
+              borderBottomColor: separatorColor,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Search for ${query}`}
+              onPress={() => props.onPick(query)}
+              style={({ pressed }) => ({
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                opacity: pressed ? 0.7 : 1,
+                paddingLeft: 16,
+                paddingVertical: 12,
+              })}
+            >
+              <SymbolView
+                name="clock.arrow.circlepath"
+                size={14}
+                tintColor={iconColor}
+                type="monochrome"
+              />
+              <Text className="flex-1 text-[15px] text-foreground" numberOfLines={1}>
+                {query}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${query} from recent searches`}
+              hitSlop={6}
+              onPress={() => props.onRemove(query)}
+              style={({ pressed }) => ({
+                opacity: pressed ? 0.5 : 1,
+                paddingHorizontal: 16,
+                paddingVertical: 12,
+              })}
+            >
+              <SymbolView name="xmark" size={12} tintColor={iconColor} type="monochrome" />
+            </Pressable>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function threadKey(environmentId: EnvironmentId, threadId: string): string {
   return `${environmentId}:${threadId}`;
 }
@@ -523,6 +611,9 @@ export function HomeScreen(props: HomeScreenProps) {
         gap: 20,
       }}
     >
+      {props.recentSearches && props.recentSearches.queries.length > 0 ? (
+        <RecentSearches {...props.recentSearches} />
+      ) : null}
       {signedOutLabels.length > 0 ? (
         <EmptyState
           title={`Signed out of ${signedOutLabels.join(", ")}`}

@@ -1,13 +1,15 @@
 import { approvedThreadTags } from "@t3tools/shared/threadTags";
 import { Stack, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Text as RNText, View } from "react-native";
+import type { SearchBarCommands } from "react-native-screens";
 
 import { buildThreadRoutePath } from "../lib/routes";
 import { scopedProjectKey } from "../lib/scopedEntities";
 import { useRemoteCatalog } from "../state/use-remote-catalog";
 import { useRemoteEnvironmentState } from "../state/use-remote-environment-registry";
 import { HomeScreen } from "../features/home/HomeScreen";
+import { searchHistoryStore, useSearchHistory } from "../features/home/searchHistory";
 import { useThemeColor } from "../lib/useThemeColor";
 
 /* ─── Route screen ───────────────────────────────────────────────────── */
@@ -32,6 +34,14 @@ export default function HomeRouteScreen() {
   const { savedConnectionsById } = useRemoteEnvironmentState();
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchBarRef = useRef<SearchBarCommands>(null);
+  const recentSearches = useSearchHistory();
+  const rememberSearch = () => searchHistoryStore.remember(searchQuery);
+  const pickRecentSearch = (query: string) => {
+    searchBarRef.current?.setText(query);
+    setSearchQuery(query);
+  };
   const [hideCompleted, setHideCompleted] = useState(true);
   const [selectedTagsByProject, setSelectedTagsByProject] = useState<
     Readonly<Record<string, ReadonlyArray<string>>>
@@ -74,9 +84,17 @@ export default function HomeRouteScreen() {
           headerTintColor: iconColor,
           headerTitle: "",
           headerSearchBarOptions: {
+            ref: searchBarRef,
             placeholder: "Search threads and messages",
             onChangeText: (event) => {
               setSearchQuery(event.nativeEvent.text);
+            },
+            onFocus: () => setSearchFocused(true),
+            onBlur: () => setSearchFocused(false),
+            onSearchButtonPress: (event) => searchHistoryStore.remember(event.nativeEvent.text),
+            onCancelButtonPress: () => {
+              rememberSearch();
+              setSearchQuery("");
             },
             allowToolbarIntegration: true,
           },
@@ -192,11 +210,23 @@ export default function HomeRouteScreen() {
         orchestratorProjectKeys={orchestratorProjectKeys}
         onAddConnection={() => router.push("/connections/new")}
         onSelectThread={(thread) => {
+          rememberSearch();
           router.push(buildThreadRoutePath(thread));
         }}
         onSelectSearchResult={(result) => {
+          rememberSearch();
           router.push(buildThreadRoutePath(result));
         }}
+        recentSearches={
+          searchFocused && searchQuery.trim() === ""
+            ? {
+                queries: recentSearches,
+                onPick: pickRecentSearch,
+                onRemove: searchHistoryStore.forget,
+                onClear: searchHistoryStore.clear,
+              }
+            : null
+        }
       />
     </>
   );

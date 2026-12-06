@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
 import {
+  buildRootGroups,
   buildThreadActionItems,
   filterCommandPaletteGroups,
   type CommandPaletteGroup,
@@ -198,5 +199,66 @@ describe("buildThreadActionItems", () => {
     });
 
     expect(items.map((item) => item.value)).toEqual(["thread:thread-active"]);
+  });
+});
+
+describe("recent searches in the palette", () => {
+  const recentSearchItem = (query: string) => ({
+    kind: "action" as const,
+    value: `recent-search:${query}`,
+    searchTerms: [query],
+    title: query,
+    icon: null,
+    keepOpen: true,
+    run: async () => undefined,
+  });
+  const actionItem = {
+    kind: "action" as const,
+    value: "action:new-thread",
+    searchTerms: ["new thread"],
+    title: "New thread",
+    icon: null,
+    run: async () => undefined,
+  };
+
+  it("lists recent searches first while the box is empty", () => {
+    const groups = buildRootGroups({
+      actionItems: [actionItem],
+      recentThreadItems: [],
+      recentSearchItems: [recentSearchItem("deploy")],
+    });
+    const visible = filterCommandPaletteGroups({
+      activeGroups: groups,
+      query: "",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+    });
+    expect(visible.map((group) => group.value)).toEqual(["recent-searches", "actions"]);
+  });
+
+  it("drops recent searches once anything is typed, even text that matches one", () => {
+    const groups = buildRootGroups({
+      actionItems: [actionItem],
+      recentThreadItems: [],
+      recentSearchItems: [recentSearchItem("new")],
+    });
+    const visible = filterCommandPaletteGroups({
+      activeGroups: groups,
+      query: "new",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+    });
+    expect(visible.map((group) => group.value)).toEqual(["actions"]);
+  });
+
+  it("leaves out an empty recent searches group", () => {
+    const groups = buildRootGroups({
+      actionItems: [actionItem],
+      recentThreadItems: [],
+      recentSearchItems: [],
+    });
+    expect(groups.map((group) => group.value)).toEqual(["actions"]);
   });
 });

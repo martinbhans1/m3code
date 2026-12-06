@@ -29,7 +29,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   afterAll,
   afterEach,
@@ -43,6 +43,7 @@ import {
 import { render } from "vitest-browser-react";
 
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { searchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { useComposerDraftStore, DraftId } from "../composerDraftStore";
 import {
   __resetEnvironmentApiOverridesForTests,
@@ -5947,6 +5948,63 @@ describe("ChatView timeline estimator parity (full app)", () => {
         .element(palette.getByText("New thread in Project", { exact: true }))
         .not.toBeInTheDocument();
     } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("remembers conversation searches and offers them while the box is empty", async () => {
+    searchQueryHistoryStore.clear();
+    searchQueryHistoryStore.remember("older search");
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-command-palette-recent-search-test" as MessageId,
+        targetText: "command palette recent search test",
+      }),
+    });
+
+    try {
+      const palette = page.getByTestId("command-palette");
+      const input = page.getByPlaceholder("Search commands, projects, and threads...");
+      await openCommandPaletteFromTrigger();
+      await expect.element(palette.getByText("Recent Searches", { exact: true })).toBeVisible();
+      await expect.element(palette.getByText("older search", { exact: true })).toBeVisible();
+
+      // Typing hides the list; closing with a search in the box remembers it.
+      await input.fill("deploy notes");
+      await expect
+        .element(palette.getByText("Recent Searches", { exact: true }))
+        .not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(palette).not.toBeInTheDocument();
+      expect(searchQueryHistoryStore.getSnapshot()).toEqual(["deploy notes", "older search"]);
+      expect(
+        JSON.parse(localStorage.getItem("t3code:conversation-search-history:v1") ?? "[]"),
+      ).toEqual(["deploy notes", "older search"]);
+
+      // Picking one fills the box and runs the search.
+      await openCommandPaletteFromTrigger();
+      await palette.getByText("older search", { exact: true }).click();
+      await expect.element(input).toHaveValue("older search");
+
+      // Removing one leaves the rest.
+      await input.fill("");
+      await palette
+        .getByRole("button", { name: 'Remove "older search" from recent searches' })
+        .click();
+      await expect
+        .element(palette.getByText("older search", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(palette.getByText("deploy notes", { exact: true })).toBeVisible();
+
+      // Clearing removes the whole section.
+      await palette.getByText("Clear recent searches", { exact: true }).click();
+      await expect
+        .element(palette.getByText("Recent Searches", { exact: true }))
+        .not.toBeInTheDocument();
+      expect(searchQueryHistoryStore.getSnapshot()).toEqual([]);
+    } finally {
+      searchQueryHistoryStore.clear();
       await mounted.cleanup();
     }
   });
