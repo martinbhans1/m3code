@@ -40,9 +40,8 @@ import remarkGfm from "remark-gfm";
 import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { MarkdownMath } from "./chat/MarkdownMath";
-import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { openExpandedImage } from "./chat/expandedImageStore";
 import { MERMAID_FENCE_LANGUAGE, mermaidFenceView } from "../lib/markdownDiagram";
-import { createPortal } from "react-dom";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { hasSpecificPierreIconForFileName, syntheticFileNameForLanguageId } from "../pierre-icons";
@@ -705,7 +704,6 @@ function MarkdownMermaidCodeBlock({
   children: ReactNode;
 }) {
   const [showCode, setShowCode] = useState(false);
-  const [expandedUrl, setExpandedUrl] = useState<string | null>(null);
   const view = mermaidFenceView({ code, isStreaming, showCode });
   const toggleLabel = showCode ? "Show diagram" : "Show code";
   return (
@@ -746,21 +744,17 @@ function MarkdownMermaidCodeBlock({
               </pre>
             }
           >
-            <MermaidDiagram source={code} onExpand={setExpandedUrl} />
+            <MermaidDiagram
+              source={code}
+              onExpand={(url) =>
+                openExpandedImage({ images: [{ src: url, name: "Mermaid diagram" }], index: 0 })
+              }
+            />
           </Suspense>
         </RenderErrorBoundary>
       ) : (
         children
       )}
-      {expandedUrl
-        ? createPortal(
-            <ExpandedImageDialog
-              preview={{ images: [{ src: expandedUrl, name: "Mermaid diagram" }], index: 0 }}
-              onClose={() => setExpandedUrl(null)}
-            />,
-            document.body,
-          )
-        : null}
     </MarkdownCodeBlock>
   );
 }
@@ -1003,7 +997,6 @@ const ExpandableMarkdownImage = memo(function ExpandableMarkdownImage(props: {
   readonly src: string;
   readonly alt: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (failedSrc === props.src) {
     return (
@@ -1019,15 +1012,11 @@ const ExpandableMarkdownImage = memo(function ExpandableMarkdownImage(props: {
         alt={props.alt}
         loading="lazy"
         className={MARKDOWN_IMAGE_CLASS_NAME}
-        onClick={() => setExpanded(true)}
+        onClick={() =>
+          openExpandedImage({ images: [{ src: props.src, name: props.alt || "Image" }], index: 0 })
+        }
         onError={() => setFailedSrc(props.src)}
       />
-      {expanded ? (
-        <ExpandedImageDialog
-          preview={{ images: [{ src: props.src, name: props.alt || "Image" }], index: 0 }}
-          onClose={() => setExpanded(false)}
-        />
-      ) : null}
     </>
   );
 });
