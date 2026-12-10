@@ -126,7 +126,7 @@ function parseJsonRecord(text: string): Record<string, unknown> | undefined {
   }
 }
 
-function isHtmlRenderToolName(name: unknown): boolean {
+export function isHtmlRenderToolName(name: unknown): boolean {
   // Claude namespaces MCP tools as `mcp__<server>__<tool>`; Codex passes the bare name.
   return (
     typeof name === "string" &&

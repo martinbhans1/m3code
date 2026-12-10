@@ -89,6 +89,7 @@ vi.mock("@t3tools/client-runtime", async (importOriginal) => {
       dispatchCommand: vi.fn(),
       getTurnDiff: vi.fn(),
       getFullThreadDiff: vi.fn(),
+      getTurnActivities: vi.fn(),
       searchThreads: vi.fn(),
       getArchivedShellSnapshot: vi.fn(),
       subscribeShell: vi.fn(() => () => undefined),

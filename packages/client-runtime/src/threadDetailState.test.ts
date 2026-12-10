@@ -12,6 +12,7 @@ import {
   type OrchestrationThread,
   type OrchestrationThreadStreamItem,
 } from "@t3tools/contracts";
+import { DEFERRED_TURN_WORK_ACTIVITY_KIND } from "@t3tools/shared/threadActivityWire";
 
 import { createThreadDetailManager, type ThreadDetailClient } from "./threadDetailState.ts";
 
@@ -81,6 +82,7 @@ function createMockClient(): {
     subscribeThread: vi.fn((_input, listener: (event: OrchestrationThreadStreamItem) => void) =>
       registerListener(listeners, listener),
     ),
+    getTurnActivities: vi.fn(async () => []),
   };
 
   return {
@@ -326,5 +328,46 @@ describe("createThreadDetailManager", () => {
     expect(mock.listeners.size).toBe(1);
     manager.reset();
     expect(mock.listeners.size).toBe(0);
+  });
+
+  it("fetches an older turn's steps once and puts them in place of its marker", async () => {
+    const mock = createMockClient();
+    const turnId = TurnId.make("turn-old");
+    const step = {
+      id: EventId.make("step"),
+      tone: "tool" as const,
+      kind: "tool.completed",
+      summary: "Ran a command",
+      payload: {},
+      turnId,
+      createdAt: "2026-04-01T00:01:00.000Z",
+    };
+    const getTurnActivities = vi.fn(async () => [step]);
+    const client: ThreadDetailClient = { ...mock.client, getTurnActivities };
+    const manager = createThreadDetailManager({
+      getRegistry: () => atomRegistry,
+      getClient: () => client,
+    });
+    manager.watch(TARGET);
+    mock.emit({
+      kind: "snapshot",
+      snapshot: {
+        snapshotSequence: 1,
+        thread: {
+          ...BASE_THREAD,
+          activities: [
+            { ...step, id: EventId.make("marker"), kind: DEFERRED_TURN_WORK_ACTIVITY_KIND },
+          ],
+        },
+      },
+    });
+
+    await Promise.all([
+      manager.loadTurnActivities(TARGET, turnId),
+      manager.loadTurnActivities(TARGET, turnId),
+    ]);
+
+    expect(getTurnActivities).toHaveBeenCalledTimes(1);
+    expect(manager.getSnapshot(TARGET).data?.activities).toEqual([step]);
   });
 });

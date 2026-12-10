@@ -82,6 +82,7 @@ import { SubagentModelBadge } from "./SubagentModelBadge";
 import {
   computeStableMessagesTimelineRows,
   MAX_VISIBLE_WORK_LOG_ENTRIES,
+  deriveDeferredTurnIds,
   deriveMessagesTimelineRows,
   normalizeCompactToolLabel,
   resolveAssistantMessageCopyState,
@@ -122,6 +123,7 @@ import {
   type ParsedPreviewAnnotation,
 } from "~/lib/previewAnnotation";
 import { cn } from "~/lib/utils";
+import { loadTurnActivities } from "~/environments/runtime/service";
 import { useLiveThoughtText } from "~/liveThoughtStore";
 import { formatQuoteBlocksForDisplay } from "~/quoteSelection";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
@@ -335,24 +337,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       return next;
     });
   }, []);
-  useEffect(() => {
-    if (!foldToggleSettling) {
-      return;
-    }
-    let secondFrameId: number | null = null;
-    const firstFrameId = window.requestAnimationFrame(() => {
-      secondFrameId = window.requestAnimationFrame(() => {
-        setFoldToggleSettling(false);
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(firstFrameId);
-      if (secondFrameId !== null) {
-        window.cancelAnimationFrame(secondFrameId);
-      }
-    };
-  }, [foldToggleSettling]);
-
   // An in-session interrupt leaves its turn expanded so the user keeps their
   // place; the next turn (or a reload, since this is local state) folds it.
   const previousLatestTurnRef = useRef(latestTurn);
@@ -408,6 +392,37 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useStableRows(rawRows);
+  // Older turns arrive without their steps. One only has a row here once it is
+  // opened, so that is when its steps are fetched.
+  const deferredTurnIds = useMemo(() => deriveDeferredTurnIds(rows), [rows]);
+  const hasDeferredTurns = deferredTurnIds.size > 0;
+  useEffect(() => {
+    const threadRef = parseScopedThreadKey(routeThreadKey);
+    if (!threadRef) {
+      return;
+    }
+    for (const turnId of deferredTurnIds) {
+      void loadTurnActivities(threadRef, turnId);
+    }
+  }, [deferredTurnIds, routeThreadKey]);
+  useEffect(() => {
+    // Steps still being fetched will insert more rows; settle after those.
+    if (!foldToggleSettling || hasDeferredTurns) {
+      return;
+    }
+    let secondFrameId: number | null = null;
+    const firstFrameId = window.requestAnimationFrame(() => {
+      secondFrameId = window.requestAnimationFrame(() => {
+        setFoldToggleSettling(false);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrameId);
+      if (secondFrameId !== null) {
+        window.cancelAnimationFrame(secondFrameId);
+      }
+    };
+  }, [foldToggleSettling, hasDeferredTurns]);
   const minimapItems = useMemo(
     () => deriveTimelineMinimapItems(rows, summarizeUserPromptForContextStrip),
     [rows],

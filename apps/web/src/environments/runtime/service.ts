@@ -9,6 +9,8 @@ import {
   type ServerConfig,
   EnvironmentAuthInvalidError,
   ThreadId,
+  type ScopedThreadRef,
+  type TurnId,
 } from "@t3tools/contracts";
 import {
   createWsRpcClient as createBaseWsRpcClient,
@@ -409,7 +411,7 @@ function attachThreadDetailSubscription(entry: ThreadDetailSubscriptionEntry): b
 
   const threadKey = getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId);
   entry.unsubscribe = connection.client.orchestration.subscribeThread(
-    { threadId: entry.threadId, includeLiveThought: true },
+    { threadId: entry.threadId, includeLiveThought: true, deferOlderTurnWork: true },
     (item) => {
       switch (item.kind) {
         case "snapshot":
@@ -428,6 +430,36 @@ function attachThreadDetailSubscription(entry: ThreadDetailSubscriptionEntry): b
     },
   );
   return true;
+}
+
+const turnActivityLoadsInFlight = new Set<string>();
+
+/**
+ * Fetch the steps of an older turn the thread snapshot left out. Safe to call
+ * repeatedly. A failed load leaves the marker, so reopening the turn or
+ * reconnecting tries again.
+ */
+export async function loadTurnActivities(
+  threadRef: ScopedThreadRef,
+  turnId: TurnId,
+): Promise<void> {
+  const loadKey = `${scopedThreadKey(threadRef)}:${turnId}`;
+  const connection = readEnvironmentConnection(threadRef.environmentId);
+  if (!connection || turnActivityLoadsInFlight.has(loadKey)) {
+    return;
+  }
+  turnActivityLoadsInFlight.add(loadKey);
+  try {
+    const loaded = await connection.client.orchestration.getTurnActivities({
+      threadId: threadRef.threadId,
+      turnId,
+    });
+    useStore.getState().syncTurnActivities(threadRef, turnId, loaded);
+  } catch (error) {
+    console.warn("Failed to load the steps of an older turn", { turnId, error });
+  } finally {
+    turnActivityLoadsInFlight.delete(loadKey);
+  }
 }
 
 function watchThreadDetailSubscriptionConnection(entry: ThreadDetailSubscriptionEntry): void {

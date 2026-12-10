@@ -7,6 +7,7 @@ import {
   TurnId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { RECENT_TURN_ACTIVITY_BUDGET } from "@t3tools/shared/threadActivityWire";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -600,6 +601,81 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         { includeArchived: true },
       );
       assert.equal(Option.getOrUndefined(readableDetail)?.archivedAt, "2026-04-06T00:00:06.000Z");
+    }),
+  );
+
+  it.effect("leaves the steps of older turns out of a recent-timeline read", () =>
+    Effect.gen(function* () {
+      const snapshotQuery = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread-long");
+
+      yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+          pending_approval_count, pending_user_input_count, has_actionable_proposed_plan,
+          created_at, updated_at
+        )
+        VALUES (
+          ${threadId}, 'project-long', 'Long', '{"provider":"codex","model":"gpt-5-codex"}',
+          'full-access', 'default', 0, 0, 0, '2026-04-06T00:00:00.000Z', '2026-04-06T00:00:00.000Z'
+        )
+      `;
+      const insert = (id: string, turnId: string | null, kind: string, at: string, payload = {}) =>
+        sql`
+          INSERT INTO projection_thread_activities (
+            activity_id, thread_id, turn_id, tone, kind, summary, payload_json, created_at
+          )
+          VALUES (
+            ${id}, ${threadId}, ${turnId}, 'tool', ${kind}, ${id}, ${JSON.stringify(payload)},
+            ${`2026-04-06T${at}.000Z`}
+          )
+        `;
+      yield* insert("stray-update", null, "tool.updated", "01:00:00");
+      yield* insert("old-step", "old", "tool.completed", "01:00:01", { data: { output: "big" } });
+      yield* insert("old-page", "old", "tool.completed", "01:00:02", {
+        data: { toolName: "mcp__t3-code__html_render", result: {} },
+      });
+      yield* insert("old-question", "old", "user-input.requested", "01:00:03");
+      yield* insert("ended", "old", "task.completed", "01:00:04", { taskId: "ended" });
+      yield* insert("ended-progress", "old", "task.progress", "01:00:04", { taskId: "ended" });
+      yield* insert("live-progress", "old", "task.progress", "01:00:05", { taskId: "live" });
+      yield* insert("old-context", "old", "context-window.updated", "01:00:06", { usedTokens: 1 });
+      for (let index = 0; index < RECENT_TURN_ACTIVITY_BUDGET; index += 1) {
+        yield* insert(`new-${index}`, "new", "tool.completed", "02:00:00");
+      }
+
+      const detail = Option.getOrThrow(
+        yield* snapshotQuery.getThreadDetailById(threadId, { activities: "recent-timeline" }),
+      );
+      assert.deepEqual(
+        detail.activities.filter((row) => row.turnId !== "new").map((row) => row.id),
+        [
+          "deferred-work:start:old",
+          "old-page",
+          "old-question",
+          "ended",
+          "deferred-work:end:old",
+          "live-progress",
+          "old-context",
+        ].map(asEventId),
+      );
+      assert.equal(
+        detail.activities.filter((row) => row.turnId === "new").length,
+        RECENT_TURN_ACTIVITY_BUDGET,
+      );
+
+      const steps = yield* snapshotQuery.getTurnTimelineActivities(threadId, asTurnId("old"));
+      assert.deepEqual(
+        steps.map((row) => row.id),
+        ["old-step", "old-page", "old-question", "ended", "ended-progress", "live-progress"].map(
+          asEventId,
+        ),
+      );
+      assert.deepEqual(steps[0]?.payload, { data: {} });
+
+      yield* sql`DELETE FROM projection_thread_activities WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM projection_threads WHERE thread_id = ${threadId}`;
     }),
   );
 

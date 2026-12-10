@@ -10,7 +10,9 @@ import type {
   OrchestrationThreadStreamItem,
   EnvironmentId,
   ThreadId as ThreadIdType,
+  TurnId,
 } from "@t3tools/contracts";
+import { fillDeferredTurn } from "@t3tools/shared/threadActivityWire";
 import { Atom, type AtomRegistry } from "effect/unstable/reactivity";
 
 import {
@@ -32,7 +34,10 @@ export interface ThreadDetailTarget {
   readonly threadId: ThreadIdType | null;
 }
 
-export type ThreadDetailClient = Pick<WsRpcClient["orchestration"], "subscribeThread">;
+export type ThreadDetailClient = Pick<
+  WsRpcClient["orchestration"],
+  "subscribeThread" | "getTurnActivities"
+>;
 
 export interface ThreadDetailRetentionPolicy {
   readonly idleTtlMs: number;
@@ -113,6 +118,7 @@ export interface ThreadDetailManagerConfig {
 
 export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
   const entries = new Map<string, ThreadDetailEntry>();
+  const turnLoadsInFlight = new Set<string>();
 
   function getSnapshot(target: ThreadDetailTarget): ThreadDetailState {
     const targetKey = getThreadDetailTargetKey(target);
@@ -292,7 +298,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
   ): () => void {
     markPending(targetKey);
     return client.subscribeThread(
-      { threadId: target.threadId },
+      { threadId: target.threadId, deferOlderTurnWork: true },
       (item) => applyStreamItem(targetKey, item, target.threadId),
       {
         onResubscribe: () => markPending(targetKey),
@@ -416,6 +422,36 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     return acquire(target, "retain", client);
   }
 
+  /**
+   * Fetch the steps of an older turn the snapshot left out. Safe to call
+   * repeatedly. A failed load leaves the marker, so the next call retries.
+   */
+  async function loadTurnActivities(target: ThreadDetailTarget, turnId: TurnId): Promise<void> {
+    const targetKey = getThreadDetailTargetKey(target);
+    if (targetKey === null || target.environmentId === null || target.threadId === null) {
+      return;
+    }
+    const client = config.getClient(target.environmentId);
+    const loadKey = `${targetKey}:${turnId}`;
+    if (!client || turnLoadsInFlight.has(loadKey)) {
+      return;
+    }
+    turnLoadsInFlight.add(loadKey);
+    try {
+      const loaded = await client.getTurnActivities({ threadId: target.threadId, turnId });
+      const current = getSnapshot(target);
+      if (current.data === null) {
+        return;
+      }
+      const activities = fillDeferredTurn(current.data.activities, turnId, loaded);
+      if (activities !== current.data.activities) {
+        setState(targetKey, { ...current, data: { ...current.data, activities } });
+      }
+    } finally {
+      turnLoadsInFlight.delete(loadKey);
+    }
+  }
+
   function invalidate(target?: ThreadDetailTarget): void {
     if (target) {
       const targetKey = getThreadDetailTargetKey(target);
@@ -442,6 +478,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     watch,
     retain,
     getSnapshot,
+    loadTurnActivities,
     invalidate,
     reset,
   };

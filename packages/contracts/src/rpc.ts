@@ -667,6 +667,15 @@ export const WsOrchestrationGetFullThreadDiffRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationGetTurnActivitiesRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.getTurnActivities,
+  {
+    payload: OrchestrationRpcSchemas.getTurnActivities.input,
+    success: OrchestrationRpcSchemas.getTurnActivities.output,
+    error: Schema.Union([OrchestrationGetSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 export const WsOrchestrationSearchThreadsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.searchThreads, {
   payload: OrchestrationRpcSchemas.searchThreads.input,
   success: OrchestrationRpcSchemas.searchThreads.output,
@@ -818,6 +827,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
+  WsOrchestrationGetTurnActivitiesRpc,
   WsOrchestrationSearchThreadsRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationGetArchivedShellSnapshotRpc,

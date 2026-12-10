@@ -151,6 +151,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getFullThreadDiff, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.getTurnActivities, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.searchThreads, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.replayEvents, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeShell, AuthOrchestrationReadScope],
@@ -910,6 +911,20 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
             ),
             { "rpc.aggregate": "orchestration" },
           ),
+        [ORCHESTRATION_WS_METHODS.getTurnActivities]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.getTurnActivities,
+            projectionSnapshotQuery.getTurnTimelineActivities(input.threadId, input.turnId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationGetSnapshotError({
+                    message: `Failed to load the steps of turn ${input.turnId}`,
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "orchestration" },
+          ),
         [ORCHESTRATION_WS_METHODS.searchThreads]: (input) =>
           observeRpcEffect(
             ORCHESTRATION_WS_METHODS.searchThreads,
@@ -1014,7 +1029,10 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
               const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
               const [threadDetail, snapshotSequence] = yield* Effect.all([
                 projectionSnapshotQuery
-                  .getThreadDetailById(input.threadId, { includeArchived: true })
+                  .getThreadDetailById(input.threadId, {
+                    includeArchived: true,
+                    activities: input.deferOlderTurnWork === true ? "recent-timeline" : "timeline",
+                  })
                   .pipe(
                     Effect.mapError(
                       (cause) =>

@@ -8,6 +8,7 @@ import {
 } from "../../session-logic";
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
 import { type MessageId, type OrchestrationLatestTurn, type TurnId } from "@t3tools/contracts";
+import { DEFERRED_TURN_WORK_ACTIVITY_KIND } from "@t3tools/shared/threadActivityWire";
 import type { MessageThreadSummary } from "../../messageThreads";
 
 export const MAX_VISIBLE_WORK_LOG_ENTRIES = 1;
@@ -175,6 +176,22 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
   }
 
   return new Set(lastAssistantMessageIdByResponseKey.values());
+}
+
+/** Turns on screen whose steps the server left out and are still to be fetched. */
+export function deriveDeferredTurnIds(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): ReadonlySet<TurnId> {
+  const turnIds = new Set<TurnId>();
+  for (const row of rows) {
+    if (row.kind !== "work") continue;
+    for (const entry of row.groupedEntries) {
+      if (entry.sourceActivityKind === DEFERRED_TURN_WORK_ACTIVITY_KIND && entry.turnId) {
+        turnIds.add(entry.turnId);
+      }
+    }
+  }
+  return turnIds;
 }
 
 interface TurnFold {

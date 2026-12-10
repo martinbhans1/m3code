@@ -262,6 +262,7 @@ describe("ProviderSessionReaper", () => {
           getThreadMessagePosition: () => Effect.succeed(Option.none()),
           countThreadToolCallsByTurn: () => Effect.succeed(new Map()),
           listThreadActivitiesByKinds: () => Effect.succeed([]),
+          getTurnTimelineActivities: () => Effect.succeed([]),
           listFollowupToolCallActivities: () => Effect.succeed([]),
         }),
       ),

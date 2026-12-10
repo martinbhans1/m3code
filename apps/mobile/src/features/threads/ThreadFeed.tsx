@@ -78,12 +78,14 @@ import {
   type MarkdownLinkPresentation,
 } from "@t3tools/mobile-markdown-text/links";
 import {
+  deriveDeferredTurnIds,
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
   type ThreadFeedLatestTurn,
 } from "../../lib/threadActivity";
 import { isThreadFeedNearEnd } from "../../lib/threadFeedLayout";
 import { relativeTime } from "../../lib/time";
+import { loadTurnActivities } from "../../state/use-thread-detail";
 import { promoteLocalImageLinks } from "@t3tools/shared/localImage";
 import { parseSideChatLinkTarget } from "@t3tools/shared/sideChat";
 import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
@@ -1489,6 +1491,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const foldSettleFrameRef = useRef<number | null>(null);
   const foldSettleSecondFrameRef = useRef<number | null>(null);
   const suppressAutoFollowRef = useRef(false);
+  const hasDeferredTurnsRef = useRef(false);
   const previousLatestTurnRef = useRef(props.latestTurn);
   const isNearEndRef = useRef(true);
   const initialScrollReadyRef = useRef(false);
@@ -1705,7 +1708,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   }, []);
 
-  const onToggleTurnFold = useCallback((turnId: TurnId) => {
+  // Opening or closing a turn must not scroll the feed to its end.
+  const holdAutoFollow = useCallback(() => {
     suppressAutoFollowRef.current = true;
     if (foldSettleFrameRef.current !== null) {
       cancelAnimationFrame(foldSettleFrameRef.current);
@@ -1713,23 +1717,46 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (foldSettleSecondFrameRef.current !== null) {
       cancelAnimationFrame(foldSettleSecondFrameRef.current);
     }
-    setInteractionState((current) => {
-      const next = new Set(current.expandedTurnIds);
-      if (next.has(turnId)) {
-        next.delete(turnId);
-      } else {
-        next.add(turnId);
-      }
-      return { ...current, expandedTurnIds: next };
-    });
     foldSettleFrameRef.current = requestAnimationFrame(() => {
       foldSettleSecondFrameRef.current = requestAnimationFrame(() => {
-        suppressAutoFollowRef.current = false;
+        // Steps still being fetched will grow the feed; settle after those.
+        suppressAutoFollowRef.current = hasDeferredTurnsRef.current;
         foldSettleFrameRef.current = null;
         foldSettleSecondFrameRef.current = null;
       });
     });
   }, []);
+
+  // Older turns arrive without their steps. One only has an entry here once it
+  // is opened, so that is when its steps are fetched.
+  const { threadId } = props;
+  const deferredTurnIds = useMemo(() => deriveDeferredTurnIds(presentedFeed), [presentedFeed]);
+  useEffect(() => {
+    const hadDeferredTurns = hasDeferredTurnsRef.current;
+    hasDeferredTurnsRef.current = deferredTurnIds.size > 0;
+    if (hadDeferredTurns && deferredTurnIds.size === 0) {
+      holdAutoFollow();
+    }
+    for (const turnId of deferredTurnIds) {
+      void loadTurnActivities({ environmentId: props.environmentId, threadId }, turnId);
+    }
+  }, [deferredTurnIds, holdAutoFollow, props.environmentId, threadId]);
+
+  const onToggleTurnFold = useCallback(
+    (turnId: TurnId) => {
+      holdAutoFollow();
+      setInteractionState((current) => {
+        const next = new Set(current.expandedTurnIds);
+        if (next.has(turnId)) {
+          next.delete(turnId);
+        } else {
+          next.add(turnId);
+        }
+        return { ...current, expandedTurnIds: next };
+      });
+    },
+    [holdAutoFollow],
+  );
 
   const onPressImage = useCallback((uri: string) => {
     setExpandedImage(uri);

@@ -27,6 +27,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { turnInitiatedByForMessageId } from "@t3tools/shared/idleCompaction";
+import {
+  compareThreadActivities,
+  DEFERRABLE_ACTIVITY_KINDS,
+  DEFERRABLE_VISIBLE_ACTIVITY_KINDS,
+  makeDeferredTurnMarkers,
+  selectDeferredTurns,
+  slimThreadActivities,
+} from "@t3tools/shared/threadActivityWire";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -1289,6 +1297,125 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  const listThreadActivityRowsByTurn = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: ThreadId, turnId: TurnId }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, turnId }) =>
+      sql`
+        SELECT
+          activity_id AS "activityId",
+          thread_id AS "threadId",
+          turn_id AS "turnId",
+          tone,
+          kind,
+          summary,
+          payload_json AS "payload",
+          sequence,
+          created_at AS "createdAt"
+        FROM projection_thread_activities
+        WHERE thread_id = ${threadId}
+          AND turn_id = ${turnId}
+        ORDER BY
+          sequence ASC,
+          created_at ASC,
+          activity_id ASC
+      `,
+  });
+
+  const listTurnWorkSummaryRowsByThread = SqlSchema.findAll({
+    Request: ThreadIdLookupInput,
+    Result: Schema.Struct({
+      turnId: TurnId,
+      rowCount: Schema.Number,
+      lastActivityAt: Schema.String,
+      firstWorkAt: Schema.NullOr(Schema.String),
+      lastWorkAt: Schema.NullOr(Schema.String),
+    }),
+    execute: ({ threadId }) =>
+      sql`
+        SELECT
+          turn_id AS "turnId",
+          COUNT(*) AS "rowCount",
+          MAX(created_at) AS "lastActivityAt",
+          MIN(CASE WHEN kind IN ${sql.in(DEFERRABLE_VISIBLE_ACTIVITY_KINDS)} THEN created_at END)
+            AS "firstWorkAt",
+          MAX(CASE WHEN kind IN ${sql.in(DEFERRABLE_VISIBLE_ACTIVITY_KINDS)} THEN created_at END)
+            AS "lastWorkAt"
+        FROM projection_thread_activities
+        WHERE thread_id = ${threadId}
+          AND turn_id IS NOT NULL
+        GROUP BY turn_id
+      `,
+  });
+
+  // `listThreadActivityRowsByThread` without the steps of the given turns, so
+  // their payloads are never read into memory. Some rows of a deferrable kind
+  // still carry state shown outside the turn's own steps and stay:
+  // - calls that showed a page or recorded a follow-up,
+  // - progress of background tasks that have not finished,
+  // - the newest context-window reading.
+  // A turn that starts by itself can log its first tool updates before it has
+  // an id. Without the completion that absorbs them they would show as commands
+  // still in progress, so those from before the last deferred step go too.
+  const listThreadActivityRowsExceptTurnWork = SqlSchema.findAll({
+    Request: Schema.Struct({
+      threadId: ThreadId,
+      deferredTurnIds: Schema.Array(TurnId),
+      deferredUntil: Schema.String,
+    }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, deferredTurnIds, deferredUntil }) =>
+      sql`
+        SELECT
+          activity_id AS "activityId",
+          thread_id AS "threadId",
+          turn_id AS "turnId",
+          tone,
+          kind,
+          summary,
+          payload_json AS "payload",
+          sequence,
+          created_at AS "createdAt"
+        FROM projection_thread_activities
+        WHERE thread_id = ${threadId}
+          AND (
+            (turn_id IS NULL AND (kind <> 'tool.updated' OR created_at > ${deferredUntil}))
+            OR turn_id NOT IN ${sql.in(deferredTurnIds)}
+            OR kind NOT IN ${sql.in(DEFERRABLE_ACTIVITY_KINDS)}
+            OR (
+              kind = 'tool.completed'
+              AND (
+                instr(payload_json, 'html_render') > 0
+                OR instr(payload_json, 'suggest_followup') > 0
+              )
+            )
+            OR (
+              kind = 'task.progress'
+              AND json_extract(payload_json, '$.taskId') NOT IN (
+                SELECT json_extract(ended.payload_json, '$.taskId')
+                FROM projection_thread_activities ended
+                WHERE ended.thread_id = ${threadId}
+                  AND ended.kind = 'task.completed'
+                  AND json_extract(ended.payload_json, '$.taskId') IS NOT NULL
+                  AND json_extract(ended.payload_json, '$.endedBy') IS NOT 'session'
+              )
+            )
+            OR activity_id = (
+              SELECT newest.activity_id
+              FROM projection_thread_activities newest
+              WHERE newest.thread_id = ${threadId}
+                AND newest.kind = 'context-window.updated'
+              ORDER BY newest.sequence DESC, newest.created_at DESC, newest.activity_id DESC
+              LIMIT 1
+            )
+          )
+        ORDER BY
+          sequence ASC,
+          created_at ASC,
+          activity_id ASC
+      `,
+  });
+
   // Same rows and same ordering as `listThreadActivityRowsByThread`, narrowed to
   // the kinds the caller derives from. The thread's activity log is sized for
   // rendering a timeline, so a caller that only reads follow-ups or pending
@@ -2477,6 +2604,61 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       } satisfies OrchestrationThreadShell);
     });
 
+  const listThreadDetailActivities = (
+    threadId: ThreadId,
+    view: "all" | "timeline" | "recent-timeline",
+  ) =>
+    Effect.gen(function* () {
+      if (view !== "recent-timeline") {
+        const activities = (yield* listThreadActivityRowsByThread({ threadId })).map(
+          toThreadActivity,
+        );
+        return view === "all" ? activities : slimThreadActivities(activities);
+      }
+      const [turns, latestTurn] = yield* Effect.all([
+        listTurnWorkSummaryRowsByThread({ threadId }),
+        getLatestTurnRowByThread({ threadId }),
+      ]);
+      const deferredTurns = selectDeferredTurns(
+        turns,
+        Option.isSome(latestTurn) ? latestTurn.value.turnId : null,
+      );
+      const rows =
+        deferredTurns.length === 0
+          ? yield* listThreadActivityRowsByThread({ threadId })
+          : yield* listThreadActivityRowsExceptTurnWork({
+              threadId,
+              deferredTurnIds: deferredTurns.map((turn) => turn.turnId),
+              // Newest first.
+              deferredUntil: deferredTurns[0]!.lastActivityAt,
+            });
+      const activities = slimThreadActivities(rows.map(toThreadActivity));
+      return deferredTurns.length === 0
+        ? activities
+        : [...activities, ...deferredTurns.flatMap(makeDeferredTurnMarkers)].toSorted(
+            compareThreadActivities,
+          );
+    });
+
+  const getTurnTimelineActivities: ProjectionSnapshotQueryShape["getTurnTimelineActivities"] = (
+    threadId,
+    turnId,
+  ) =>
+    listThreadActivityRowsByTurn({ threadId, turnId }).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.getTurnTimelineActivities:query",
+          "ProjectionSnapshotQuery.getTurnTimelineActivities:decodeRows",
+        ),
+      ),
+      // The thread's snapshot already carries its one useful reading.
+      Effect.map((rows) =>
+        slimThreadActivities(
+          rows.filter((row) => row.kind !== "context-window.updated").map(toThreadActivity),
+        ),
+      ),
+    );
+
   const getThreadDetailById: ProjectionSnapshotQueryShape["getThreadDetailById"] = (
     threadId,
     options,
@@ -2489,7 +2671,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         threadRow,
         messageRows,
         proposedPlanRows,
-        activityRows,
+        activities,
         checkpointRows,
         latestTurnRow,
         sessionRow,
@@ -2518,7 +2700,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
         ),
-        listThreadActivityRowsByThread({ threadId }).pipe(
+        listThreadDetailActivities(threadId, options?.activities ?? "all").pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(
               "ProjectionSnapshotQuery.getThreadDetailById:listActivities:query",
@@ -2580,7 +2762,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         deletedAt: null,
         messages: messageRows.map(toThreadMessage),
         proposedPlans: proposedPlanRows.map(mapProposedPlanRow),
-        activities: activityRows.map(toThreadActivity),
+        activities,
         checkpoints: checkpointRows.map((row) => ({
           turnId: row.turnId,
           checkpointTurnCount: row.checkpointTurnCount,
@@ -2858,6 +3040,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getFullThreadDiffContext,
     getThreadShellById,
     getThreadDetailById,
+    getTurnTimelineActivities,
     getThreadMessagesTail,
     listThreadMessageWindow,
     listThreadMessageOutline,

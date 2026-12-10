@@ -9,6 +9,7 @@ import {
   type ThreadDetailState,
   type ThreadDetailTarget,
 } from "@t3tools/client-runtime";
+import type { TurnId } from "@t3tools/contracts";
 import { useEffect, useMemo } from "react";
 
 import { derivePendingApprovals, derivePendingUserInputs } from "../lib/threadActivity";
@@ -57,6 +58,18 @@ const threadDetailManager = createThreadDetailManager({
     shouldKeepWarm: (_target, state) => shouldKeepThreadDetailWarm(state),
   },
 });
+
+/** Fetch the steps of an older turn the reader opened. */
+export async function loadTurnActivities(
+  target: ThreadDetailTarget,
+  turnId: TurnId,
+): Promise<void> {
+  try {
+    await threadDetailManager.loadTurnActivities(target, turnId);
+  } catch (error) {
+    console.warn("Failed to load the steps of an older turn", { turnId, error });
+  }
+}
 
 export function useThreadDetail(target: ThreadDetailTarget): ThreadDetailState {
   const { environmentId, threadId } = target;

@@ -12,6 +12,7 @@ import type {
   OrchestrationThreadActivity,
   TurnId,
 } from "@t3tools/contracts";
+import { capThreadActivities } from "@t3tools/shared/threadActivityWire";
 
 /**
  * Retention limits for collections within a thread.
@@ -28,7 +29,8 @@ export const DEFAULT_THREAD_DETAIL_LIMITS: ThreadDetailRetentionLimits = {
   maxMessages: 512,
   maxProposedPlans: 64,
   maxCheckpoints: 256,
-  maxActivities: 128,
+  // A runaway guard: the steps of older turns are not loaded until opened.
+  maxActivities: 2_000,
 };
 
 export type ThreadDetailReducerResult =
@@ -548,12 +550,14 @@ export function applyThreadDetailEvent(
 
     // ── Activities ──────────────────────────────────────────────────
     case "thread.activity-appended": {
-      const activities = pipe(
-        thread.activities,
-        Arr.filter((activity) => activity.id !== event.payload.activity.id),
-        Arr.append(event.payload.activity),
-        Arr.sort(activityOrder),
-        Arr.takeRight(limits.maxActivities),
+      const activities = capThreadActivities(
+        pipe(
+          thread.activities,
+          Arr.filter((activity) => activity.id !== event.payload.activity.id),
+          Arr.append(event.payload.activity),
+          Arr.sort(activityOrder),
+        ),
+        limits.maxActivities,
       );
 
       return {

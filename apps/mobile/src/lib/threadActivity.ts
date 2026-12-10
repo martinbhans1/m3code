@@ -16,6 +16,7 @@ import type {
   UserInputQuestion,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { DEFERRED_TURN_WORK_ACTIVITY_KIND } from "@t3tools/shared/threadActivityWire";
 
 import type { DraftComposerImageAttachment } from "./composerImages";
 import * as Arr from "effect/Array";
@@ -59,6 +60,8 @@ export interface ThreadFeedActivity {
   readonly copyText: string;
   readonly toolLike: boolean;
   readonly status: "success" | "failure" | "neutral" | null;
+  /** Stands in for steps of an older turn that are still to be fetched. */
+  readonly deferred?: true;
 }
 
 type WorkLogToolLifecycleStatus = "inProgress" | "completed" | "failed" | "declined" | "stopped";
@@ -77,6 +80,7 @@ interface WorkLogEntry {
   itemType?: ToolLifecycleItemType;
   requestKind?: PendingApproval["requestKind"];
   toolLifecycleStatus?: WorkLogToolLifecycleStatus;
+  deferred?: true;
 }
 
 interface DerivedWorkLogEntry extends WorkLogEntry {
@@ -304,6 +308,9 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
           : activity.tone,
     activityKind: activity.kind,
   };
+  if (activity.kind === DEFERRED_TURN_WORK_ACTIVITY_KIND) {
+    entry.deferred = true;
+  }
   const itemType = extractWorkLogItemType(payload);
   const requestKind = extractWorkLogRequestKind(payload);
   if (
@@ -1103,6 +1110,21 @@ export function deriveThreadFeedPresentation(
   return result;
 }
 
+/** Turns on screen whose steps the server left out and are still to be fetched. */
+export function deriveDeferredTurnIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<TurnId> {
+  const turnIds = new Set<TurnId>();
+  for (const entry of feed) {
+    if (
+      entry.type === "activity-group" &&
+      entry.turnId !== null &&
+      entry.activities.some((activity) => activity.deferred)
+    ) {
+      turnIds.add(entry.turnId);
+    }
+  }
+  return turnIds;
+}
+
 export function derivePendingApprovals(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingApproval[] {
@@ -1286,6 +1308,7 @@ export function buildThreadFeed(
                 .join("\n"),
               toolLike: workLogEntryIsToolLike(entry),
               status: workEntryStatus(entry),
+              ...(entry.deferred ? { deferred: true } : {}),
             },
           };
         }),

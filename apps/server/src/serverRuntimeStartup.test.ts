@@ -164,6 +164,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets returns existing project and threa
         getThreadMessagePosition: () => Effect.succeed(Option.none()),
         countThreadToolCallsByTurn: () => Effect.succeed(new Map()),
         listThreadActivitiesByKinds: () => Effect.succeed([]),
+        getTurnTimelineActivities: () => Effect.succeed([]),
         listFollowupToolCallActivities: () => Effect.succeed([]),
       }),
       Effect.provideService(OrchestrationEngineService, {
@@ -220,6 +221,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets creates a project and thread when 
         getThreadMessagePosition: () => Effect.succeed(Option.none()),
         countThreadToolCallsByTurn: () => Effect.succeed(new Map()),
         listThreadActivitiesByKinds: () => Effect.succeed([]),
+        getTurnTimelineActivities: () => Effect.succeed([]),
         listFollowupToolCallActivities: () => Effect.succeed([]),
       }),
       Effect.provideService(OrchestrationEngineService, {
@@ -293,6 +295,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets preserves typed UUID generation fa
         getThreadMessagePosition: () => Effect.succeed(Option.none()),
         countThreadToolCallsByTurn: () => Effect.succeed(new Map()),
         listThreadActivitiesByKinds: () => Effect.succeed([]),
+        getTurnTimelineActivities: () => Effect.succeed([]),
         listFollowupToolCallActivities: () => Effect.succeed([]),
       }),
       Effect.provideService(OrchestrationEngineService, {

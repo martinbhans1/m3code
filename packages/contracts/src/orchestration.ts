@@ -26,6 +26,7 @@ export const ORCHESTRATION_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
+  getTurnActivities: "orchestration.getTurnActivities",
   searchThreads: "orchestration.searchThreads",
   replayEvents: "orchestration.replayEvents",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
@@ -715,8 +716,20 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
    * them omit the flag and never receive an item kind they cannot decode.
    */
   includeLiveThought: Schema.optional(Schema.Boolean),
+  /**
+   * Opt in to a snapshot that leaves out the steps of older turns, each marked
+   * by a `turn.work-deferred` activity and fetched with `getTurnActivities`.
+   * Clients that predate it omit the flag and get every step.
+   */
+  deferOlderTurnWork: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
+
+export const OrchestrationGetTurnActivitiesInput = Schema.Struct({
+  threadId: ThreadId,
+  turnId: TurnId,
+});
+export type OrchestrationGetTurnActivitiesInput = typeof OrchestrationGetTurnActivitiesInput.Type;
 
 export const OrchestrationThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
@@ -1835,6 +1848,10 @@ export const OrchestrationRpcSchemas = {
   getFullThreadDiff: {
     input: OrchestrationGetFullThreadDiffInput,
     output: OrchestrationGetFullThreadDiffResult,
+  },
+  getTurnActivities: {
+    input: OrchestrationGetTurnActivitiesInput,
+    output: Schema.Array(OrchestrationThreadActivity),
   },
   searchThreads: {
     input: OrchestrationSearchThreadsInput,

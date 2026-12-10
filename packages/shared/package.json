@@ -31,6 +31,10 @@
       "types": "./src/followups.ts",
       "import": "./src/followups.ts"
     },
+    "./threadActivityWire": {
+      "types": "./src/threadActivityWire.ts",
+      "import": "./src/threadActivityWire.ts"
+    },
     "./threadTags": {
       "types": "./src/threadTags.ts",
       "import": "./src/threadTags.ts"

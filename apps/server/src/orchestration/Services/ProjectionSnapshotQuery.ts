@@ -21,6 +21,7 @@ import type {
   MessageId,
   ProjectId,
   ThreadId,
+  TurnId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Option from "effect/Option";
@@ -197,11 +198,28 @@ export interface ProjectionSnapshotQueryShape {
    * `includeArchived` also returns an archived thread, for the reader who opens
    * one to read it back. Every other caller acts on the thread (runs turns,
    * captures checkpoints), and an archived one must stay invisible to them.
+   *
+   * `activities` picks how much of the log comes back. "all" is every row as
+   * stored. "timeline" drops what no client draws, and "recent-timeline" also
+   * replaces the steps of older turns with markers (see
+   * `@t3tools/shared/threadActivityWire`).
    */
   readonly getThreadDetailById: (
     threadId: ThreadId,
-    options?: { readonly includeArchived?: boolean },
+    options?: {
+      readonly includeArchived?: boolean;
+      readonly activities?: "all" | "timeline" | "recent-timeline";
+    },
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
+
+  /**
+   * Read one turn's activities as a client's timeline draws them: the steps a
+   * "recent-timeline" read left out.
+   */
+  readonly getTurnTimelineActivities: (
+    threadId: ThreadId,
+    turnId: TurnId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationThreadActivity>, ProjectionRepositoryError>;
 
   /**
    * Read the most recent `limit` messages of one thread, oldest first.
