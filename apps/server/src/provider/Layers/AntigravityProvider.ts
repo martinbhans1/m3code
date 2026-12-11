@@ -33,6 +33,7 @@ import {
 } from "../providerMaintenance.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  ANTIGRAVITY_SIGNED_OUT_MESSAGE,
   ANTIGRAVITY_DEFAULT_THINKING,
   ANTIGRAVITY_THINKING_OPTION_ID,
   ANTIGRAVITY_THINKING_VALUES,
@@ -48,8 +49,7 @@ const ANTIGRAVITY_PRESENTATION = {
   showInteractionModeToggle: false,
 } as const;
 const PROVIDER = ProviderDriverKind.make("antigravity");
-const SIGN_IN_HINT =
-  "Not signed in to Antigravity. Open a terminal, run `agy`, and sign in with Google once; M3 Code reuses that login.";
+const SIGN_IN_HINT = ANTIGRAVITY_SIGNED_OUT_MESSAGE;
 
 const THINKING_LABELS: Readonly<Record<(typeof ANTIGRAVITY_THINKING_VALUES)[number], string>> = {
   low: "Low",

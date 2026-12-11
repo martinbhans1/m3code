@@ -22,10 +22,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { ChildProcessSpawner } from "effect/unstable/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
 import { getProviderOptionStringSelectionValue, normalizeModelSlug } from "@t3tools/shared/model";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 
 import {
   AcpSessionRuntime,
@@ -119,10 +120,60 @@ interface AntigravityAcpRuntimeInput extends Omit<
   readonly environment?: NodeJS.ProcessEnv;
 }
 
+export const ANTIGRAVITY_SIGNED_OUT_MESSAGE =
+  "Not signed in to Antigravity. Open a terminal, run `agy login`, and sign in with Google; M3 Code picks the login up automatically.";
+
+const SIGN_IN_STATUS_TIMEOUT_MS = 15_000;
+
+/**
+ * Asks agy whether a Google login is saved, without starting a session.
+ *
+ * This must run before every `agy acp` start: when no login is saved, ACP's
+ * `authenticate` opens a browser sign-in page. The provider health check runs
+ * every few minutes, so a signed-out user would get a new sign-in page popping
+ * up every few minutes, forever. Anything other than a clean "signed in"
+ * counts as signed out, except a failure to run agy at all, which is left for
+ * the session start to report as a missing install.
+ */
+export const isAntigravitySignedIn = (input: {
+  readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+  readonly antigravitySettings: AntigravityRuntimeSettings | null | undefined;
+  readonly environment?: NodeJS.ProcessEnv;
+}): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const environment = input.environment ?? process.env;
+    const command = resolveAntigravityBinary(input.antigravitySettings, environment);
+    const spawnCommand = yield* resolveSpawnCommand(command, ["login", "--status"], {
+      env: environment,
+    });
+    const child = yield* input.childProcessSpawner.spawn(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        env: environment,
+        shell: spawnCommand.shell,
+      }),
+    );
+    const exitCode = yield* child.exitCode;
+    return Number(exitCode) === 0;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOption(SIGN_IN_STATUS_TIMEOUT_MS),
+    Effect.map((result) => (result._tag === "Some" ? result.value : false)),
+    Effect.orElseSucceed(() => true),
+  );
+
 export const makeAntigravityAcpRuntime = (
   input: AntigravityAcpRuntimeInput,
 ): Effect.Effect<AcpSessionRuntimeShape, EffectAcpErrors.AcpError, Scope.Scope> =>
   Effect.gen(function* () {
+    if (resolveAntigravityAuthMethodId(input.environment) !== AUTH_METHOD_API_KEY) {
+      const signedIn = yield* isAntigravitySignedIn(input);
+      if (!signedIn) {
+        return yield* new EffectAcpErrors.AcpRequestError({
+          code: -32000,
+          errorMessage: ANTIGRAVITY_SIGNED_OUT_MESSAGE,
+        });
+      }
+    }
     const acpContext = yield* Layer.build(
       AcpSessionRuntime.layer({
         ...input,
