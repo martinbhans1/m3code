@@ -134,6 +134,11 @@ const config: ExpoConfig = {
       {
         ios: {
           deploymentTarget: "18.0",
+          // Clerk's AppCheckCore dependency imports these pods from Swift.
+          extraPods: [
+            { name: "GoogleUtilities", modular_headers: true },
+            { name: "RecaptchaInterop", modular_headers: true },
+          ],
         },
       },
     ],
