@@ -60,12 +60,12 @@ export function useSelectedThreadCommands(input: {
   const onUpdateThreadModelSelection = useCallback(
     async (modelSelection: ModelSelection) => {
       if (!selectedThread) {
-        return;
+        throw new Error("No chat is selected.");
       }
 
       const client = getEnvironmentClient(selectedThread.environmentId);
       if (!client) {
-        return;
+        throw new Error("The computer is disconnected. Reconnect and try again.");
       }
 
       await client.orchestration.dispatchCommand({
@@ -81,12 +81,12 @@ export function useSelectedThreadCommands(input: {
   const onUpdateThreadRuntimeMode = useCallback(
     async (runtimeMode: RuntimeMode) => {
       if (!selectedThread) {
-        return;
+        throw new Error("No chat is selected.");
       }
 
       const client = getEnvironmentClient(selectedThread.environmentId);
       if (!client) {
-        return;
+        throw new Error("The computer is disconnected. Reconnect and try again.");
       }
 
       await client.orchestration.dispatchCommand({
@@ -103,12 +103,12 @@ export function useSelectedThreadCommands(input: {
   const onUpdateThreadInteractionMode = useCallback(
     async (interactionMode: ProviderInteractionMode) => {
       if (!selectedThread) {
-        return;
+        throw new Error("No chat is selected.");
       }
 
       const client = getEnvironmentClient(selectedThread.environmentId);
       if (!client) {
-        return;
+        throw new Error("The computer is disconnected. Reconnect and try again.");
       }
 
       await client.orchestration.dispatchCommand({

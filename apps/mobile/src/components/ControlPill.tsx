@@ -1,6 +1,6 @@
-import { MenuView } from "@react-native-menu/menu";
-import type { ComponentProps, ReactNode } from "react";
-import { Pressable, useColorScheme, View } from "react-native";
+import type { MenuView } from "@react-native-menu/menu";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { Keyboard, Modal, Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "expo-symbols";
 import { useThemeColor } from "../lib/useThemeColor";
 
@@ -77,13 +77,120 @@ export function ControlPill(props: {
 export function ControlPillMenu(
   props: Omit<ComponentProps<typeof MenuView>, "children" | "style" | "themeVariant"> & {
     readonly children: ReactNode;
+    readonly onOpenChange?: (open: boolean) => void;
   },
 ) {
-  const isDarkMode = useColorScheme() === "dark";
+  const [open, setOpen] = useState(false);
+  const [path, setPath] = useState<number[]>([]);
+  const foreground = useThemeColor("--color-foreground");
+  let actions = props.actions ?? [];
+  let title = props.title ?? "Choose an option";
+  for (const index of path) {
+    const parent = actions[index];
+    title = parent?.title ?? title;
+    actions = parent?.subactions ?? [];
+  }
+  const close = () => {
+    setOpen(false);
+    setPath([]);
+    props.onOpenChange?.(false);
+  };
 
+  // A native MenuView can present from the root controller behind a formSheet.
+  // React Native's modal presents above the current sheet on both platforms.
   return (
-    <MenuView {...props} themeVariant={isDarkMode ? "dark" : "light"}>
-      {props.children}
-    </MenuView>
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.title ?? "Choose an option"}
+        onPress={() => {
+          props.onOpenChange?.(true);
+          Keyboard.dismiss();
+          setPath([]);
+          setOpen(true);
+        }}
+      >
+        <View pointerEvents="none">{props.children}</View>
+      </Pressable>
+      <Modal
+        visible={open}
+        transparent
+        animationType="fade"
+        presentationStyle="overFullScreen"
+        onRequestClose={close}
+      >
+        <View style={{ flex: 1, justifyContent: "center", padding: 24 }}>
+          <Pressable
+            accessibilityLabel="Dismiss menu"
+            onPress={close}
+            style={{ position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.55)" }}
+          />
+          <View
+            className="rounded-[24px] bg-sheet"
+            style={{ maxHeight: "75%", overflow: "hidden" }}
+            accessibilityViewIsModal
+          >
+            <View className="flex-row items-center justify-between px-5 py-4">
+              <Pressable
+                accessibilityLabel={path.length ? "Back to options" : "Close menu"}
+                onPress={() => (path.length ? setPath(path.slice(0, -1)) : close())}
+                hitSlop={12}
+              >
+                <SymbolView
+                  name={path.length ? "chevron.left" : "xmark"}
+                  size={18}
+                  tintColor={foreground}
+                />
+              </Pressable>
+              <Text className="flex-1 px-4 text-center text-[17px] font-t3-bold">{title}</Text>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {actions
+                .filter((action) => !action.attributes?.hidden)
+                .map((action) => {
+                  const index = actions.indexOf(action);
+                  return (
+                    <Pressable
+                      key={action.id ?? index}
+                      disabled={action.attributes?.disabled}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        disabled: action.attributes?.disabled,
+                        selected: action.state === "on",
+                      }}
+                      className="flex-row items-center gap-3 px-5 py-4"
+                      style={{ opacity: action.attributes?.disabled ? 0.4 : 1 }}
+                      onPress={() => {
+                        if (action.subactions?.length) {
+                          setPath([...path, index]);
+                          return;
+                        }
+                        close();
+                        props.onPressAction?.({ nativeEvent: { event: action.id ?? "" } });
+                      }}
+                    >
+                      <View className="flex-1">
+                        <Text className="text-[16px]">{action.title}</Text>
+                        {action.subtitle ? (
+                          <Text className="text-[12px] text-foreground-muted">
+                            {action.subtitle}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {action.subactions?.length || action.state === "on" ? (
+                        <SymbolView
+                          name={action.subactions?.length ? "chevron.right" : "checkmark"}
+                          size={16}
+                          tintColor={foreground}
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }

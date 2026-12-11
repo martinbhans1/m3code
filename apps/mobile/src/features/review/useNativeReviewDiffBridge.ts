@@ -50,6 +50,7 @@ export function useNativeReviewDiffBridge(input: {
   readonly viewedFileIds: ReadonlyArray<string>;
   readonly selectedRowIds: ReadonlyArray<string>;
   readonly canHighlight: boolean;
+  readonly wordWrap?: boolean;
 }) {
   const {
     canHighlight,
@@ -76,7 +77,10 @@ export function useNativeReviewDiffBridge(input: {
     [collapsedCommentIds],
   );
   const themeJson = useMemo(() => JSON.stringify(theme), [theme]);
-  const styleJson = useMemo(() => JSON.stringify(NATIVE_REVIEW_DIFF_STYLE), []);
+  const styleJson = useMemo(
+    () => JSON.stringify({ ...NATIVE_REVIEW_DIFF_STYLE, wordWrap: input.wordWrap ?? false }),
+    [input.wordWrap],
+  );
   const tokensResetKey = useMemo(
     () =>
       buildNativeReviewTokensResetKey({

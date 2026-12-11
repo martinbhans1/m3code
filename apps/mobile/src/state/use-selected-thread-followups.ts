@@ -51,7 +51,7 @@ export function useSelectedThreadFollowups() {
                 project.environmentId === environmentId && project.id !== orchestratorProjectId,
             )
             .map((project) => ({ id: project.id, title: project.title }))
-            .toSorted((left, right) => left.title.localeCompare(right.title)),
+            .sort((left, right) => left.title.localeCompare(right.title)),
     [environmentId, orchestratorProjectId, projects, selectedThreadProject?.id],
   );
 

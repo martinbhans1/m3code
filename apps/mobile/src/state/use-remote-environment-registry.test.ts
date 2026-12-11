@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => {
     registerAgentAwarenessConnection: vi.fn(),
     shellSnapshotInvalidate: vi.fn(),
     shellSnapshotMarkPending: vi.fn(),
+    environmentRuntimeGetSnapshot: vi.fn(() => ({ connectionState: "ready" })),
     environmentRuntimeInvalidate: vi.fn(),
     environmentRuntimePatch: vi.fn(),
     clearCachedShellSnapshotMetadata: vi.fn(),
@@ -133,7 +134,7 @@ vi.mock("../features/terminal/terminalDebugLog", () => ({
 
 vi.mock("./use-environment-runtime", () => ({
   environmentRuntimeManager: {
-    getSnapshot: vi.fn(() => ({ serverConfig: null })),
+    getSnapshot: mocks.environmentRuntimeGetSnapshot,
     invalidate: mocks.environmentRuntimeInvalidate,
     patch: mocks.environmentRuntimePatch,
   },
@@ -451,16 +452,17 @@ describe("mobile remote environment registry effects", () => {
         connection: mocks.sessionConnection,
       } as never);
 
-      reconnectEnvironmentConnectionsAfterAppResume("test");
+      reconnectEnvironmentConnectionsAfterAppResume("appstate");
+      expect(mocks.mobileRunPromise).toHaveBeenCalledTimes(1);
+      yield* mocks.mobileRunPromise.mock.calls[0]![0] as Effect.Effect<void>;
 
       yield* Effect.promise(() =>
         vi.waitFor(() => {
-          expect(mocks.sessionConnection.reconnect).toHaveBeenCalledTimes(1);
+          expect(mocks.environmentConnection.ensureBootstrapped).toHaveBeenCalledTimes(1);
         }),
       );
-      expect(mocks.shellSnapshotMarkPending).toHaveBeenCalledWith({
-        environmentId: connection.environmentId,
-      });
+      expect(mocks.sessionConnection.reconnect).not.toHaveBeenCalled();
+      expect(mocks.createEnvironmentConnection).toHaveBeenCalledTimes(1);
       expect(mocks.environmentRuntimePatch).toHaveBeenCalledWith(
         { environmentId: connection.environmentId },
         expect.any(Function),

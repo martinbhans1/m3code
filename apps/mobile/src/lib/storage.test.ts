@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
+  const files = new Map<string, string>();
   return {
+    files,
+    writeFile: vi.fn(async (uri: string, contents: string) => {
+      files.set(uri, contents);
+    }),
     clear: () => values.clear(),
     getItemAsync: vi.fn((key: string) => Promise.resolve(values.get(key) ?? null)),
     setItemAsync: vi.fn((key: string, value: string) => {
@@ -30,6 +35,39 @@ vi.mock("./runtime", () => ({
   },
 }));
 
+vi.mock("expo-file-system", () => ({
+  Paths: { document: "file:///documents" },
+  Directory: class {
+    uri = "file:///documents/shell-snapshots";
+    create() {}
+  },
+  File: class {
+    uri: string;
+    constructor(directory: { uri: string }, name: string) {
+      this.uri = `${directory.uri}/${name}`;
+    }
+    get exists() {
+      return mocks.files.has(this.uri);
+    }
+    create() {}
+    delete() {
+      mocks.files.delete(this.uri);
+    }
+    write() {
+      throw new Error("Synchronous cache writes block navigation");
+    }
+    text() {
+      return Promise.resolve(mocks.files.get(this.uri) ?? "");
+    }
+  },
+}));
+vi.mock("expo-file-system/legacy", () => ({ writeAsStringAsync: mocks.writeFile }));
+
+import {
+  clearCachedShellSnapshot,
+  loadCachedShellSnapshot,
+  saveCachedShellSnapshot,
+} from "./storage";
 import {
   loadSavedConnections,
   saveConnection,
@@ -117,5 +155,35 @@ describe("mobile connection storage", () => {
     await expect(loadSavedConnections()).resolves.toEqual([
       toStableSavedRemoteConnection(managedConnection),
     ]);
+  });
+});
+
+describe("nonblocking shell cache persistence", () => {
+  it("serializes snapshots and cleanup so an in-flight save cannot resurrect a removed cache", async () => {
+    const env = EnvironmentId.make("cache-test");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mocks.writeFile.mockImplementationOnce(async (uri, contents) => {
+      await gate;
+      mocks.files.set(uri, contents);
+    });
+    const initial = {
+      snapshotSequence: 1,
+      updatedAt: "2026-10-03T00:00:00Z",
+      projects: [],
+      threads: [],
+    };
+    const first = saveCachedShellSnapshot(env, initial);
+    const second = saveCachedShellSnapshot(env, { ...initial, snapshotSequence: 2 });
+    await vi.waitFor(() => expect(mocks.writeFile).toHaveBeenCalledTimes(1));
+    release();
+    await Promise.all([first, second]);
+    expect((await loadCachedShellSnapshot(env))?.snapshot.snapshotSequence).toBe(2);
+    const third = saveCachedShellSnapshot(env, { ...initial, snapshotSequence: 3 });
+    const clear = clearCachedShellSnapshot(env);
+    await Promise.all([third, clear]);
+    expect(await loadCachedShellSnapshot(env)).toBeNull();
   });
 });

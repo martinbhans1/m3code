@@ -137,6 +137,7 @@ private struct ReviewDiffNativeTheme {
 }
 
 private struct ReviewDiffNativeStylePayload: Decodable {
+  let wordWrap: Bool?
   let rowHeight: Double?
   let contentWidth: Double?
   let changeBarWidth: Double?
@@ -170,6 +171,7 @@ private struct ReviewDiffNativeStylePayload: Decodable {
 }
 
 private struct ReviewDiffNativeStyle {
+  let wordWrap: Bool
   let rowHeight: CGFloat
   let contentWidth: CGFloat
   let changeBarWidth: CGFloat
@@ -203,6 +205,7 @@ private struct ReviewDiffNativeStyle {
 
   static func resolve(_ payload: ReviewDiffNativeStylePayload?) -> ReviewDiffNativeStyle {
     ReviewDiffNativeStyle(
+      wordWrap: payload?.wordWrap ?? false,
       rowHeight: metric(payload?.rowHeight, fallback: 24),
       contentWidth: metric(payload?.contentWidth, fallback: 2800),
       changeBarWidth: metric(payload?.changeBarWidth, fallback: 4),
@@ -270,6 +273,7 @@ private struct ReviewDiffNativeStyle {
 
   func applyingOverrides(rowHeight: CGFloat?, contentWidth: CGFloat?) -> ReviewDiffNativeStyle {
     ReviewDiffNativeStyle(
+      wordWrap: wordWrap,
       rowHeight: rowHeight ?? self.rowHeight,
       contentWidth: contentWidth ?? self.contentWidth,
       changeBarWidth: changeBarWidth,
@@ -547,6 +551,7 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
   }
 
   private func updateContentMetrics() {
+    contentView.viewportWidth = bounds.width
     let style = contentView.style
     let height = max(bounds.height, contentView.contentHeight)
     let width = bounds.width
@@ -759,6 +764,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   }
   var viewportWidth: CGFloat = 0 {
     didSet {
+      if oldValue != viewportWidth && style.wordWrap { rebuildRowLayout() }
       clampHorizontalOffsets()
       setNeedsDisplayForVisibleBounds()
     }
@@ -804,6 +810,8 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     stickyWidth + style.codePadding
   }
 
+  private var wrappedHeights: [String: CGFloat] = [:]
+
   private func height(for row: ReviewDiffNativeRow) -> CGFloat {
     if row.kind == "file" {
       return style.fileHeaderHeight
@@ -817,10 +825,22 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     if row.kind == "comment" {
       return collapsedCommentIds.contains(row.id) ? 44 : 124
     }
+    if style.wordWrap && row.kind == "line" && viewportWidth > codeStartX {
+      if let cached = wrappedHeights[row.id] { return cached }
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byCharWrapping
+      let width = max(1, viewportWidth - codeStartX - style.codePadding)
+      let measured = (row.content ?? "") as NSString
+      let textHeight = measured.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: codeFont, .paragraphStyle: paragraph, .ligature: 0], context: nil).height
+      let result = max(style.rowHeight, ceil(textHeight) + style.textVerticalInset * 2)
+      wrappedHeights[row.id] = result
+      return result
+    }
     return style.rowHeight
   }
 
   private func rebuildRowLayout() {
+    wrappedHeights.removeAll(keepingCapacity: true)
     var nextOffsets: [CGFloat] = []
     var nextFileHeaderRowIndices: [Int] = []
     nextOffsets.reserveCapacity(rows.count)
@@ -1343,7 +1363,8 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   }
 
   private func contentWidth(for fileId: String) -> CGFloat {
-    contentWidthsByFileId[fileId] ?? min(style.contentWidth, max(viewportWidth, 0))
+    if style.wordWrap { return max(1, viewportWidth - codeStartX - style.codePadding) }
+    return contentWidthsByFileId[fileId] ?? min(style.contentWidth, max(viewportWidth, 0))
   }
 
   func currentVisibleRowRange() -> (firstRowIndex: Int, lastRowIndex: Int)? {
@@ -1918,7 +1939,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
   private func drawCodeRow(_ row: ReviewDiffNativeRow, rect: CGRect, context: CGContext) {
     let fileId = resolvedFileId(for: row)
-    let horizontalOffset = horizontalOffset(for: fileId)
+    let horizontalOffset = style.wordWrap ? 0 : horizontalOffset(for: fileId)
     let contentWidth = contentWidth(for: fileId)
     let change = row.change ?? "context"
     rowBackground(for: change).setFill()
@@ -1926,10 +1947,10 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     if change == "add" {
       theme.addBar.setFill()
-      context.fill(CGRect(x: 0, y: rect.minY, width: style.changeBarWidth, height: style.rowHeight))
+      context.fill(CGRect(x: 0, y: rect.minY, width: style.changeBarWidth, height: rect.height))
     } else if change == "delete" {
       drawDeleteStripes(
-        rect: CGRect(x: 0, y: rect.minY, width: style.changeBarWidth, height: style.rowHeight),
+        rect: CGRect(x: 0, y: rect.minY, width: style.changeBarWidth, height: rect.height),
         context: context
       )
     }
@@ -1942,7 +1963,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
         "\(lineNumber)",
         rect: CGRect(
           x: style.changeBarWidth,
-          y: centeredTextY(in: rect, font: lineNumberFont),
+          y: style.wordWrap ? rect.minY + style.textVerticalInset : centeredTextY(in: rect, font: lineNumberFont),
           width: style.gutterWidth - style.codePadding,
           height: lineNumberFont.lineHeight
         ),
@@ -1952,14 +1973,14 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     }
 
     context.saveGState()
-    context.clip(to: CGRect(x: stickyWidth, y: rect.minY, width: max(0, viewportWidth - stickyWidth), height: style.rowHeight))
+    context.clip(to: CGRect(x: stickyWidth, y: rect.minY, width: max(0, viewportWidth - stickyWidth), height: rect.height))
     let codeTextRect = CGRect(
       x: codeStartX - horizontalOffset,
-      y: centeredTextY(in: rect, font: codeFont),
+      y: style.wordWrap ? rect.minY + style.textVerticalInset : centeredTextY(in: rect, font: codeFont),
       width: contentWidth,
-      height: codeFont.lineHeight
+      height: style.wordWrap ? rect.height - style.textVerticalInset * 2 : codeFont.lineHeight
     )
-    drawWordDiffRanges(row, rowRect: rect, context: context, horizontalOffset: horizontalOffset)
+    if !style.wordWrap { drawWordDiffRanges(row, rowRect: rect, context: context, horizontalOffset: horizontalOffset) }
     if let tokens = tokensByRowId[row.id], !tokens.isEmpty {
       drawTokenText(
         rowId: row.id,
@@ -2068,7 +2089,15 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       .foregroundColor: color,
       .ligature: 0,
     ]
-    (text as NSString).draw(in: rect, withAttributes: attributes)
+    if style.wordWrap {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byCharWrapping
+      var wrappedAttributes = attributes
+      wrappedAttributes[.paragraphStyle] = paragraph
+      (text as NSString).draw(in: rect, withAttributes: wrappedAttributes)
+    } else {
+      (text as NSString).draw(in: rect, withAttributes: attributes)
+    }
   }
 
   private func drawMultilineText(
@@ -2210,7 +2239,13 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       fallbackColor: fallbackColor,
       font: font
     )
-    attributedText.draw(in: rect)
+    if style.wordWrap {
+      let wrapped = NSMutableAttributedString(attributedString: attributedText)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byCharWrapping
+      wrapped.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: wrapped.length))
+      wrapped.draw(in: rect)
+    } else { attributedText.draw(in: rect) }
   }
 
   private func tokenAttributedString(

@@ -1040,6 +1040,7 @@ describe("WsTransport", () => {
   it("does not retry stream subscriptions after application-level failures", async () => {
     const warnSpy = vi.fn();
     const transport = createTransport("ws://localhost:3020", undefined, { logWarning: warnSpy });
+    const errorSpy = vi.fn();
     let attempts = 0;
 
     const unsubscribe = transport.subscribe(
@@ -1049,7 +1050,7 @@ describe("WsTransport", () => {
           return Stream.fail(new Error("Git command failed in GitCore.statusDetails"));
         }),
       vi.fn(),
-      { retryDelay: 10 },
+      { retryDelay: 10, onError: errorSpy },
     );
 
     await waitFor(() => {
@@ -1065,6 +1066,7 @@ describe("WsTransport", () => {
     await Effect.runPromise(Effect.sleep(Duration.millis(50)));
 
     expect(attempts).toBe(1);
+    expect(errorSpy).toHaveBeenCalledExactlyOnceWith("Git command failed in GitCore.statusDetails");
     expect(warnSpy).toHaveBeenCalledWith("WebSocket RPC subscription failed", {
       error: "Git command failed in GitCore.statusDetails",
     });

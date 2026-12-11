@@ -1,9 +1,11 @@
 import Stack from "expo-router/stack";
 import { StyleSheet } from "react-native";
 import { useResolveClassNames } from "uniwind";
+import { useThemeColor } from "../../../../lib/useThemeColor";
 
 export default function ThreadLayout() {
   const sheetStyle = StyleSheet.flatten(useResolveClassNames("bg-sheet"));
+  const foreground = useThemeColor("--color-foreground");
   const headerBg = {
     backgroundColor: (sheetStyle as { backgroundColor?: string })?.backgroundColor,
   };
@@ -18,6 +20,48 @@ export default function ThreadLayout() {
           headerTransparent: true,
           headerShadowVisible: false,
           headerTitle: "",
+        }}
+      />
+      <Stack.Screen
+        name="message"
+        options={{
+          contentStyle: sheetStyle,
+          presentation: "card",
+          headerShown: true,
+          headerTitle: "Side conversation",
+          headerTintColor: foreground,
+          headerStyle: headerBg,
+          headerBackButtonDisplayMode: "minimal",
+        }}
+      />
+      <Stack.Screen
+        name="actions"
+        options={{
+          contentStyle: sheetStyle,
+          presentation: "formSheet",
+          sheetAllowedDetents: [0.85, 0.95],
+          sheetGrabberVisible: true,
+          headerShown: true,
+          headerTitle: "Conversation",
+          headerTintColor: foreground,
+          headerTitleStyle: { color: foreground },
+          headerStyle: headerBg,
+          headerShadowVisible: false,
+        }}
+      />
+      <Stack.Screen
+        name="usage"
+        options={{
+          contentStyle: sheetStyle,
+          presentation: "formSheet",
+          sheetAllowedDetents: [0.75, 0.95],
+          sheetGrabberVisible: true,
+          headerShown: true,
+          headerTitle: "Plan usage",
+          headerTintColor: foreground,
+          headerTitleStyle: { color: foreground, fontFamily: "DMSans_700Bold" },
+          headerShadowVisible: false,
+          headerStyle: headerBg,
         }}
       />
       <Stack.Screen

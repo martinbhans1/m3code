@@ -44,6 +44,7 @@ export interface WsTransportOptions {
 }
 
 interface SubscribeOptions {
+  readonly onError?: (message: string) => void;
   readonly retryDelay?: Duration.Input;
   readonly onResubscribe?: () => void;
   readonly tag?: string;
@@ -218,6 +219,11 @@ export class WsTransport {
           const formattedError = formatErrorMessage(error);
           if (!isInterruptError(error) && !isTransportConnectionErrorMessage(formattedError)) {
             this.logWarning("WebSocket RPC subscription failed", { error: formattedError });
+            try {
+              options?.onError?.(formattedError);
+            } catch {
+              // A consumer error handler must not cause an unhandled rejection.
+            }
             return;
           }
 

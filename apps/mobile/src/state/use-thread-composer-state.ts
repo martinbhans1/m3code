@@ -1,3 +1,4 @@
+import { restoreMessageQueue, moveQueueItem } from "../lib/messageQueue";
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -53,6 +54,54 @@ const queuedMessagesByThreadKeyAtom = Atom.make<Record<string, ReadonlyArray<Que
   {},
 ).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-composer:queued-messages"));
 
+let queueLoaded = false;
+let queueWrites: Promise<unknown> = Promise.resolve();
+function setQueuedMessages(next: Record<string, ReadonlyArray<QueuedThreadMessage>>) {
+  appAtomRegistry.set(queuedMessagesByThreadKeyAtom, next);
+  const dispatching = appAtomRegistry.get(dispatchingQueuedMessageIdAtom);
+  const document = JSON.stringify({
+    version: 1,
+    queues: Object.fromEntries(
+      Object.entries(next).map(([key, messages]) => [
+        key,
+        messages.map((m) => ({
+          ...m,
+          error:
+            m.error ||
+            (m.messageId === dispatching
+              ? "Interrupted before sending was confirmed. Retry to check its status."
+              : null),
+        })),
+      ]),
+    ),
+  });
+  queueWrites = queueWrites
+    .then(async () => {
+      const { File, Paths } = await import("expo-file-system");
+      const { writeAsStringAsync } = await import("expo-file-system/legacy");
+      await writeAsStringAsync(new File(Paths.document, "message-queue.json").uri, document);
+    })
+    .catch((error) => console.warn("Could not save message queue", error));
+}
+function ensureQueueLoaded() {
+  if (queueLoaded) return;
+  queueLoaded = true;
+  void (async () => {
+    try {
+      const { File, Paths } = await import("expo-file-system");
+      const file = new File(Paths.document, "message-queue.json");
+      if (!file.exists) return;
+      const document = JSON.parse(await file.text());
+      if (document.version !== 1 || !document.queues || typeof document.queues !== "object") return;
+      const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
+      const restored = restoreMessageQueue(document);
+      setQueuedMessages({ ...restored, ...current });
+    } catch (error) {
+      console.warn("Could not restore message queue", error);
+    }
+  })();
+}
+
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -93,20 +142,22 @@ function finishDispatchingQueuedMessage(queuedMessageId: MessageId): void {
   appAtomRegistry.set(dispatchingQueuedMessageIdAtom, current === queuedMessageId ? null : current);
 }
 
-function enqueueQueuedMessage(message: QueuedThreadMessage): void {
+export function enqueueQueuedMessage(message: QueuedThreadMessage): void {
   const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
   const threadKey = scopedThreadKey(message.environmentId, message.threadId);
-  appAtomRegistry.set(queuedMessagesByThreadKeyAtom, {
+  setQueuedMessages({
     ...current,
     [threadKey]: [...(current[threadKey] ?? []), message],
   });
 }
 
-function removeQueuedMessage(
+export function removeQueuedMessage(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   queuedMessageId: MessageId,
+  confirmed = false,
 ): void {
+  if (!confirmed && appAtomRegistry.get(dispatchingQueuedMessageIdAtom) === queuedMessageId) return;
   const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
   const threadKey = scopedThreadKey(environmentId, threadId);
   const existing = current[threadKey];
@@ -122,7 +173,125 @@ function removeQueuedMessage(
     next[threadKey] = nextQueue;
   }
 
-  appAtomRegistry.set(queuedMessagesByThreadKeyAtom, next);
+  setQueuedMessages(next);
+}
+
+function updateQueuedMessage(message: QueuedThreadMessage, patch: Partial<QueuedThreadMessage>) {
+  const key = scopedThreadKey(message.environmentId, message.threadId);
+  const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
+  setQueuedMessages({
+    ...current,
+    [key]: (current[key] ?? []).map((m) =>
+      m.messageId === message.messageId ? { ...m, ...patch } : m,
+    ),
+  });
+}
+export function moveQueuedMessage(message: QueuedThreadMessage, direction: -1 | 1) {
+  if (appAtomRegistry.get(dispatchingQueuedMessageIdAtom) === message.messageId) return;
+  const key = scopedThreadKey(message.environmentId, message.threadId);
+  const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
+  const items = current[key] ?? [];
+  const next = moveQueueItem(
+    items,
+    message.messageId,
+    direction,
+    appAtomRegistry.get(dispatchingQueuedMessageIdAtom),
+  );
+  if (items !== next) setQueuedMessages({ ...current, [key]: next });
+}
+export function queueThreadPrompt(
+  input: Omit<QueuedThreadMessage, "messageId" | "commandId" | "createdAt" | "attachments">,
+) {
+  const metadata = makeQueuedMessageMetadata();
+  enqueueQueuedMessage({
+    ...input,
+    messageId: MessageId.make(metadata.messageId),
+    commandId: CommandId.make(metadata.commandId),
+    createdAt: metadata.createdAt,
+    attachments: [],
+  });
+}
+function useQueuedMessageSender(threads: ReadonlyArray<EnvironmentScopedThreadShell>) {
+  return useCallback(
+    async (queuedMessage: QueuedThreadMessage) => {
+      // Take the lock before awaiting; multiple mounted routes can observe the same queue.
+      if (appAtomRegistry.get(dispatchingQueuedMessageIdAtom) !== null) return;
+      const queue = appAtomRegistry.get(queuedMessagesByThreadKeyAtom)[
+        scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId)
+      ];
+      if (!queue?.some((m) => m.messageId === queuedMessage.messageId)) return;
+      const client = getEnvironmentClient(queuedMessage.environmentId);
+      const thread = threads.find(
+        (t) => t.environmentId === queuedMessage.environmentId && t.id === queuedMessage.threadId,
+      );
+      if (!client || !thread) return;
+      beginDispatchingQueuedMessage(queuedMessage.messageId);
+      updateQueuedMessage(queuedMessage, { error: null });
+      try {
+        await client.orchestration.dispatchCommand({
+          type: "thread.turn.start",
+          commandId: queuedMessage.commandId,
+          threadId: queuedMessage.threadId,
+          message: {
+            messageId: queuedMessage.messageId,
+            role: "user",
+            text: queuedMessage.text,
+            attachments: queuedMessage.attachments,
+            ...(queuedMessage.replyToMessageId
+              ? { replyToMessageId: queuedMessage.replyToMessageId }
+              : {}),
+          },
+          ...(queuedMessage.sourceProposedPlan
+            ? { sourceProposedPlan: queuedMessage.sourceProposedPlan }
+            : {}),
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: queuedMessage.interactionMode ?? thread.interactionMode,
+          createdAt: queuedMessage.createdAt,
+        });
+        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
+        if (queuedMessage.followupUpdate)
+          await client.orchestration.dispatchCommand(queuedMessage.followupUpdate);
+        removeQueuedMessage(
+          queuedMessage.environmentId,
+          queuedMessage.threadId,
+          queuedMessage.messageId,
+          true,
+        );
+      } catch (error) {
+        if (isTransportConnectionError(error)) {
+          queuedMessageRetryNotBefore.set(
+            queuedMessage.messageId,
+            Date.now() + QUEUED_MESSAGE_RETRY_DELAY_MS,
+          );
+          return;
+        }
+        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
+        updateQueuedMessage(queuedMessage, {
+          error: error instanceof Error ? error.message : "Could not send. Your message is saved.",
+        });
+      } finally {
+        finishDispatchingQueuedMessage(queuedMessage.messageId);
+      }
+    },
+    [threads],
+  );
+}
+export function ThreadQueueDrainer() {
+  const { threads } = useRemoteCatalog();
+  const { connectedEnvironments } = useRemoteConnectionStatus();
+  const dispatchingQueuedMessageId = useAtomValue(dispatchingQueuedMessageIdAtom);
+  const queuedMessagesByThreadKey = useAtomValue(queuedMessagesByThreadKeyAtom);
+  const sendQueuedMessage = useQueuedMessageSender(threads);
+  useEffect(ensureQueueLoaded, []);
+  useQueueDrain({
+    threads,
+    environments: connectedEnvironments,
+    dispatchingQueuedMessageId,
+    queuedMessagesByThreadKey,
+    sendQueuedMessage,
+  });
+  return null;
 }
 
 function useQueueDrain(input: {
@@ -150,7 +319,7 @@ function useQueueDrain(input: {
 
     for (const [threadKey, queuedMessages] of Object.entries(queuedMessagesByThreadKey)) {
       const nextQueuedMessage = queuedMessages[0];
-      if (!nextQueuedMessage) {
+      if (!nextQueuedMessage || nextQueuedMessage.error) {
         continue;
       }
 
@@ -202,7 +371,6 @@ function useQueueDrain(input: {
 }
 
 export function useThreadComposerState() {
-  const { connectedEnvironments } = useRemoteConnectionStatus();
   const { threads } = useRemoteCatalog();
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThread = useSelectedThreadDetail();
@@ -268,71 +436,7 @@ export function useThreadComposerState() {
     !!selectedThread &&
     (selectedThread.session?.status === "running" || selectedThread.session?.status === "starting");
 
-  const sendQueuedMessage = useCallback(
-    async (queuedMessage: QueuedThreadMessage) => {
-      const client = getEnvironmentClient(queuedMessage.environmentId);
-      const thread = threads.find(
-        (candidate) =>
-          candidate.environmentId === queuedMessage.environmentId &&
-          candidate.id === queuedMessage.threadId,
-      );
-      if (!client || !thread) {
-        return;
-      }
-
-      beginDispatchingQueuedMessage(queuedMessage.messageId);
-      try {
-        await client.orchestration.dispatchCommand({
-          type: "thread.turn.start",
-          commandId: queuedMessage.commandId,
-          threadId: queuedMessage.threadId,
-          message: {
-            messageId: queuedMessage.messageId,
-            role: "user",
-            text: queuedMessage.text,
-            attachments: queuedMessage.attachments,
-          },
-          // A model, account or option change is only stored on the thread;
-          // the server applies it to the live session only when the turn
-          // itself carries the selection, so always send the current one.
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-          createdAt: queuedMessage.createdAt,
-        });
-
-        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
-        removeQueuedMessage(
-          queuedMessage.environmentId,
-          queuedMessage.threadId,
-          queuedMessage.messageId,
-        );
-      } catch (error) {
-        // Losing the connection mid-send is not a failed message: the server
-        // may already have it. Keep it queued and send it again; the server
-        // treats the repeat as the same message.
-        if (isTransportConnectionError(error)) {
-          queuedMessageRetryNotBefore.set(
-            queuedMessage.messageId,
-            Date.now() + QUEUED_MESSAGE_RETRY_DELAY_MS,
-          );
-          return;
-        }
-        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
-        removeQueuedMessage(
-          queuedMessage.environmentId,
-          queuedMessage.threadId,
-          queuedMessage.messageId,
-        );
-        setPendingConnectionError(
-          error instanceof Error ? error.message : "Failed to send message.",
-        );
-      } finally {
-        finishDispatchingQueuedMessage(queuedMessage.messageId);
-      }
-    },
-    [threads],
-  );
+  const sendQueuedMessage = useQueuedMessageSender(threads);
 
   // A queued message the conversation already shows was delivered, whatever
   // the send call reported. Clear it so it cannot linger as pending.
@@ -342,24 +446,17 @@ export function useThreadComposerState() {
     }
     const deliveredIds = new Set<string>(selectedThread.messages.map((message) => message.id));
     for (const queuedMessage of selectedThreadQueuedMessages) {
-      if (deliveredIds.has(queuedMessage.messageId)) {
+      if (deliveredIds.has(queuedMessage.messageId) && !queuedMessage.followupUpdate) {
         queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
         removeQueuedMessage(
           queuedMessage.environmentId,
           queuedMessage.threadId,
           queuedMessage.messageId,
+          true,
         );
       }
     }
   }, [selectedThread, selectedThreadQueuedMessages]);
-
-  useQueueDrain({
-    dispatchingQueuedMessageId,
-    queuedMessagesByThreadKey,
-    threads,
-    environments: connectedEnvironments,
-    sendQueuedMessage,
-  });
 
   const enqueueDraft = useCallback((): QueuedThreadMessage | null => {
     if (!selectedThreadShell) {
@@ -501,6 +598,9 @@ export function useThreadComposerState() {
   );
 
   return {
+    selectedThreadQueuedMessages,
+    dispatchingQueuedMessageId,
+    sendQueuedMessage,
     selectedThreadFeed,
     selectedThreadQueueCount,
     activeWorkStartedAt,

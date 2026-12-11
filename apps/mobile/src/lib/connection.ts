@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import {
   bootstrapRemoteBearerSession,
+  bootstrapRemotePasswordSession,
+  isRemoteCredentialRejected,
   exchangeRemoteDpopAccessToken,
   ManagedRelayDpopSigner,
   remoteEndpointUrl,
@@ -8,14 +10,15 @@ import {
 } from "@t3tools/client-runtime";
 import { resolveRemotePairingTarget, stripPairingTokenFromUrl } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import { mobileAuthClientMetadata } from "./authClientMetadata";
 import { mobileRuntime } from "./runtime";
 
 export { mobileAuthClientMetadata } from "./authClientMetadata";
 
-export interface RemoteConnectionInput {
-  readonly pairingUrl: string;
-}
+export type RemoteConnectionInput =
+  | { readonly pairingUrl: string; readonly password?: never; readonly host?: never }
+  | { readonly host: string; readonly password: string; readonly pairingUrl?: never };
 
 export interface SavedRemoteConnection {
   readonly environmentId: EnvironmentId;
@@ -69,9 +72,40 @@ export function toStableSavedRemoteConnection(
 export async function bootstrapRemoteConnection(
   input: RemoteConnectionInput,
 ): Promise<SavedRemoteConnection> {
-  const target = resolveRemotePairingTarget({
-    pairingUrl: input.pairingUrl,
-  });
+  if (input.password !== undefined) {
+    const url = new URL(input.host.includes("://") ? input.host : `https://${input.host}`);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      throw new Error("Enter a valid server address.");
+    }
+    const httpBaseUrl = `${url.origin}/`;
+    const wsBaseUrl = httpBaseUrl.replace(/^http/, "ws");
+    const { descriptor, session } = await mobileRuntime.runPromise(
+      Effect.gen(function* () {
+        const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl });
+        const session = yield* bootstrapRemotePasswordSession({
+          httpBaseUrl,
+          password: input.password,
+        });
+        return { descriptor, session };
+      }).pipe(
+        Effect.catchIf(isRemoteCredentialRejected, () =>
+          Effect.fail(new Error("Incorrect password. Try again.")),
+        ),
+      ),
+    );
+    return {
+      environmentId: descriptor.environmentId,
+      environmentLabel: descriptor.label,
+      pairingUrl: httpBaseUrl,
+      displayUrl: httpBaseUrl,
+      httpBaseUrl,
+      wsBaseUrl,
+      bearerToken: session.sessionToken,
+      accessExpiresAt: DateTime.toDate(session.expiresAt).getTime(),
+      authenticationMethod: "bearer",
+    };
+  }
+  const target = resolveRemotePairingTarget({ pairingUrl: input.pairingUrl });
 
   const { descriptor, bootstrap } = await mobileRuntime.runPromise(
     Effect.gen(function* () {

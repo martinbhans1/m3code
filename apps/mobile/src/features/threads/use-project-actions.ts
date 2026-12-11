@@ -1,3 +1,9 @@
+import { clearComposerDraft, composerDraftsAtom } from "../../state/use-composer-drafts";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { pendingThreadCreations } from "../../state/use-pending-thread-creations";
+import { Alert } from "react-native";
+import { runPostCreationAction } from "../../lib/optimisticThreadCreation";
+import type { CreateTurnCommand } from "../../lib/optimisticThreadCreation";
 import { useCallback } from "react";
 
 import { EnvironmentScopedProjectShell, type VcsRef } from "@t3tools/client-runtime";
@@ -79,7 +85,7 @@ export function useProjectActions() {
   const refreshRemoteData = useRefreshRemoteData();
 
   const onCreateThreadWithOptions = useCallback(
-    async (input: {
+    (input: {
       readonly project: EnvironmentScopedProjectShell;
       /** "default" lets the computer fill in the Settings default on arrival. */
       readonly modelSelection: ModelSelection | "default";
@@ -89,6 +95,9 @@ export function useProjectActions() {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
       readonly initialMessageText: string;
+      readonly title?: string;
+      readonly sourceProposedPlan?: CreateTurnCommand["sourceProposedPlan"];
+      readonly onAccepted?: (threadId: ThreadId) => Promise<void>;
       readonly initialAttachments: ReadonlyArray<DraftComposerImageAttachment>;
     }) => {
       const client = getEnvironmentClient(input.project.environmentId);
@@ -100,7 +109,8 @@ export function useProjectActions() {
       const threadId = ThreadId.make(metadata.threadId);
       const createdAt = metadata.createdAt;
       const initialMessageText = input.initialMessageText.trim();
-      const nextTitle = deriveThreadTitleFromPrompt(input.initialMessageText);
+      const nextTitle =
+        input.title?.trim() || deriveThreadTitleFromPrompt(input.initialMessageText);
 
       if (initialMessageText.length === 0) {
         return null;
@@ -111,7 +121,7 @@ export function useProjectActions() {
 
       const isWorktree = input.envMode === "worktree";
 
-      await client.orchestration.dispatchCommand({
+      const command: CreateTurnCommand = {
         type: "thread.turn.start",
         commandId: CommandId.make(metadata.commandId),
         threadId,
@@ -123,6 +133,7 @@ export function useProjectActions() {
         },
         modelSelection: input.modelSelection,
         titleSeed: nextTitle,
+        ...(input.sourceProposedPlan ? { sourceProposedPlan: input.sourceProposedPlan } : {}),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         bootstrap: {
@@ -148,17 +159,38 @@ export function useProjectActions() {
             : {}),
         },
         createdAt,
-      });
-
-      // Not awaited: the config stream keeps the phone current, and waiting
-      // on a full config round trip here only delayed opening the new chat.
-      void refreshRemoteData([input.project.environmentId]);
-      return {
-        environmentId: input.project.environmentId,
-        threadId,
       };
+
+      return pendingThreadCreations.begin(input.project.environmentId, command, async () => {
+        const liveClient = getEnvironmentClient(input.project.environmentId);
+        if (!liveClient) throw new Error("Desktop disconnected. Reconnect and retry.");
+        const result = await liveClient.orchestration.dispatchCommand(command);
+        const draftKey = `new-task:${input.project.environmentId}:${input.project.id}`;
+        const draft = appAtomRegistry.get(composerDraftsAtom)[draftKey];
+        if (
+          draft?.text.trim() === initialMessageText &&
+          draft.attachments.length === input.initialAttachments.length &&
+          draft.attachments.every((a, i) => a.id === input.initialAttachments[i]?.id)
+        )
+          clearComposerDraft(draftKey);
+        if (input.onAccepted)
+          runPostCreationAction(
+            () => input.onAccepted!(threadId),
+            (error, retry) => {
+              Alert.alert(
+                "Conversation started",
+                `Could not save the follow-up links. ${error instanceof Error ? error.message : "Try again."}`,
+                [
+                  { text: "Later", style: "cancel" },
+                  { text: "Retry linking", onPress: retry },
+                ],
+              );
+            },
+          );
+        return result;
+      });
     },
-    [refreshRemoteData],
+    [],
   );
 
   const onCreateThread = useCallback(

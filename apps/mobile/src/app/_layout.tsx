@@ -1,3 +1,9 @@
+import { ThreadQueueDrainer } from "../state/use-thread-composer-state";
+import { useEffect } from "react";
+import { Appearance } from "react-native";
+import { Uniwind } from "uniwind";
+import { useNavigationPreferences } from "../state/use-navigation-preferences";
+import { BACK_GESTURE_EDGE_WIDTH } from "../lib/edgeBackGesture";
 import "../../global.css";
 import {
   DMSans_400Regular,
@@ -115,6 +121,10 @@ function AppNavigatorContent() {
             animation: "slide_from_right",
             contentStyle: { backgroundColor: "transparent" },
             gestureEnabled: true,
+            fullScreenGestureEnabled: true,
+            gestureResponseDistance: { end: BACK_GESTURE_EDGE_WIDTH },
+            animationMatchesGesture: true,
+            animationDuration: 180,
             headerShown: false,
           }}
         />
@@ -124,6 +134,13 @@ function AppNavigatorContent() {
 }
 
 export default function RootLayout() {
+  const preferences = useNavigationPreferences();
+  useEffect(() => {
+    Appearance.setColorScheme(
+      preferences.appearance === "system" ? "unspecified" : preferences.appearance,
+    );
+    Uniwind.setTheme(preferences.appearance);
+  }, [preferences.appearance]);
   const [fontsLoaded] = useFonts({
     DMSans_400Regular,
     DMSans_500Medium,
@@ -137,6 +154,7 @@ export default function RootLayout() {
         <GestureHandlerRootView style={{ flex: 1 }}>
           <KeyboardProvider statusBarTranslucent>
             <SafeAreaProvider>
+              <ThreadQueueDrainer />
               {fontsLoaded ? (
                 <AppNavigator />
               ) : (

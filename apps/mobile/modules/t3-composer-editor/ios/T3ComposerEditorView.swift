@@ -305,6 +305,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
     textView.alwaysBounceVertical = false
     textView.showsVerticalScrollIndicator = true
     textView.adjustsFontForContentSizeCategory = true
+    // Keep system completions from inserting ghost text into the controlled composer.
+    if #available(iOS 17.0, *) {
+      textView.inlinePredictionType = .no
+    }
     textView.onPasteImages = { [weak self] urls in
       self?.onComposerPasteImages(["uris": urls])
     }

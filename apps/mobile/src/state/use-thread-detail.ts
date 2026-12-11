@@ -1,3 +1,5 @@
+import { reconcileCreatedThread } from "../lib/optimisticThreadCreation";
+import { pendingThreadCreations, usePendingThreadCreations } from "./use-pending-thread-creations";
 import { useAtomValue } from "@effect/atom-react";
 import {
   EMPTY_THREAD_DETAIL_ATOM,
@@ -59,24 +61,64 @@ const threadDetailManager = createThreadDetailManager({
 export function useThreadDetail(target: ThreadDetailTarget): ThreadDetailState {
   const { environmentId, threadId } = target;
   const targetKey = getThreadDetailTargetKey(target);
+  const pending = usePendingThreadCreations().find((entry) => entry.key === targetKey);
 
   useEffect(
-    () => threadDetailManager.watch({ environmentId, threadId }),
-    [environmentId, threadId],
+    () =>
+      pending?.status === "sending"
+        ? undefined
+        : threadDetailManager.watch({ environmentId, threadId }),
+    [environmentId, threadId, pending?.status],
   );
 
   const state = useAtomValue(
     targetKey !== null ? threadDetailStateAtom(targetKey) : EMPTY_THREAD_DETAIL_ATOM,
   );
-  return targetKey === null ? EMPTY_THREAD_DETAIL_STATE : state;
+  useEffect(() => {
+    if (
+      pending?.status === "accepted" &&
+      state.data?.messages.some((m) => m.id === pending.command.message.messageId)
+    ) {
+      pendingThreadCreations.complete(pending.key);
+    }
+  }, [pending, state.data]);
+  return useMemo(
+    () =>
+      pending?.thread
+        ? {
+            data: reconcileCreatedThread(pending.thread, state.data),
+            error: null,
+            isPending: pending.status === "sending",
+            isDeleted: false,
+          }
+        : targetKey === null
+          ? EMPTY_THREAD_DETAIL_STATE
+          : state,
+    [pending, state, targetKey],
+  );
 }
 
-export function useSelectedThreadDetail() {
+export function useSelectedThreadDetailState() {
   const { selectedThread } = useThreadSelection();
   const state = useThreadDetail({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
   });
 
+  return state;
+}
+
+export function useSelectedThreadDetail() {
+  const state = useSelectedThreadDetailState();
   return useMemo(() => state.data, [state.data]);
+}
+
+export function retryThreadDetail(target: ThreadDetailTarget): void {
+  threadDetailManager.retry(target);
+}
+
+// Fetch only the conversation the user is touching, using the existing bounded
+// five-minute detail cache. Releasing a cancelled tap leaves no active watcher.
+export function prefetchThreadDetail(target: ThreadDetailTarget): () => void {
+  return threadDetailManager.retain(target);
 }

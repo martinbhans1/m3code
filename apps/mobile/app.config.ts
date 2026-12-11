@@ -80,6 +80,7 @@ const config: ExpoConfig = {
     icon: variant.iosIcon,
     supportsTablet: true,
     bundleIdentifier: variant.iosBundleIdentifier,
+    ...(process.env.MOBILE_BUILD_NUMBER ? { buildNumber: process.env.MOBILE_BUILD_NUMBER } : {}),
     infoPlist: {
       NSAppTransportSecurity: {
         NSAllowsArbitraryLoads: true,
@@ -134,6 +135,11 @@ const config: ExpoConfig = {
       {
         ios: {
           deploymentTarget: "18.0",
+          // Clerk's AppCheckCore dependency imports these pods from Swift.
+          extraPods: [
+            { name: "GoogleUtilities", modular_headers: true },
+            { name: "RecaptchaInterop", modular_headers: true },
+          ],
         },
       },
     ],
@@ -157,6 +163,15 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    build: {
+      revision: process.env.MOBILE_BUILD_REVISION ?? process.env.EAS_BUILD_GIT_COMMIT_HASH ?? null,
+      builtAt: process.env.MOBILE_BUILD_TIME ?? null,
+      distribution: process.env.MOBILE_DISTRIBUTION ?? null,
+    },
+    connection: {
+      defaultHost:
+        repoEnv.T3CODE_MOBILE_DEFAULT_HOST ?? "https://desktop-gopkobh.tail0343db.ts.net",
+    },
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },

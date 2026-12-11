@@ -1,14 +1,11 @@
+import { usePendingThreadCreations } from "./use-pending-thread-creations";
+import { optimisticShell } from "../lib/optimisticThreadCreation";
+import { projectRemoteCatalog } from "./remote-catalog-projection";
 import { useMemo } from "react";
 import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 
-import {
-  EnvironmentConnectionState,
-  EnvironmentScopedProjectShell,
-  EnvironmentScopedThreadShell,
-  scopeProjectShell,
-  scopeThreadShell,
-} from "@t3tools/client-runtime";
+import { EnvironmentConnectionState } from "@t3tools/client-runtime";
 
 import { ConnectedEnvironmentSummary } from "./remote-runtime-types";
 import type { SavedRemoteConnection } from "../lib/connection";
@@ -17,28 +14,6 @@ import {
   useRemoteConnectionStatus,
   useRemoteEnvironmentState,
 } from "./use-remote-environment-registry";
-
-const projectsSortOrder = Order.mapInput(
-  Order.Struct({
-    title: Order.String,
-    environmentId: Order.String,
-  }),
-  (project: EnvironmentScopedProjectShell) => ({
-    title: project.title,
-    environmentId: project.environmentId,
-  }),
-);
-
-const threadsSortOrder = Order.mapInput(
-  Order.Struct({
-    activityAt: Order.flip(Order.String),
-    environmentId: Order.String,
-  }),
-  (thread: EnvironmentScopedThreadShell) => ({
-    activityAt: thread.updatedAt ?? thread.createdAt,
-    environmentId: thread.environmentId,
-  }),
-);
 
 function deriveOverallConnectionState(
   environments: ReadonlyArray<ConnectedEnvironmentSummary>,
@@ -95,27 +70,25 @@ export function useRemoteCatalog() {
   const shellSnapshotStates = useShellSnapshotStates(catalogEnvironmentIds);
   const cachedShellSnapshotMetadata = useCachedShellSnapshotMetadata();
 
-  const projects = useMemo(() => {
-    const scopedProjects: EnvironmentScopedProjectShell[] = [];
-    for (const connection of Object.values(savedConnectionsById)) {
-      const projects = shellSnapshotStates[connection.environmentId]?.data?.projects ?? [];
-      for (const project of projects) {
-        scopedProjects.push(scopeProjectShell(connection.environmentId, project));
-      }
-    }
-    return Arr.sort(scopedProjects, projectsSortOrder);
-  }, [savedConnectionsById, shellSnapshotStates]);
-
-  const threads = useMemo(() => {
-    const scopedThreads: EnvironmentScopedThreadShell[] = [];
-    for (const connection of Object.values(savedConnectionsById)) {
-      const threads = shellSnapshotStates[connection.environmentId]?.data?.threads ?? [];
-      for (const thread of threads) {
-        scopedThreads.push(scopeThreadShell(connection.environmentId, thread));
-      }
-    }
-    return Arr.sort(scopedThreads, threadsSortOrder);
-  }, [savedConnectionsById, shellSnapshotStates]);
+  const pendingCreations = usePendingThreadCreations();
+  const projection = projectRemoteCatalog(catalogEnvironmentIds, shellSnapshotStates);
+  const { projects, projectsByKey, hasRemoteActivity } = projection;
+  const { threads, threadsByKey } = useMemo(() => {
+    const additions = pendingCreations
+      .filter(
+        (entry) =>
+          savedConnectionsById[entry.environmentId] && !projection.threadsByKey.has(entry.key),
+      )
+      .flatMap((entry) =>
+        entry.thread ? [optimisticShell(entry.environmentId, entry.thread)] : [],
+      );
+    if (!additions.length) return projection;
+    const threads = [...additions, ...projection.threads];
+    return {
+      threads,
+      threadsByKey: new Map(threads.map((t) => [`${t.environmentId}:${t.id}`, t])),
+    };
+  }, [pendingCreations, projection, savedConnectionsById]);
 
   const serverConfigByEnvironmentId = useMemo(
     () =>
@@ -131,14 +104,6 @@ export function useRemoteCatalog() {
   const overallConnectionState = useMemo(
     () => deriveOverallConnectionState(connectedEnvironments),
     [connectedEnvironments],
-  );
-
-  const hasRemoteActivity = useMemo(
-    () =>
-      threads.some(
-        (thread) => thread.session?.status === "running" || thread.session?.status === "starting",
-      ),
-    [threads],
   );
 
   const state = useMemo<RemoteCatalogState>(() => {
@@ -194,6 +159,8 @@ export function useRemoteCatalog() {
   return {
     projects,
     threads,
+    threadsByKey,
+    projectsByKey,
     serverConfigByEnvironmentId,
     connectionState: state.connectionState,
     connectionError: state.connectionError,

@@ -296,6 +296,8 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
       (item) => applyStreamItem(targetKey, item, target.threadId),
       {
         onResubscribe: () => markPending(targetKey),
+        onError: (error) =>
+          setState(targetKey, { ...getSnapshot(target), error, isPending: false }),
       },
     );
   }
@@ -305,6 +307,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadIdType },
   ): () => void {
     let currentIdentity: string | null = null;
+    let currentClient: ThreadDetailClient | null = null;
     let currentUnsub = NOOP;
 
     const sync = () => {
@@ -318,17 +321,19 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
           currentUnsub();
           currentUnsub = NOOP;
           currentIdentity = null;
+          currentClient = null;
         }
         markPending(targetKey);
         return;
       }
 
-      if (currentIdentity === identity) {
+      if (currentIdentity === identity && currentClient === client) {
         return;
       }
 
       currentUnsub();
       currentIdentity = identity;
+      currentClient = client;
       currentUnsub = subscribeStream(targetKey, target, client);
     };
 
@@ -434,6 +439,20 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     }
   }
 
+  function retry(target: ThreadDetailTarget): void {
+    const key = getThreadDetailTargetKey(target);
+    const entry = key === null ? undefined : entries.get(key);
+    if (!entry || key === null) return;
+    entry.teardown();
+    if (config.subscribeClientChanges) {
+      entry.teardown = createDynamicSubscription(key, entry.target);
+    } else {
+      const client = config.getClient(entry.target.environmentId);
+      markPending(key);
+      entry.teardown = client ? subscribeStream(key, entry.target, client) : NOOP;
+    }
+  }
+
   function reset(): void {
     invalidate();
   }
@@ -442,6 +461,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     watch,
     retain,
     getSnapshot,
+    retry,
     invalidate,
     reset,
   };

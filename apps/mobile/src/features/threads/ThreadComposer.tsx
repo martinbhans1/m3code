@@ -1,3 +1,4 @@
+import { useNavigationPreferences } from "../../state/use-navigation-preferences";
 import { isLiquidGlassSupported, LiquidGlassView } from "@callstack/liquid-glass";
 import type {
   EnvironmentId,
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Image, Pressable, useColorScheme, View, type ViewStyle } from "react-native";
+import { Alert, Image, Pressable, useColorScheme, View, type ViewStyle } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useThemeColor } from "../../lib/useThemeColor";
 
@@ -36,6 +37,7 @@ import { ControlPill, ControlPillMenu } from "../../components/ControlPill";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import {
+  applyModelPreferences,
   buildModelOptions,
   modelOptionAccountBadge,
   groupByProvider,
@@ -47,11 +49,15 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
-  getModelSelectionBooleanOptionValue,
-  getModelSelectionStringOptionValue,
-} from "@t3tools/shared/model";
+  modelOptionDescriptors,
+  modelConfigurationActions,
+  modelConfigurationLabel,
+  modelOptionAction,
+  setModelOption,
+  switchModelSelection,
+  modelChangeDisabledReason,
+} from "../../lib/modelConfiguration";
 import { useComposerPathSearch } from "../../state/use-composer-path-search";
-import { CLAUDE_AGENT_EFFORT_OPTIONS } from "./claudeEffortOptions";
 import { ComposerCommandPopover, type ComposerCommandItem } from "./ComposerCommandPopover";
 
 /**
@@ -75,6 +81,8 @@ export interface ThreadComposerProps {
   readonly selectedThread: OrchestrationThread;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
+  readonly queueHasErrors: boolean;
+  readonly onOpenQueue: () => void;
   readonly activeThreadBusy: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
@@ -87,6 +95,7 @@ export interface ThreadComposerProps {
   readonly onSendMessage: () => void;
   /** Send into the running turn now rather than queueing behind it. */
   readonly onSteerMessage: () => void;
+  readonly sendBlocked?: boolean;
   readonly onUpdateModelSelection: (modelSelection: ModelSelection) => Promise<void>;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => Promise<void>;
   readonly onUpdateInteractionMode: (interactionMode: ProviderInteractionMode) => Promise<void>;
@@ -132,22 +141,6 @@ function ComposerSurface(props: {
   );
 }
 
-function withModelSelectionOption(
-  selection: ModelSelection,
-  id: string,
-  value: string | boolean | undefined,
-): ModelSelection {
-  const options = (selection.options ?? []).filter((option) => option.id !== id);
-  return {
-    ...selection,
-    options: value === undefined ? options : [...options, { id, value }],
-  };
-}
-
-function formatTitleCase(value: string): string {
-  return value.length === 0 ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
-
 export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposerProps) {
   const isDarkMode = useColorScheme() === "dark";
   const foregroundColor = useThemeColor("--color-foreground");
@@ -159,8 +152,26 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
 
   const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
   const hasContent = props.draftMessage.trim().length > 0 || props.draftAttachments.length > 0;
-  const isExpanded = isFocused;
-  const canSend = props.connectionState === "ready" && hasContent;
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isSavingConfiguration, setIsSavingConfiguration] = useState(false);
+  const savingConfigurationRef = useRef(false);
+  const isExpanded = isFocused || isMenuOpen || isSavingConfiguration;
+  useEffect(() => onExpandedChange?.(isExpanded), [isExpanded, onExpandedChange]);
+  const handleMenuOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) setIsMenuOpen(true);
+      else {
+        setTimeout(() => {
+          inputRef.current?.focus();
+          setIsMenuOpen(false);
+        }, 100);
+      }
+    },
+    [inputRef],
+  );
+  const canSend =
+    !props.sendBlocked && props.connectionState === "ready" && hasContent && !isSavingConfiguration;
+  const modelPreferences = useNavigationPreferences();
 
   const onPressImage = useCallback(
     (uri: string) => {
@@ -179,12 +190,10 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
 
   const handleFocus = useCallback(() => {
     setIsFocused(true);
-    onExpandedChange?.(true);
   }, [onExpandedChange]);
 
   const handleBlur = useCallback(() => {
     setIsFocused(false);
-    onExpandedChange?.(false);
   }, [onExpandedChange]);
   const showStopAction =
     props.selectedThread.session?.status === "running" ||
@@ -196,27 +205,42 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const currentInteractionMode = props.selectedThread.interactionMode ?? "default";
   const toolbarFadeOpaque = isDarkMode ? "rgba(0,0,0,0.95)" : "rgba(255,255,255,0.95)";
   const toolbarFadeTransparent = isDarkMode ? "rgba(0,0,0,0)" : "rgba(255,255,255,0)";
-  const selectedProviderStatus = useMemo(() => {
-    if (!props.serverConfig) return null;
-    return (
-      props.serverConfig.providers.find(
-        (p) => p.instanceId === props.selectedThread.modelSelection.instanceId,
-      ) ?? null
-    );
-  }, [props.serverConfig, props.selectedThread.modelSelection.instanceId]);
-
-  // Extract current model options (effort, fastMode, contextWindow)
-  const selectedProviderDriver = selectedProviderStatus?.driver ?? null;
-  const currentEffort =
-    selectedProviderDriver === "claudeAgent"
-      ? (getModelSelectionStringOptionValue(currentModelSelection, "effort") ?? "high")
-      : "high";
-  const currentFastMode =
-    getModelSelectionBooleanOptionValue(currentModelSelection, "fastMode") ?? false;
-  const currentContextWindow =
-    selectedProviderDriver === "claudeAgent"
-      ? (getModelSelectionStringOptionValue(currentModelSelection, "contextWindow") ?? "1M")
-      : "1M";
+  const selectedProviderStatus =
+    props.serverConfig?.providers.find(
+      (provider) => provider.instanceId === currentModelSelection.instanceId,
+    ) ?? null;
+  const optionDescriptors = useMemo(
+    () => modelOptionDescriptors(props.serverConfig, currentModelSelection),
+    [props.serverConfig, currentModelSelection],
+  );
+  const disabledReason = (selection: ModelSelection) =>
+    modelChangeDisabledReason({
+      config: props.serverConfig,
+      current: currentModelSelection,
+      next: selection,
+      hasStarted: Boolean(
+        props.selectedThread.session ||
+        props.selectedThread.latestTurn ||
+        props.selectedThread.messages.length,
+      ),
+      sessionInstanceId: props.selectedThread.session?.providerInstanceId,
+    });
+  async function saveConfiguration(update: () => Promise<void>) {
+    if (savingConfigurationRef.current) return;
+    savingConfigurationRef.current = true;
+    setIsSavingConfiguration(true);
+    try {
+      await update();
+    } catch (error) {
+      Alert.alert(
+        "Could not update configuration",
+        error instanceof Error ? error.message : "Please reconnect and try again.",
+      );
+    } finally {
+      savingConfigurationRef.current = false;
+      setIsSavingConfiguration(false);
+    }
+  }
   // ── Trigger detection ────────────────────────────────────
   const [composerSelection, setComposerSelection] = useState(() => ({
     start: props.draftMessage.length,
@@ -457,25 +481,34 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   );
 
   // ── Model menu ───────────────────────────────────────────
-  const modelOptions = useMemo(
+  const allModelOptions = useMemo(
     () => buildModelOptions(props.serverConfig, currentModelSelection),
     [props.serverConfig, currentModelSelection],
   );
+  const modelOptions = useMemo(
+    () =>
+      applyModelPreferences(
+        allModelOptions,
+        modelPreferences.hiddenModels[props.environmentId],
+        modelPreferences.favoriteModels[props.environmentId],
+      ),
+    [
+      allModelOptions,
+      props.environmentId,
+      modelPreferences.hiddenModels,
+      modelPreferences.favoriteModels,
+    ],
+  );
   const providerGroups = useMemo(() => groupByProvider(modelOptions), [modelOptions]);
   const currentModelOption =
-    modelOptions.find(
+    allModelOptions.find(
       (option) =>
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
-  const configurationLabel = useMemo(() => {
-    const parts = [
-      formatTitleCase(currentEffort),
-      currentFastMode ? "Fast" : null,
-      currentContextWindow !== "1M" ? currentContextWindow : null,
-    ].filter((part): part is string => Boolean(part));
-    return parts.length > 0 ? parts.join(" · ") : "Configuration";
-  }, [currentContextWindow, currentEffort, currentFastMode]);
+  const configurationLabel = isSavingConfiguration
+    ? "Saving…"
+    : modelConfigurationLabel(optionDescriptors);
   const modelMenuActions = useMemo(
     () =>
       providerGroups.map((group) => ({
@@ -489,6 +522,10 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         subactions: group.models.map((option) => ({
           id: `model:${option.key}`,
           title: option.label,
+          subtitle: disabledReason(option.selection) ?? undefined,
+          attributes: {
+            disabled: isSavingConfiguration || disabledReason(option.selection) !== null,
+          },
           state:
             option.selection.instanceId === currentModelSelection.instanceId &&
             option.selection.model === currentModelSelection.model
@@ -496,42 +533,19 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               : undefined,
         })),
       })),
-    [providerGroups, currentModelSelection],
+    [
+      providerGroups,
+      currentModelSelection,
+      props.serverConfig,
+      props.selectedThread,
+      isSavingConfiguration,
+    ],
   );
 
   // ── Options menu ─────────────────────────────────────────
   const optionsMenuActions = useMemo(
     () => [
-      {
-        id: "options-effort",
-        title: "Effort",
-        subtitle: `${currentEffort.charAt(0).toUpperCase()}${currentEffort.slice(1)}`,
-        subactions: CLAUDE_AGENT_EFFORT_OPTIONS.map((level) => ({
-          id: `options:effort:${level}`,
-          title: `${level}${level === "high" ? " (default)" : ""}`,
-          state: currentEffort === level ? ("on" as const) : undefined,
-        })),
-      },
-      {
-        id: "options-fast-mode",
-        title: "Fast Mode",
-        subtitle: currentFastMode ? "On" : "Off",
-        subactions: ([false, true] as const).map((value) => ({
-          id: `options:fast-mode:${value ? "on" : "off"}`,
-          title: value ? "On" : "Off",
-          state: currentFastMode === value ? ("on" as const) : undefined,
-        })),
-      },
-      {
-        id: "options-context-window",
-        title: "Context Window",
-        subtitle: currentContextWindow,
-        subactions: (["200k", "1M"] as const).map((value) => ({
-          id: `options:context-window:${value}`,
-          title: `${value}${value === "1M" ? " (default)" : ""}`,
-          state: currentContextWindow === value ? ("on" as const) : undefined,
-        })),
-      },
+      ...modelConfigurationActions(optionDescriptors),
       {
         id: "options-runtime",
         title: "Runtime",
@@ -571,14 +585,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         }),
       },
     ],
-    [
-      currentEffort,
-      currentFastMode,
-      currentContextWindow,
-      currentRuntimeMode,
-      currentInteractionMode,
-    ],
-  );
+    [optionDescriptors, currentRuntimeMode, currentInteractionMode],
+  ).map((action) => ({ ...action, attributes: { disabled: isSavingConfiguration } }));
 
   // ── Menu handlers ────────────────────────────────────────
   function handleModelMenuAction(event: string) {
@@ -587,52 +595,33 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     }
     const modelKey = event.slice("model:".length);
     const option = modelOptions.find((o) => o.key === modelKey);
-    if (option) {
-      void props.onUpdateModelSelection(option.selection);
+    if (option && !disabledReason(option.selection)) {
+      void saveConfiguration(() =>
+        props.onUpdateModelSelection(
+          switchModelSelection(props.serverConfig, currentModelSelection, option.selection),
+        ),
+      );
     }
   }
 
   function handleOptionsMenuAction(event: string) {
-    if (event.startsWith("options:effort:")) {
-      const effort = event.slice("options:effort:".length);
-      const updated: ModelSelection =
-        selectedProviderDriver === "claudeAgent"
-          ? withModelSelectionOption(
-              currentModelSelection,
-              "effort",
-              effort as typeof currentEffort,
-            )
-          : currentModelSelection;
-      void props.onUpdateModelSelection(updated);
-      return;
-    }
-    if (event.startsWith("options:fast-mode:")) {
-      const fastMode = event.endsWith(":on");
-      const nextFast = fastMode || undefined;
-      if (selectedProviderDriver === "opencode") {
-        return;
-      }
-      const updated = withModelSelectionOption(currentModelSelection, "fastMode", nextFast);
-      void props.onUpdateModelSelection(updated);
-      return;
-    }
-    if (event.startsWith("options:context-window:")) {
-      const contextWindow = event.slice("options:context-window:".length);
-      const updated: ModelSelection =
-        selectedProviderDriver === "claudeAgent"
-          ? withModelSelectionOption(currentModelSelection, "contextWindow", contextWindow)
-          : currentModelSelection;
-      void props.onUpdateModelSelection(updated);
+    const option = modelOptionAction(optionDescriptors, event);
+    if (option) {
+      void saveConfiguration(() =>
+        props.onUpdateModelSelection(
+          setModelOption(currentModelSelection, optionDescriptors, option.id, option.value),
+        ),
+      );
       return;
     }
     if (event.startsWith("options:runtime:")) {
       const runtimeMode = event.slice("options:runtime:".length) as RuntimeMode;
-      void props.onUpdateRuntimeMode(runtimeMode);
+      void saveConfiguration(() => props.onUpdateRuntimeMode(runtimeMode));
       return;
     }
     if (event.startsWith("options:interaction:")) {
       const interactionMode = event.slice("options:interaction:".length) as ProviderInteractionMode;
-      void props.onUpdateInteractionMode(interactionMode);
+      void saveConfiguration(() => props.onUpdateInteractionMode(interactionMode));
     }
   }
 
@@ -800,6 +789,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 showChevron={false}
               />
               <ControlPillMenu
+                onOpenChange={handleMenuOpenChange}
+                title="Model"
                 actions={modelMenuActions}
                 onPressAction={({ nativeEvent }) => handleModelMenuAction(nativeEvent.event)}
               >
@@ -820,6 +811,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 />
               </ControlPillMenu>
               <ControlPillMenu
+                onOpenChange={handleMenuOpenChange}
+                title="Configuration"
                 actions={optionsMenuActions}
                 onPressAction={({ nativeEvent }) => handleOptionsMenuAction(nativeEvent.event)}
               >
@@ -857,19 +850,17 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           </ComposerToolbarRow>
         ) : null}
 
-        {/* Queue count */}
         {props.queueCount > 0 ? (
-          <Text
-            className="text-foreground-muted"
-            style={{
-              fontSize: 12,
-              lineHeight: 18,
-              paddingTop: 8,
-            }}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Manage ${props.queueCount} queued messages${props.queueHasErrors ? ", needs attention" : ""}`}
+            onPress={props.onOpenQueue}
+            className="self-start py-2"
           >
-            {props.queueCount} queued message{props.queueCount === 1 ? "" : "s"} will send
-            automatically.
-          </Text>
+            <Text className="text-[12px] text-foreground-muted">
+              {props.queueCount} queued · {props.queueHasErrors ? "needs attention" : "manage"}
+            </Text>
+          </Pressable>
         ) : null}
       </View>
 

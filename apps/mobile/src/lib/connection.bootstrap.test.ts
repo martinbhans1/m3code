@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import type { ManagedRelayDpopSigner } from "@t3tools/client-runtime";
 import { EnvironmentId } from "@t3tools/contracts";
 import { bootstrapRemoteConnection } from "./connection";
@@ -7,6 +8,7 @@ import { bootstrapRemoteConnection } from "./connection";
 const mocks = vi.hoisted(() => ({
   descriptor: vi.fn(),
   bearer: vi.fn(),
+  password: vi.fn(),
   durable: vi.fn(),
   proof: vi.fn(),
 }));
@@ -17,6 +19,7 @@ vi.mock("@t3tools/client-runtime", async (importOriginal) => {
     ...actual,
     fetchRemoteEnvironmentDescriptor: mocks.descriptor,
     bootstrapRemoteBearerSession: mocks.bearer,
+    bootstrapRemotePasswordSession: mocks.password,
     exchangeRemoteDpopAccessToken: mocks.durable,
   };
 });
@@ -58,6 +61,33 @@ beforeEach(() => {
 });
 
 describe("phone pairing capability negotiation", () => {
+  it("signs into the default Windows host without a pairing token and stores only the session", async () => {
+    mocks.descriptor.mockReturnValue(Effect.succeed(descriptor));
+    mocks.password.mockReturnValue(
+      Effect.succeed({
+        sessionToken: "password-session",
+        expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00.000Z"),
+      }),
+    );
+    const result = await bootstrapRemoteConnection({
+      host: "https://desktop.example/",
+      password: "my-password",
+    });
+    expect(mocks.password).toHaveBeenCalledWith({
+      httpBaseUrl: "https://desktop.example/",
+      password: "my-password",
+    });
+    expect(result).toMatchObject({
+      httpBaseUrl: "https://desktop.example/",
+      wsBaseUrl: "wss://desktop.example/",
+      bearerToken: "password-session",
+      authenticationMethod: "bearer",
+    });
+    expect(JSON.stringify(result)).not.toContain("my-password");
+    expect(result.deviceRefreshToken).toBeUndefined();
+    expect(mocks.durable).not.toHaveBeenCalled();
+    expect(mocks.bearer).not.toHaveBeenCalled();
+  });
   it("enrolls a durable device and persists renewable credentials", async () => {
     mocks.descriptor.mockReturnValue(
       Effect.succeed({

@@ -1,8 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
+import { Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
@@ -14,26 +12,13 @@ import Animated, {
 import { useThemeColor } from "../../lib/useThemeColor";
 
 import { AppText as Text } from "../../components/AppText";
-import { StatusPill } from "../../components/StatusPill";
-import { groupProjectsByRepository } from "../../lib/repositoryGroups";
-import { scopedThreadKey } from "../../lib/scopedEntities";
-import { relativeTime } from "../../lib/time";
-import { threadStatusTone } from "./threadPresentation";
+import { HomeScreen } from "../home/HomeScreen";
+import { useRemoteCatalog } from "../../state/use-remote-catalog";
+import { useRemoteEnvironmentState } from "../../state/use-remote-environment-registry";
 import {
   EnvironmentScopedProjectShell,
   EnvironmentScopedThreadShell,
 } from "@t3tools/client-runtime";
-
-const threadActivityOrder = Order.mapInput(
-  Order.Struct({
-    activityAt: Order.flip(Order.Number),
-    title: Order.String,
-  }),
-  (thread: EnvironmentScopedThreadShell) => ({
-    activityAt: new Date(thread.updatedAt ?? thread.createdAt).getTime(),
-    title: thread.title,
-  }),
-);
 
 export function ThreadNavigationDrawer(props: {
   readonly visible: boolean;
@@ -41,8 +26,10 @@ export function ThreadNavigationDrawer(props: {
   readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
   readonly selectedThreadKey: string | null;
   readonly onClose: () => void;
+  readonly onAddConnection: () => void;
   readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
   readonly onStartNewTask: () => void;
+  readonly onNewThread: (project: EnvironmentScopedProjectShell) => void;
 }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -55,27 +42,8 @@ export function ThreadNavigationDrawer(props: {
   const drawerBg = useThemeColor("--color-drawer");
   const drawerShadow = useThemeColor("--color-drawer-shadow");
   const primaryForeground = useThemeColor("--color-primary-foreground");
-  const borderSubtleColor = useThemeColor("--color-border-subtle");
-
-  const repositoryGroups = useMemo(
-    () => groupProjectsByRepository({ projects: props.projects, threads: props.threads }),
-    [props.projects, props.threads],
-  );
-  const groupedThreads = useMemo(
-    () =>
-      repositoryGroups.map((group) => {
-        const threads: EnvironmentScopedThreadShell[] = [];
-        for (const projectGroup of group.projects) {
-          threads.push(...projectGroup.threads);
-        }
-        return {
-          key: group.key,
-          title: group.projects[0]?.project.title ?? group.title,
-          threads: Arr.sort(threads, threadActivityOrder),
-        };
-      }),
-    [repositoryGroups],
-  );
+  const { state: catalogState, serverConfigByEnvironmentId } = useRemoteCatalog();
+  const { savedConnectionsById } = useRemoteEnvironmentState();
 
   useEffect(() => {
     if (props.visible) {
@@ -186,73 +154,27 @@ export function ThreadNavigationDrawer(props: {
               </Pressable>
             </View>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentInset={{ bottom: Math.max(insets.bottom, 18) + 12 }}
-              contentContainerStyle={{
-                gap: 20,
-                paddingHorizontal: 14,
+            <HomeScreen
+              projects={props.projects}
+              threads={props.threads}
+              catalogState={catalogState}
+              serverConfigByEnvironmentId={serverConfigByEnvironmentId}
+              savedConnectionsById={savedConnectionsById}
+              searchQuery=""
+              selectedThreadKey={props.selectedThreadKey}
+              onAddConnection={() => {
+                props.onClose();
+                props.onAddConnection();
               }}
-            >
-              {groupedThreads.map((group) => (
-                <View key={group.key} className="gap-3">
-                  <Text
-                    className="px-1 text-[15px] font-t3-bold text-foreground-muted"
-                    style={{ letterSpacing: -0.2 }}
-                  >
-                    {group.title}
-                  </Text>
-
-                  <View className="overflow-hidden rounded-[22px] bg-card">
-                    {group.threads.length === 0 ? (
-                      <View className="px-4 py-4">
-                        <Text className="text-[14px] font-medium text-foreground-tertiary">
-                          No threads yet
-                        </Text>
-                      </View>
-                    ) : (
-                      group.threads.map((thread, index) => {
-                        const threadKey = scopedThreadKey(thread.environmentId, thread.id);
-                        const selected = props.selectedThreadKey === threadKey;
-
-                        return (
-                          <Pressable
-                            key={threadKey}
-                            onPress={() => {
-                              props.onSelectThread(thread);
-                              props.onClose();
-                            }}
-                            style={{
-                              paddingHorizontal: 16,
-                              paddingVertical: 15,
-                              borderTopWidth: index === 0 ? 0 : 1,
-                              borderTopColor: borderSubtleColor,
-                              backgroundColor: selected ? undefined : "transparent",
-                            }}
-                            className={selected ? "bg-subtle" : undefined}
-                          >
-                            <View className="flex-row items-start justify-between gap-3">
-                              <View className="flex-1 gap-1">
-                                <Text className="text-[16px] font-t3-bold" numberOfLines={1}>
-                                  {thread.title}
-                                </Text>
-                                <Text
-                                  className="text-[13px] font-medium text-foreground-muted"
-                                  numberOfLines={1}
-                                >
-                                  {relativeTime(thread.updatedAt ?? thread.createdAt)}
-                                </Text>
-                              </View>
-                              <StatusPill {...threadStatusTone(thread)} />
-                            </View>
-                          </Pressable>
-                        );
-                      })
-                    )}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
+              onSelectThread={(thread) => {
+                props.onSelectThread(thread);
+                props.onClose();
+              }}
+              onNewThread={(project) => {
+                props.onClose();
+                props.onNewThread(project);
+              }}
+            />
           </Animated.View>
         </GestureDetector>
       </View>

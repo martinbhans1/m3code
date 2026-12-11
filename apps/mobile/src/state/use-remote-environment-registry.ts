@@ -1,3 +1,5 @@
+import { pendingThreadCreations } from "./use-pending-thread-creations";
+import { shouldRecoverRemoteConnection } from "../lib/connectionRecovery";
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useMemo } from "react";
 import { Alert, AppState } from "react-native";
@@ -28,6 +30,7 @@ import { Atom } from "effect/unstable/reactivity";
 import {
   type SavedRemoteConnection,
   bootstrapRemoteConnection,
+  type RemoteConnectionInput,
   isRelayManagedConnection,
   toStableSavedRemoteConnection,
 } from "../lib/connection";
@@ -76,8 +79,9 @@ import { subscribeTerminalMetadata, terminalSessionManager } from "./use-termina
 const deviceRenewalTimers = new Map<EnvironmentId, ReturnType<typeof setInterval>>();
 const terminalMetadataUnsubscribers = new Map<EnvironmentId, () => void>();
 const environmentConnectionAttempts = createEnvironmentConnectionAttemptRegistry();
-const SAVED_CONNECTION_BOOTSTRAP_TIMEOUT_MS = 8_000;
+const SAVED_CONNECTION_BOOTSTRAP_TIMEOUT_MS = 30_000;
 const APP_RESUME_RECONNECT_COOLDOWN_MS = 2_000;
+const connectionAttemptStartedAt = new Map<EnvironmentId, number>();
 let lastAppResumeReconnectAt = Number.NEGATIVE_INFINITY;
 
 interface RemoteEnvironmentLocalState {
@@ -172,6 +176,8 @@ function setEnvironmentConnectionStatus(
   state: ConnectedEnvironmentSummary["connectionState"],
   error?: string | null,
 ) {
+  if (state === "connecting" || state === "reconnecting")
+    connectionAttemptStartedAt.set(environmentId, Date.now());
   environmentRuntimeManager.patch({ environmentId }, (current) => ({
     ...current,
     connectionState: state,
@@ -381,6 +387,12 @@ export function connectSavedEnvironment(
           environmentRuntimeManager.patch(
             { environmentId: connection.environmentId },
             (previous) => {
+              if (
+                previous.connectionState !== "connecting" &&
+                previous.connectionState !== "reconnecting"
+              ) {
+                connectionAttemptStartedAt.set(connection.environmentId, Date.now());
+              }
               const nextState =
                 previous.connectionState === "ready" || previous.connectionState === "reconnecting"
                   ? "reconnecting"
@@ -565,56 +577,46 @@ export function connectSavedEnvironment(
 
 export function reconnectEnvironmentConnectionsAfterAppResume(reason: string): void {
   const now = Date.now();
-  if (now - lastAppResumeReconnectAt < APP_RESUME_RECONNECT_COOLDOWN_MS) {
-    return;
-  }
+  if (now - lastAppResumeReconnectAt < APP_RESUME_RECONNECT_COOLDOWN_MS) return;
 
   for (const connection of Object.values(getSavedConnectionsById())) {
     const session = getEnvironmentSession(connection.environmentId);
+    const state = environmentRuntimeManager.getSnapshot({
+      environmentId: connection.environmentId,
+    });
+    const needsDeviceRefresh =
+      Boolean(connection.deviceRefreshToken) && (connection.accessExpiresAt ?? 0) <= now + 60_000;
     if (
-      session?.client.isHeartbeatFresh() &&
-      (!connection.deviceRefreshToken || (connection.accessExpiresAt ?? 0) > now + 60_000)
-    ) {
+      !needsDeviceRefresh &&
+      !shouldRecoverRemoteConnection({
+        state: state.connectionState,
+        hasSession: session !== null,
+        heartbeatFresh: session?.client.isHeartbeatFresh() ?? false,
+        resumed: reason === "appstate",
+        bootstrapExpired:
+          now - (connectionAttemptStartedAt.get(connection.environmentId) ?? now) >
+          SAVED_CONNECTION_BOOTSTRAP_TIMEOUT_MS + 5_000,
+      })
+    )
       continue;
-    }
 
     lastAppResumeReconnectAt = now;
-    terminalDebugLog("registry:app-resume-reconnect", {
-      environmentId: connection.environmentId,
-      reason,
-      hasSession: session !== null,
-    });
-
-    if (!session) {
-      void mobileRuntime
-        .runPromise(
-          connectSavedEnvironment(connection, {
-            persist: false,
-            suppressBootstrapError: true,
-          }),
-        )
-        .catch((error: unknown) => {
-          terminalDebugLog("registry:app-resume-reconnect-failed", {
-            environmentId: connection.environmentId,
-            reason,
-            error: error instanceof Error ? error.message : String(error),
-          });
+    // Use the bounded bootstrap path. In-place reconnect can otherwise wait
+    // forever for a snapshot, and a failed cold start has no session to recover.
+    void mobileRuntime
+      .runPromise(
+        connectSavedEnvironment(connection, {
+          persist: false,
+          suppressBootstrapError: true,
+        }),
+      )
+      .catch((error: unknown) => {
+        terminalDebugLog("registry:app-resume-reconnect-failed", {
+          environmentId: connection.environmentId,
+          reason,
+          error: error instanceof Error ? error.message : String(error),
         });
-      continue;
-    }
-
-    setEnvironmentConnectionStatus(connection.environmentId, "reconnecting", null);
-    shellSnapshotManager.markPending({ environmentId: connection.environmentId });
-    void session.connection.reconnect().catch((error: unknown) => {
-      const message =
-        error instanceof Error ? error.message : "Failed to reconnect remote environment.";
-      setEnvironmentConnectionStatus(connection.environmentId, "disconnected", message);
-      terminalDebugLog("registry:app-resume-reconnect-failed", {
-        environmentId: connection.environmentId,
-        reason,
-        error: message,
       });
-    });
   }
 }
 
@@ -628,7 +630,17 @@ function subscribeAppResumeReconnects(): () => void {
     }
   });
 
-  return () => subscription.remove();
+  // iOS can lose its socket while foregrounded too (Wi-Fi/Tailscale changes).
+  // Retry failed connections only; never interrupt an in-flight bootstrap.
+  const retryTimer = setInterval(() => {
+    if (AppState.currentState === "active") {
+      reconnectEnvironmentConnectionsAfterAppResume("foreground-retry");
+    }
+  }, 15_000);
+  return () => {
+    clearInterval(retryTimer);
+    subscription.remove();
+  };
 }
 
 const environmentsSortOrder = Order.mapInput(
@@ -812,22 +824,27 @@ export function useRemoteConnections() {
   const { connectionPairingUrl, pendingConnectionError } = useRemoteEnvironmentState();
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
 
+  const connectWithInput = useCallback(async (input: RemoteConnectionInput) => {
+    clearPendingConnectionError();
+    try {
+      const connection = await bootstrapRemoteConnection(input);
+      await mobileRuntime.runPromise(connectSavedEnvironment(connection));
+      clearConnectionPairingUrl();
+    } catch (error) {
+      setPendingConnectionError(
+        error instanceof Error ? error.message : "Failed to connect to the environment.",
+      );
+      throw error;
+    }
+  }, []);
+
   const onConnectPress = useCallback(
-    async (pairingUrl?: string) => {
-      try {
-        const nextPairingUrl = pairingUrl ?? connectionPairingUrl;
-        const connection = await bootstrapRemoteConnection({ pairingUrl: nextPairingUrl });
-        clearPendingConnectionError();
-        await mobileRuntime.runPromise(connectSavedEnvironment(connection));
-        clearConnectionPairingUrl();
-      } catch (error) {
-        setPendingConnectionError(
-          error instanceof Error ? error.message : "Failed to pair with the environment.",
-        );
-        throw error;
-      }
-    },
-    [connectionPairingUrl],
+    (pairingUrl?: string) => connectWithInput({ pairingUrl: pairingUrl ?? connectionPairingUrl }),
+    [connectWithInput, connectionPairingUrl],
+  );
+  const onPasswordConnectPress = useCallback(
+    (host: string, password: string) => connectWithInput({ host, password }),
+    [connectWithInput],
   );
 
   const onUpdateEnvironment = useCallback(
@@ -882,6 +899,7 @@ export function useRemoteConnections() {
           text: "Remove",
           style: "destructive",
           onPress: () => {
+            pendingThreadCreations.removeEnvironment(environmentId);
             void mobileRuntime
               .runPromise(disconnectEnvironment(environmentId, { removeSaved: true }))
               .catch(() =>
@@ -905,6 +923,7 @@ export function useRemoteConnections() {
     connectedEnvironmentCount: connectedEnvironments.length,
     onChangeConnectionPairingUrl: setConnectionPairingUrl,
     onConnectPress,
+    onPasswordConnectPress,
     onReconnectEnvironment,
     onUpdateEnvironment,
     onRemoveEnvironmentPress,
