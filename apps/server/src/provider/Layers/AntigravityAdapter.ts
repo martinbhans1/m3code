@@ -53,14 +53,18 @@ import {
 import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import {
+  antigravitySessionMeta,
   applyAntigravityAcpModelSelection,
+  buildAntigravitySystemPromptAppend,
   availableAntigravityModelIds,
   currentAntigravityModelIdFromSessionSetup,
   makeAntigravityAcpRuntime,
   resolveAntigravityAcpModelId,
   resolveAntigravityBaseModelId,
   resolveAntigravityThinkingLevel,
+  resolveUserGlobalRulesPath,
 } from "../acp/AntigravityAcpSupport.ts";
+import { composeM3CodeAgentBriefs } from "../M3CodeAgentBriefs.ts";
 import { type AntigravityAdapterShape } from "../Services/AntigravityAdapter.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
@@ -383,6 +387,22 @@ export function makeAntigravityAdapter(
           });
 
           const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+          // Same standing rules as every other agent in the app: M3 Code's
+          // briefs plus the user's global rules file, read fresh per session so
+          // an edit applies to the next conversation without a restart.
+          const userRulesPath = resolveUserGlobalRulesPath(options?.environment);
+          const userRules = userRulesPath
+            ? yield* fileSystem
+                .readFileString(userRulesPath)
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+          const systemPromptAppend = buildAntigravitySystemPromptAppend({
+            m3CodeBriefs: composeM3CodeAgentBriefs({
+              mcpMounted: mcpSession !== undefined,
+              orchestrator: Boolean(mcpSession?.orchestratorEndpoint),
+            }),
+            userRules,
+          });
           const acp = yield* makeAntigravityAcpRuntime({
             antigravitySettings,
             ...(options?.environment ? { environment: options.environment } : {}),
@@ -390,6 +410,7 @@ export function makeAntigravityAdapter(
             cwd,
             ...(resumeSessionId ? { resumeSessionId } : {}),
             clientInfo: { name: "t3-code", version: "0.0.0" },
+            sessionMeta: antigravitySessionMeta(systemPromptAppend),
             ...(mcpSession
               ? {
                   mcpServers: [

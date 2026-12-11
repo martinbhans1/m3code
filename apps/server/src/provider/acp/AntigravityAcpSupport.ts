@@ -201,3 +201,47 @@ export function applyAntigravityAcpModelSelection<E>(input: {
     .setSessionModel(input.requestedModelId)
     .pipe(Effect.mapError(input.mapError), Effect.as(input.requestedModelId));
 }
+
+/**
+ * The tool names in M3 Code's briefs are written the way Claude sees them
+ * (`mcp__t3-code__suggest_followup`). Gemini sees the same tools under its own
+ * naming, so tell it how to map them rather than forking every brief.
+ */
+const ANTIGRAVITY_TOOL_NAME_NOTE = `Tool names in these instructions use the form \`mcp__<server>__<tool>\`. In your environment the same tools come from the \`t3-code\` MCP server and may be named differently; use the tool with the matching name from that server.`;
+
+/**
+ * Everything Gemini should follow beyond the repo's own AGENTS.md (which agy
+ * already reads): M3 Code's agent briefs, plus the user's global rules file --
+ * the one their Claude agents load -- so every agent in the app works under
+ * the same standing instructions.
+ */
+export function buildAntigravitySystemPromptAppend(input: {
+  readonly m3CodeBriefs: string;
+  readonly userRules: string | undefined;
+}): string {
+  const userRules = input.userRules?.trim();
+  return [
+    input.m3CodeBriefs,
+    ANTIGRAVITY_TOOL_NAME_NOTE,
+    ...(userRules
+      ? [
+          `# The user's standing rules\n\nThese are the user's global instructions, shared by every agent they run (originally written for Claude; apply them wherever they make sense for you, and treat Claude-specific mechanics such as hooks or subagent models as not applying).\n\n${userRules}`,
+        ]
+      : []),
+  ].join("\n\n");
+}
+
+/** Where the user's global agent rules live (the file their Claude agents load). */
+export function resolveUserGlobalRulesPath(
+  environment: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const home =
+    environment.USERPROFILE ?? environment.HOME ?? process.env.USERPROFILE ?? process.env.HOME;
+  return home ? NodePath.join(home, ".claude", "CLAUDE.md") : undefined;
+}
+
+export function antigravitySessionMeta(systemPromptAppend: string): {
+  readonly [key: string]: unknown;
+} {
+  return { antigravity: { systemPrompt: { append: systemPromptAppend } } };
+}

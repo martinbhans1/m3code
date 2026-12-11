@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  antigravitySessionMeta,
+  buildAntigravitySystemPromptAppend,
   resolveAntigravityAcpModelId,
   resolveAntigravityBaseModelId,
   resolveAntigravityThinkingLevel,
   stripAntigravityThinkingFromName,
 } from "./AntigravityAcpSupport.ts";
+import { composeM3CodeAgentBriefs } from "../M3CodeAgentBriefs.ts";
 
 const HYDROGEN_IDS = [
   "gemini-4-hydrogen-high",
@@ -55,5 +58,29 @@ describe("Antigravity model ids", () => {
   it("defaults thinking to high", () => {
     expect(resolveAntigravityThinkingLevel(undefined)).toBe("high");
     expect(resolveAntigravityThinkingLevel([{ id: "reasoningEffort", value: "LOW" }])).toBe("low");
+  });
+});
+
+describe("Antigravity standing rules", () => {
+  it("carries the app briefs and the user's global rules", () => {
+    const append = buildAntigravitySystemPromptAppend({
+      m3CodeBriefs: composeM3CodeAgentBriefs({ mcpMounted: true, orchestrator: false }),
+      userRules: "NEVER git stash anything.",
+    });
+    expect(append).toContain("suggest_followup");
+    expect(append).toContain("Write the final message of a turn so that it stands alone");
+    expect(append).toContain("NEVER git stash anything.");
+    expect(antigravitySessionMeta(append)).toEqual({
+      antigravity: { systemPrompt: { append } },
+    });
+  });
+
+  it("leaves out tool briefs when the app's tools are not mounted, and a missing rules file", () => {
+    const append = buildAntigravitySystemPromptAppend({
+      m3CodeBriefs: composeM3CodeAgentBriefs({ mcpMounted: false, orchestrator: false }),
+      userRules: undefined,
+    });
+    expect(append).not.toContain("suggest_followup");
+    expect(append).not.toContain("standing rules");
   });
 });

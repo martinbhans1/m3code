@@ -49,6 +49,8 @@ export interface AcpSessionRuntimeOptions {
   };
   readonly authMethodId: string;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  /** Agent-specific `_meta` sent on session/new and session/load (e.g. Antigravity's system-prompt append). */
+  readonly sessionMeta?: { readonly [key: string]: unknown };
   readonly requestLogger?: (event: AcpSessionRequestLogEvent) => Effect.Effect<void, never>;
   readonly protocolLogging?: {
     readonly logIncoming?: boolean;
@@ -408,6 +410,7 @@ const makeAcpSessionRuntime = (
           sessionId: options.resumeSessionId,
           cwd: options.cwd,
           mcpServers: options.mcpServers ?? [],
+          ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
         } satisfies EffectAcpSchema.LoadSessionRequest;
         const resumed = yield* runLoggedRequest(
           "session/load",
@@ -421,6 +424,7 @@ const makeAcpSessionRuntime = (
           const createPayload = {
             cwd: options.cwd,
             mcpServers: options.mcpServers ?? [],
+            ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
           } satisfies EffectAcpSchema.NewSessionRequest;
           const created = yield* runLoggedRequest(
             "session/new",
@@ -434,6 +438,7 @@ const makeAcpSessionRuntime = (
         const createPayload = {
           cwd: options.cwd,
           mcpServers: options.mcpServers ?? [],
+          ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
           "session/new",
