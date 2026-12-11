@@ -8,7 +8,12 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
+  const files = new Map<string, string>();
   return {
+    files,
+    writeFile: vi.fn(async (uri: string, contents: string) => {
+      files.set(uri, contents);
+    }),
     clear: () => values.clear(),
     getItemAsync: vi.fn((key: string) => Promise.resolve(values.get(key) ?? null)),
     setItemAsync: vi.fn((key: string, value: string) => {
@@ -23,11 +28,25 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: mocks.setItemAsync,
 }));
 
-const files = vi.hoisted(() => new Map<string, string>());
+vi.mock("react-native", () => ({
+  Platform: {
+    OS: "ios",
+  },
+}));
+
+vi.mock("./runtime", () => ({
+  mobileRuntime: {
+    runPromise: vi.fn(),
+  },
+}));
 
 vi.mock("expo-file-system", () => {
   const pathOf = (...parts: ReadonlyArray<unknown>) =>
-    parts.map((part) => (typeof part === "string" ? part : String(part))).join("/");
+    parts
+      .map((part) =>
+        typeof part === "string" ? part : ((part as { uri?: string }).uri ?? String(part)),
+      )
+      .join("/");
   class Directory {
     readonly uri: string;
     constructor(...parts: ReadonlyArray<unknown>) {
@@ -44,36 +63,32 @@ vi.mock("expo-file-system", () => {
       this.uri = pathOf(...parts);
     }
     get exists() {
-      return files.has(this.uri);
+      return mocks.files.has(this.uri);
     }
-    create() {
-      files.set(this.uri, "");
+    create() {}
+    delete() {
+      mocks.files.delete(this.uri);
     }
     write(content: string) {
-      files.set(this.uri, content);
+      // Shell snapshots are large; writing them synchronously blocks navigation.
+      if (this.uri.includes("shell-snapshots")) {
+        throw new Error("Synchronous cache writes block navigation");
+      }
+      mocks.files.set(this.uri, content);
     }
     text() {
-      return Promise.resolve(files.get(this.uri) ?? "");
-    }
-    delete() {
-      files.delete(this.uri);
+      return Promise.resolve(mocks.files.get(this.uri) ?? "");
     }
   }
-  return { Directory, File, Paths: { document: "documents" } };
+  return { Directory, File, Paths: { document: "file:///documents" } };
 });
+vi.mock("expo-file-system/legacy", () => ({ writeAsStringAsync: mocks.writeFile }));
 
-vi.mock("react-native", () => ({
-  Platform: {
-    OS: "ios",
-  },
-}));
-
-vi.mock("./runtime", () => ({
-  mobileRuntime: {
-    runPromise: vi.fn(),
-  },
-}));
-
+import {
+  clearCachedShellSnapshot,
+  loadCachedShellSnapshot,
+  saveCachedShellSnapshot,
+} from "./storage";
 import {
   loadCachedServerConfig,
   loadSavedConnections,
@@ -168,7 +183,7 @@ describe("mobile connection storage", () => {
 
 describe("cached server config", () => {
   it("reads back what it saved, including the orchestrator project", async () => {
-    files.clear();
+    mocks.files.clear();
     const environmentId = EnvironmentId.make("environment-1");
     const orchestratorProjectId = ProjectId.make("orchestrator-project");
     const config: ServerConfig = {
@@ -206,5 +221,35 @@ describe("cached server config", () => {
     const loaded = await loadCachedServerConfig(environmentId);
 
     expect(loaded?.settings.orchestratorProjectId).toBe(orchestratorProjectId);
+  });
+});
+
+describe("nonblocking shell cache persistence", () => {
+  it("serializes snapshots and cleanup so an in-flight save cannot resurrect a removed cache", async () => {
+    const env = EnvironmentId.make("cache-test");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mocks.writeFile.mockImplementationOnce(async (uri, contents) => {
+      await gate;
+      mocks.files.set(uri, contents);
+    });
+    const initial = {
+      snapshotSequence: 1,
+      updatedAt: "2026-10-03T00:00:00Z",
+      projects: [],
+      threads: [],
+    };
+    const first = saveCachedShellSnapshot(env, initial);
+    const second = saveCachedShellSnapshot(env, { ...initial, snapshotSequence: 2 });
+    await vi.waitFor(() => expect(mocks.writeFile).toHaveBeenCalledTimes(1));
+    release();
+    await Promise.all([first, second]);
+    expect((await loadCachedShellSnapshot(env))?.snapshot.snapshotSequence).toBe(2);
+    const third = saveCachedShellSnapshot(env, { ...initial, snapshotSequence: 3 });
+    const clear = clearCachedShellSnapshot(env);
+    await Promise.all([third, clear]);
+    expect(await loadCachedShellSnapshot(env)).toBeNull();
   });
 });

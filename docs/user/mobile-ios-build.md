@@ -20,8 +20,11 @@ No `.env` is required. Clerk and the hosted relay are optional and stay off.
 ```bash
 git clone https://github.com/martinbhans1/m3code.git
 cd m3code
-pnpm install
+pnpm --filter @t3tools/mobile... --filter @t3tools/monorepo install --frozen-lockfile
 ```
+
+This installs the mobile app, its shared packages, and the root build tools. The
+hosted relay infrastructure is not needed for direct Tailscale connections.
 
 ## Build and install
 
@@ -31,18 +34,45 @@ EXPO_NO_GIT_STATUS=1 APP_VARIANT=production npx expo prebuild --clean --platform
 npx expo run:ios --device --configuration Release
 ```
 
+For later local Release builds, use the numbered build command (replace the team ID
+with your Apple Developer team):
+
+```bash
+APPLE_DEVELOPMENT_TEAM=YOUR_TEAM_ID pnpm run build:ios:local
+```
+
+This builds the production app, increments the previous local build number, and
+embeds the build date and source revision. Settings → App shows the native version,
+build number, revision (including local changes), and installation method. This
+command creates a local developer-signed build; it does not upload to TestFlight.
+
 `prebuild` generates the `ios/` folder (gitignored, safe to regenerate any time).
 `run:ios --device` lists your connected iPhones and installs to the one you pick.
 
 The first build will fail signing until Xcode knows your team. Open `apps/mobile/ios`
-in Xcode once, select the target, set **Signing & Capabilities → Team** to your Apple
-Developer team, and let it auto-provision `no.leep.m3code`. Then re-run the command
+in Xcode once, set **Signing & Capabilities → Team** to your Apple Developer team
+for both **M3Code** and **ExpoWidgetsTarget**, and let it auto-provision the app and
+widget bundle identifiers. Then re-run the command
 above. With a paid account the installed build stays valid for a year.
+
+The app and its widget share the App Group `group.no.leep.m3code`. If signing reports
+that the provisioning profile does not match `com.apple.security.application-groups`,
+[register the App Group](https://developer.apple.com/help/account/identifiers/register-an-app-group)
+in your Apple Developer account and assign it to both `no.leep.m3code` and
+`no.leep.m3code.widgets` under each App ID's **App Groups** capability. Rebuild with
+automatic signing so Xcode can refresh both provisioning profiles.
 
 ## Connecting it to your machine
 
 The phone talks to the M3 Code server running on your desktop — it does not run agents
-itself. Pair it over your tailnet:
+itself. With Tailscale connected, open **Connect to M3 Code → Password** and enter the
+same remote access password you use on the web. This fork defaults to
+`https://desktop-gopkobh.tail0343db.ts.net`, so the host does not need to be entered.
+Use **Change host** for another server, or set `T3CODE_MOBILE_DEFAULT_HOST` in the
+repository-root environment before building. The app stores the issued session in
+secure storage; it does not save your password.
+
+You can also use **Pairing code** or scan a QR code to pair over your tailnet:
 
 1. On the desktop app, open **Settings → Connections** and turn on network access.
 2. Pick a Tailscale endpoint as the default, then **Create Link** and show the QR code.

@@ -1,11 +1,13 @@
+import { SettingsSection, SettingsRow, SettingsSwitchRow } from "../../components/SettingsControls";
 import { useAuth, useUser } from "@clerk/expo";
 import * as Notifications from "expo-notifications";
-import { Link, Stack, useRouter } from "expo-router";
+import * as Application from "expo-application";
+import Constants from "expo-constants";
+import { Stack, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as Effect from "effect/Effect";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ComponentProps, ReactNode } from "react";
-import { Alert, Linking, Pressable, ScrollView, Switch, View } from "react-native";
+import { Alert, Linking, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/AppText";
@@ -55,6 +57,31 @@ function LocalSettingsRouteScreen() {
             label="Environments"
             value={`${environmentCount}`}
             href="/settings/environments"
+          />
+        </SettingsSection>
+
+        <SettingsSection title="Preferences">
+          <SettingsRow
+            icon="slider.horizontal.3"
+            label="Appearance & defaults"
+            href="/settings/preferences"
+          />
+          <SettingsRow
+            icon="bell"
+            label="Notification preferences"
+            href="/settings/notifications"
+          />
+          <SettingsRow icon="archivebox" label="Archived conversations" href="/settings/archive" />
+          <SettingsRow
+            icon="slider.horizontal.3"
+            label="Providers & Orchestrator"
+            href="/settings/server"
+          />
+          <SettingsRow icon="cpu" label="Models & favourites" href="/settings/models" />
+          <SettingsRow
+            icon="gauge.with.dots.needle.50percent"
+            label="Plan usage"
+            href="/settings/usage"
           />
         </SettingsSection>
 
@@ -324,30 +351,43 @@ function ConfiguredSettingsRouteScreen() {
           />
         </SettingsSection>
 
+        <SettingsSection title="Preferences">
+          <SettingsRow
+            icon="slider.horizontal.3"
+            label="Appearance & defaults"
+            href="/settings/preferences"
+          />
+          <SettingsRow
+            icon="bell"
+            label="Notification preferences"
+            href="/settings/notifications"
+          />
+          <SettingsRow icon="archivebox" label="Archived conversations" href="/settings/archive" />
+          <SettingsRow
+            icon="slider.horizontal.3"
+            label="Providers & Orchestrator"
+            href="/settings/server"
+          />
+          <SettingsRow icon="cpu" label="Models & favourites" href="/settings/models" />
+          <SettingsRow
+            icon="gauge.with.dots.needle.50percent"
+            label="Plan usage"
+            href="/settings/usage"
+          />
+        </SettingsSection>
+
         <AppSettingsSection />
       </ScrollView>
     </View>
   );
 }
 
-type SymbolName = ComponentProps<typeof SymbolView>["name"];
-
-function SettingsSection(props: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <View className="gap-2">
-      <Text className="px-2 text-[13px] font-t3-medium text-foreground-muted">{props.title}</Text>
-      <View
-        className="overflow-hidden rounded-[28px] bg-card"
-        style={{ borderCurve: "continuous" }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
 function AppSettingsSection() {
   const icon = useThemeColor("--color-icon");
+  const build = Constants.expoConfig?.extra?.build;
+  const revision = typeof build?.revision === "string" ? build.revision : null;
+  const builtAt = typeof build?.builtAt === "string" ? Date.parse(build.builtAt) : NaN;
+  const distribution = typeof build?.distribution === "string" ? build.distribution : null;
 
   return (
     <SettingsSection title="App">
@@ -360,87 +400,35 @@ function AppSettingsSection() {
           weight="regular"
         />
         <Text className="flex-1 text-[17px] text-foreground">Version</Text>
-        <Text className="text-[17px] text-foreground-muted">Alpha</Text>
-      </View>
-    </SettingsSection>
-  );
-}
-
-function SettingsRow(props: {
-  readonly disabled?: boolean;
-  readonly icon: SymbolName;
-  readonly label: string;
-  readonly value?: string;
-  readonly href?: "/settings/environments";
-  readonly onPress?: () => void;
-}) {
-  const icon = useThemeColor("--color-icon");
-  const chevron = useThemeColor("--color-chevron");
-  const content = (
-    <View
-      className="flex-row items-center gap-4 p-4"
-      style={{ opacity: props.disabled ? 0.45 : 1 }}
-    >
-      <SymbolView name={props.icon} size={22} tintColor={icon} type="monochrome" weight="regular" />
-      <Text className="flex-1 text-[17px] text-foreground">{props.label}</Text>
-      {props.value ? (
-        <Text
-          className="max-w-[180px] text-right text-[16px] text-foreground-muted"
-          numberOfLines={1}
-        >
-          {props.value}
+        <Text selectable className="text-[17px] text-foreground-muted">
+          {Application.nativeApplicationVersion ?? "Unknown"}
+          {Application.nativeBuildVersion ? ` (${Application.nativeBuildVersion})` : ""}
         </Text>
+      </View>
+      {Number.isFinite(builtAt) ? (
+        <View className="flex-row items-center justify-between gap-4 p-4">
+          <Text className="text-[15px]">Built</Text>
+          <Text selectable className="shrink text-right text-[13px] text-foreground-muted">
+            {new Date(builtAt).toLocaleString()}
+          </Text>
+        </View>
       ) : null}
-      <SymbolView
-        name="chevron.right"
-        size={16}
-        tintColor={chevron}
-        type="monochrome"
-        weight="semibold"
-      />
-    </View>
-  );
-
-  if (props.href) {
-    return (
-      <Link href={props.href} asChild>
-        <Pressable>{content}</Pressable>
-      </Link>
-    );
-  }
-
-  return (
-    <Pressable accessibilityRole="button" disabled={props.disabled} onPress={props.onPress}>
-      {content}
-    </Pressable>
-  );
-}
-
-function SettingsSwitchRow(props: {
-  readonly disabled?: boolean;
-  readonly icon: SymbolName;
-  readonly label: string;
-  readonly value: boolean;
-  readonly onValueChange: (value: boolean) => void;
-}) {
-  const icon = useThemeColor("--color-icon");
-  const activeTrack = String(useThemeColor("--color-switch-active"));
-  const track = String(useThemeColor("--color-secondary-border"));
-
-  return (
-    <View
-      className="flex-row items-center gap-4 p-4"
-      style={{ opacity: props.disabled ? 0.45 : 1 }}
-    >
-      <SymbolView name={props.icon} size={22} tintColor={icon} type="monochrome" weight="regular" />
-      <Text className="flex-1 text-[17px] text-foreground">{props.label}</Text>
-      <Switch
-        disabled={props.disabled}
-        ios_backgroundColor={track}
-        onValueChange={props.onValueChange}
-        trackColor={{ false: track, true: activeTrack }}
-        value={props.value}
-      />
-    </View>
+      {revision ? (
+        <View className="flex-row items-center justify-between gap-4 p-4">
+          <Text className="text-[15px]">Source</Text>
+          <Text selectable className="shrink text-right text-[13px] text-foreground-muted">
+            {revision}
+          </Text>
+        </View>
+      ) : null}
+      {distribution ? (
+        <View className="flex-row items-center justify-between gap-4 p-4">
+          <Text className="text-[15px]">Installed via</Text>
+          <Text className="shrink text-right text-[13px] text-foreground-muted">
+            {distribution}
+          </Text>
+        </View>
+      ) : null}
+    </SettingsSection>
   );
 }

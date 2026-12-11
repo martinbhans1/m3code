@@ -17,20 +17,10 @@ import { useThemeColor } from "../lib/useThemeColor";
 export default function HomeRouteScreen() {
   const {
     projects,
-    serverConfigByEnvironmentId,
     state: catalogState,
     listedThreads,
+    serverConfigByEnvironmentId,
   } = useRemoteCatalog();
-  const orchestratorProjectKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const project of projects) {
-      const config = serverConfigByEnvironmentId[project.environmentId];
-      if (config?.settings.orchestratorProjectId === project.id) {
-        keys.add(scopedProjectKey(project.environmentId, project.id));
-      }
-    }
-    return keys;
-  }, [projects, serverConfigByEnvironmentId]);
   const { savedConnectionsById } = useRemoteEnvironmentState();
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,6 +190,17 @@ export default function HomeRouteScreen() {
       </Stack.Toolbar>
 
       <HomeScreen
+        serverConfigByEnvironmentId={serverConfigByEnvironmentId}
+        onNewThread={(project) =>
+          router.push({
+            pathname: "/new/draft",
+            params: {
+              environmentId: project.environmentId,
+              projectId: project.id,
+              title: project.title,
+            },
+          })
+        }
         projects={projects}
         threads={listedThreads}
         catalogState={catalogState}
@@ -207,7 +208,6 @@ export default function HomeRouteScreen() {
         searchQuery={searchQuery}
         hideCompleted={hideCompleted}
         selectedTagsByProject={selectedTagsByProject}
-        orchestratorProjectKeys={orchestratorProjectKeys}
         onAddConnection={() => router.push("/connections/new")}
         onSelectThread={(thread) => {
           rememberSearch();

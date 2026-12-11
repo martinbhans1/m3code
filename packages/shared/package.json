@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./threadSort": {
+      "types": "./src/threadSort.ts",
+      "import": "./src/threadSort.ts"
+    },
+    "./threadTitleTags": {
+      "types": "./src/threadTitleTags.ts",
+      "import": "./src/threadTitleTags.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"
@@ -258,6 +266,26 @@
     "./htmlRender": {
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
+    },
+    "./contextWindow": {
+      "types": "./src/contextWindow.ts",
+      "import": "./src/contextWindow.ts"
+    },
+    "./proposedPlan": {
+      "types": "./src/proposedPlan.ts",
+      "import": "./src/proposedPlan.ts"
+    },
+    "./followup": {
+      "types": "./src/followup.ts",
+      "import": "./src/followup.ts"
+    },
+    "./messageThreads": {
+      "types": "./src/messageThreads.ts",
+      "import": "./src/messageThreads.ts"
+    },
+    "./providerSettings": {
+      "types": "./src/providerSettings.ts",
+      "import": "./src/providerSettings.ts"
     }
   },
   "scripts": {

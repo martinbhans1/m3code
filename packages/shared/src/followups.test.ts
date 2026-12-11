@@ -1,5 +1,5 @@
 import type { OrchestrationThreadActivity } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { buildFollowupPrompt, derivePendingFollowups } from "./followups.ts";
 
@@ -26,6 +26,23 @@ const suggested = (sequence: number, id: string, status: string, detail: string 
   });
 
 describe("derivePendingFollowups", () => {
+  it("opens empty and populated threads when Hermes lacks Array.toSorted", () => {
+    const unsupported = vi.spyOn(Array.prototype, "toSorted").mockImplementation(() => {
+      throw new Error("Array.toSorted is unavailable in Hermes");
+    });
+    try {
+      expect(derivePendingFollowups([])).toEqual([]);
+      const activities = Object.freeze([
+        Object.freeze(suggested(3, "b", "pending")),
+        Object.freeze(suggested(2, "a", "dismissed")),
+        Object.freeze(suggested(1, "a", "pending")),
+      ]);
+      expect(derivePendingFollowups(activities).map((followup) => followup.id)).toEqual(["b"]);
+      expect(activities.map((entry) => entry.sequence)).toEqual([3, 2, 1]);
+    } finally {
+      unsupported.mockRestore();
+    }
+  });
   it("lets the latest record per follow-up decide whether it is still on the deck", () => {
     const pending = derivePendingFollowups([
       suggested(1, "a", "pending"),

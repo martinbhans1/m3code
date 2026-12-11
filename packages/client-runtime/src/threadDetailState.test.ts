@@ -371,3 +371,49 @@ describe("createThreadDetailManager", () => {
     expect(manager.getSnapshot(TARGET).data?.activities).toEqual([step]);
   });
 });
+
+it("surfaces a failed detail stream and retries it without losing its watchers", () => {
+  const mock = createMockClient();
+  const manager = createThreadDetailManager({
+    getRegistry: () => atomRegistry,
+    getClient: () => mock.client,
+  });
+  const release = manager.watch(TARGET);
+  const options = vi.mocked(mock.client.subscribeThread).mock.calls[0]?.[2];
+  options?.onError?.("Incompatible thread data");
+  expect(manager.getSnapshot(TARGET)).toMatchObject({
+    error: "Incompatible thread data",
+    isPending: false,
+  });
+  manager.retry(TARGET);
+  expect(manager.getSnapshot(TARGET)).toMatchObject({ error: null, isPending: true });
+  expect(mock.listeners.size).toBe(1);
+  mock.emit({ kind: "snapshot", snapshot: { snapshotSequence: 1, thread: BASE_THREAD } });
+  expect(manager.getSnapshot(TARGET).data?.id).toBe(BASE_THREAD.id);
+  release();
+  expect(mock.listeners.size).toBe(0);
+});
+
+it("rebinds detail streams when reconnect replaces a client in the same environment", () => {
+  const first = createMockClient();
+  const second = createMockClient();
+  let client = first.client;
+  let notify = () => {};
+  const manager = createThreadDetailManager({
+    getRegistry: () => atomRegistry,
+    getClient: () => client,
+    getClientIdentity: () => "env-local",
+    subscribeClientChanges: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+  });
+  const release = manager.watch(TARGET);
+  client = second.client;
+  notify();
+  expect(first.listeners.size).toBe(0);
+  expect(second.listeners.size).toBe(1);
+  second.emit({ kind: "snapshot", snapshot: { snapshotSequence: 1, thread: BASE_THREAD } });
+  expect(manager.getSnapshot(TARGET).data?.id).toBe(BASE_THREAD.id);
+  release();
+});

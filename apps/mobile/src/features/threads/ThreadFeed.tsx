@@ -1,3 +1,10 @@
+import {
+  buildCollapsedProposedPlanPreviewMarkdown,
+  proposedPlanTitle,
+} from "@t3tools/shared/proposedPlan";
+import { MessageNavigator } from "./MessageNavigator";
+import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
+import type { OrchestrationMessage } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { KeyboardAvoidingLegendList } from "@legendapp/list/keyboard";
@@ -24,7 +31,6 @@ import {
   type ColorValue,
   type TextStyle,
   useColorScheme,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { TouchableOpacity } from "react-native-gesture-handler";
@@ -89,7 +95,6 @@ import { loadTurnActivities } from "../../state/use-thread-detail";
 import { promoteLocalImageLinks } from "@t3tools/shared/localImage";
 import { parseSideChatLinkTarget } from "@t3tools/shared/sideChat";
 import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
-import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
 
 const THREAD_FEED_END_THRESHOLD = 80;
 const MESSAGE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
@@ -106,6 +111,12 @@ function formatMessageTime(input: string): string {
 }
 
 export interface ThreadFeedProps {
+  readonly onOpenPlan?: () => void;
+  readonly onMessageActions?: (message: OrchestrationMessage) => void;
+  readonly onOpenReplies?: (messageId: string) => void;
+  readonly replyCounts?: ReadonlyMap<string, number>;
+  readonly hideNavigator?: boolean;
+  readonly attachmentPreviewUris?: Readonly<Record<string, string>>;
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -132,6 +143,7 @@ const ThreadAttachmentImage = memo(function ThreadAttachmentImage(props: {
   readonly environmentId: EnvironmentId;
   readonly httpBaseUrl: string | null;
   readonly attachmentId: string;
+  readonly previewUri?: string | undefined;
   readonly className: string;
   readonly wrapperClassName?: string;
   readonly onPressImage: (uri: string) => void;
@@ -141,7 +153,7 @@ const ThreadAttachmentImage = memo(function ThreadAttachmentImage(props: {
     httpBaseUrl: props.httpBaseUrl,
     resource: { _tag: "attachment", attachmentId: props.attachmentId },
   });
-  const uri = asset.url;
+  const uri = props.previewUri ?? asset.url;
   return (
     <TouchableOpacity
       activeOpacity={0.7}
@@ -521,7 +533,7 @@ export const AssistantMarkdownText = memo(function AssistantMarkdownText(props: 
   );
 });
 
-function useMarkdownStyles(): MarkdownStyleSets {
+export function useMarkdownStyles(): MarkdownStyleSets {
   const colorScheme = useColorScheme();
   const colors = MARKDOWN_COLORS[colorScheme === "dark" ? "dark" : "light"];
   const inlineChipBackground = String(useThemeColor("--color-subtle"));
@@ -896,7 +908,18 @@ function renderFeedEntry(
   info: { item: ThreadFeedEntry; index: number },
   props: Pick<
     ThreadFeedProps,
-    "environmentId" | "httpBaseUrl" | "onSteerQueuedMessage" | "skills"
+    | "environmentId"
+    | "httpBaseUrl"
+    | "onSteerQueuedMessage"
+    | "skills"
+    | "bearerToken"
+    | "httpBaseUrl"
+    | "skills"
+    | "attachmentPreviewUris"
+    | "onOpenPlan"
+    | "onMessageActions"
+    | "onOpenReplies"
+    | "replyCounts"
   > & {
     readonly copiedRowId: string | null;
     readonly expandedWorkGroups: Record<string, boolean>;
@@ -913,11 +936,39 @@ function renderFeedEntry(
     readonly userBubbleColor: string | import("react-native").ColorValue;
     readonly markdownStyles: MarkdownStyleSets;
     readonly reviewCommentColors: ReviewCommentColors;
-    readonly reviewCommentBubbleWidth: number;
   },
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+
+  if (entry.type === "proposed-plan") {
+    const preview = buildCollapsedProposedPlanPreviewMarkdown(entry.plan.planMarkdown, {
+      maxLines: 6,
+    });
+    return (
+      <View className="mb-5 gap-3 rounded-2xl border border-separator bg-card p-4">
+        <Text className="text-[16px] font-t3-bold text-foreground">
+          {proposedPlanTitle(entry.plan.planMarkdown) ?? "Proposed plan"}
+        </Text>
+        <SelectableMarkdownText
+          markdown={preview}
+          textStyle={markdownStyles.assistant.nativeTextStyle}
+          skills={props.skills}
+        />
+        {props.onOpenPlan ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={props.onOpenPlan}
+            className="rounded-xl bg-subtle px-3 py-3"
+          >
+            <Text className="font-t3-bold text-foreground">
+              {entry.plan.implementedAt ? "View implementation" : "View & implement plan"}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
 
   if (entry.type === "turn-fold") {
     // A stopped turn that never reached a tool call has nothing behind the row.
@@ -958,7 +1009,6 @@ function renderFeedEntry(
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
     const timestampLabel = formatMessageTime(isUser ? message.createdAt : message.updatedAt);
     const attachments = message.attachments ?? [];
-    const hasReviewCommentContext = message.text.includes("<review_comment");
     const assistantTurnStillInProgress =
       message.role === "assistant" &&
       props.unsettledTurnId !== null &&
@@ -971,12 +1021,13 @@ function renderFeedEntry(
 
     if (isUser) {
       return (
-        <View className="mb-5 items-end">
+        <View className="mb-5 w-full items-end">
           <View
-            className="max-w-[85%] gap-2 rounded-[20px] px-3.5 py-2.5"
+            className="gap-2 rounded-[20px] px-3.5 py-2.5"
             style={{
               backgroundColor: userBubbleColor,
-              ...(hasReviewCommentContext ? { width: props.reviewCommentBubbleWidth } : null),
+              // Native markdown needs a definite parent width to measure wrapped lines.
+              width: "85%",
             }}
           >
             {message.text.trim().length > 0 ? (
@@ -1000,6 +1051,7 @@ function renderFeedEntry(
                   environmentId={props.environmentId}
                   httpBaseUrl={props.httpBaseUrl}
                   attachmentId={attachment.id}
+                  previewUri={props.attachmentPreviewUris?.[attachment.id]}
                   className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
                   onPressImage={props.onPressImage}
                 />
@@ -1014,17 +1066,41 @@ function renderFeedEntry(
             )}
           </View>
           <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            {(props.replyCounts?.get(message.id) ?? 0) > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => props.onOpenReplies?.(message.id)}
+                className="p-2"
+              >
+                <Text className="text-foreground-muted">
+                  {props.replyCounts?.get(message.id)} replies
+                </Text>
+              </Pressable>
+            ) : null}
             <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
               {timestampLabel}
             </Text>
             {message.text.trim().length > 0 ? (
-              <CopyTextButton
-                accessibilityLabel="Copy message"
-                text={message.text}
-                tintColor={iconSubtleColor}
-                buttonSize={28}
-                iconSize={13}
-              />
+              <>
+                {props.onMessageActions ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Message actions"
+                    onPress={() => props.onMessageActions?.(message)}
+                    hitSlop={8}
+                    className="p-2"
+                  >
+                    <Text className="text-foreground-muted">•••</Text>
+                  </Pressable>
+                ) : null}
+                <CopyTextButton
+                  accessibilityLabel="Copy message"
+                  text={message.text}
+                  tintColor={iconSubtleColor}
+                  buttonSize={28}
+                  iconSize={13}
+                />
+              </>
             ) : null}
           </View>
         </View>
@@ -1064,6 +1140,7 @@ function renderFeedEntry(
               environmentId={props.environmentId}
               httpBaseUrl={props.httpBaseUrl}
               attachmentId={attachment.id}
+              previewUri={props.attachmentPreviewUris?.[attachment.id]}
               wrapperClassName="mt-1.5"
               className="aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
               onPressImage={props.onPressImage}
@@ -1079,6 +1156,28 @@ function renderFeedEntry(
         )}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
+            {props.onMessageActions ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Message actions"
+                onPress={() => props.onMessageActions?.(message)}
+                hitSlop={8}
+                className="p-2"
+              >
+                <Text className="text-foreground-muted">•••</Text>
+              </Pressable>
+            ) : null}
+            {(props.replyCounts?.get(message.id) ?? 0) > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => props.onOpenReplies?.(message.id)}
+                className="p-2"
+              >
+                <Text className="text-foreground-muted">
+                  {props.replyCounts?.get(message.id)} replies
+                </Text>
+              </Pressable>
+            ) : null}
             <CopyTextButton
               accessibilityLabel="Copy message"
               text={message.text}
@@ -1097,14 +1196,20 @@ function renderFeedEntry(
 
   if (entry.type === "queued-message") {
     return (
-      <View className="mb-5 items-end">
+      <View className="mb-5 w-full items-end">
         <View
-          className="max-w-[85%] gap-2 rounded-[22px] rounded-br-[6px] px-3.5 py-2.5 opacity-60"
-          style={{ backgroundColor: userBubbleColor }}
+          className="gap-2 rounded-[22px] rounded-br-[6px] px-3.5 py-2.5 opacity-60"
+          style={{ backgroundColor: userBubbleColor, width: "85%" }}
         >
-          <Text className="font-sans text-[15px] leading-[22px] text-white">
-            {entry.queuedMessage.text}
-          </Text>
+          <CollapsibleUserMessage
+            key={entry.queuedMessage.messageId}
+            backgroundColor={userBubbleColor}
+            lineHeight={22}
+          >
+            <Text className="font-sans text-[15px] leading-[22px] text-white">
+              {entry.queuedMessage.text}
+            </Text>
+          </CollapsibleUserMessage>
           {entry.queuedMessage.attachments.length > 0 ? (
             <Text className="font-t3-medium text-xs text-white/75">
               {attachmentCountLabel(entry.queuedMessage.attachments.length)}
@@ -1113,7 +1218,9 @@ function renderFeedEntry(
         </View>
         <View className="mt-1.5 flex-row items-center gap-2 px-1">
           <Text className="text-right font-t3-medium text-xs text-neutral-600 dark:text-neutral-400">
-            {entry.sending ? "dispatching" : `${relativeTime(entry.createdAt)} • pending`}
+            {entry.sending
+              ? "Sending…"
+              : (entry.queuedMessage.error ?? `${relativeTime(entry.createdAt)} • queued`)}
           </Text>
           {!entry.sending && props.onSteerQueuedMessage ? (
             <Pressable
@@ -1496,7 +1603,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const isNearEndRef = useRef(true);
   const initialScrollReadyRef = useRef(false);
   const lastContentHeightRef = useRef(0);
-  const { width: viewportWidth } = useWindowDimensions();
   const [interactionState, setInteractionState] = useState<{
     readonly copiedRowId: string | null;
     readonly expandedWorkGroups: Record<string, boolean>;
@@ -1511,8 +1617,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds } = interactionState;
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
   const horizontalPadding = props.layoutVariant === "split" ? 20 : 16;
-  const contentWidth = Math.max(0, viewportWidth - horizontalPadding * 2);
-  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const insets = useSafeAreaInsets();
   const topContentInset = props.contentTopInset ?? insets.top + 44;
   const bottomContentInset = props.contentBottomInset ?? 18;
@@ -1556,12 +1660,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reviewCommentColors = useReviewCommentColors();
   const listAppearanceData = useMemo(
     () => ({
+      onOpenPlan: props.onOpenPlan,
+      onMessageActions: props.onMessageActions,
+      onOpenReplies: props.onOpenReplies,
+      replyCounts: props.replyCounts,
       iconSubtleColor,
       markdownStyles,
       reviewCommentColors,
       userBubbleColor,
     }),
-    [iconSubtleColor, markdownStyles, reviewCommentColors, userBubbleColor],
+    [
+      props.onOpenPlan,
+      props.onMessageActions,
+      props.onOpenReplies,
+      props.replyCounts,
+      iconSubtleColor,
+      markdownStyles,
+      reviewCommentColors,
+      userBubbleColor,
+    ],
+  );
+  const userMessages = useMemo(
+    () =>
+      props.feed.flatMap((e) =>
+        e.type === "message" && e.message.role === "user" ? [e.message] : [],
+      ),
+    [props.feed],
   );
   const presentedFeed = useMemo(
     () => deriveThreadFeedPresentation(props.feed, props.latestTurn, expandedTurnIds),
@@ -1605,6 +1729,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         },
         THREAD_FEED_END_THRESHOLD,
       );
+      if (isNearEndRef.current) suppressAutoFollowRef.current = false;
     },
     [],
   );
@@ -1786,6 +1911,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     (info: { item: ThreadFeedEntry; index: number }) =>
       renderFeedEntry(info, {
         environmentId: props.environmentId,
+        onOpenPlan: props.onOpenPlan,
+        onMessageActions: props.onMessageActions,
+        onOpenReplies: props.onOpenReplies,
+        replyCounts: props.replyCounts,
+        attachmentPreviewUris: props.attachmentPreviewUris,
+        bearerToken: props.bearerToken,
         copiedRowId,
         httpBaseUrl: props.httpBaseUrl,
         onSteerQueuedMessage: props.onSteerQueuedMessage,
@@ -1803,7 +1934,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         userBubbleColor,
         markdownStyles,
         reviewCommentColors,
-        reviewCommentBubbleWidth,
         skills: props.skills,
       }),
     [
@@ -1816,7 +1946,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       userBubbleColor,
       markdownStyles,
       reviewCommentColors,
-      reviewCommentBubbleWidth,
       onCopyWorkRow,
       onPressImage,
       openAttachment,
@@ -1824,10 +1953,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       onToggleWorkGroup,
       onToggleWorkRow,
       props.environmentId,
+      props.onOpenPlan,
+      props.onMessageActions,
+      props.onOpenReplies,
+      props.replyCounts,
+      props.attachmentPreviewUris,
+      props.bearerToken,
       props.httpBaseUrl,
       props.onSteerQueuedMessage,
       props.skills,
     ],
+  );
+
+  const jumpToMessage = useCallback(
+    (id: string) => {
+      const index = presentedFeed.findIndex((e) => e.type === "message" && e.message.id === id);
+      if (index < 0) return;
+      isNearEndRef.current = false;
+      suppressAutoFollowRef.current = true;
+      void listRef.current?.scrollToIndex({
+        index,
+        animated: false,
+        viewPosition: 0,
+        viewOffset: -topContentInset - 16,
+      });
+    },
+    [presentedFeed, topContentInset],
   );
 
   if (props.feed.length === 0) {
@@ -1897,6 +2048,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               />
             </View>
 
+            {!props.hideNavigator && !props.composerExpanded ? (
+              <MessageNavigator
+                messages={userMessages}
+                top={topContentInset}
+                bottom={bottomContentInset}
+                onJump={jumpToMessage}
+              />
+            ) : null}
             <ImageViewing
               images={expandedImage ? [{ uri: expandedImage }] : []}
               imageIndex={0}

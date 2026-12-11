@@ -1,3 +1,5 @@
+import { useNavigationPreferences } from "../../state/use-navigation-preferences";
+import { ignoreWhitespaceChanges } from "./whitespaceDiff";
 import { useEffect, useMemo } from "react";
 
 import { countReviewCommentContexts, parseReviewInlineComments } from "./reviewCommentSelection";
@@ -43,7 +45,8 @@ export function useReviewDiffData(input: {
   readonly draftMessage: string;
 }) {
   const { draftMessage, selectedSection, threadKey } = input;
-  const parsedDiff = useMemo(
+  const preferences = useNavigationPreferences();
+  const originalParsedDiff = useMemo(
     () =>
       measureReviewWork("parse-diff", () =>
         getCachedReviewParsedDiff({
@@ -53,6 +56,13 @@ export function useReviewDiffData(input: {
         }),
       ),
     [selectedSection?.diff, selectedSection?.id, threadKey],
+  );
+  const parsedDiff = useMemo(
+    () =>
+      preferences.diffIgnoreWhitespace
+        ? ignoreWhitespaceChanges(originalParsedDiff)
+        : originalParsedDiff,
+    [originalParsedDiff, preferences.diffIgnoreWhitespace],
   );
   const headerDiffSummary = useMemo(() => formatHeaderDiffSummary(parsedDiff), [parsedDiff]);
   const inlineReviewComments = useMemo(

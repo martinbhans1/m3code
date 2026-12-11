@@ -26,6 +26,11 @@ export interface CachedShellSnapshot {
 }
 
 export interface MobilePreferences {
+  readonly notificationsEnabled?: boolean;
+  readonly notifyOnApproval?: boolean;
+  readonly notifyOnInput?: boolean;
+  readonly notifyOnCompletion?: boolean;
+  readonly notifyOnFailure?: boolean;
   readonly liveActivitiesEnabled?: boolean;
   readonly terminalFontSize?: number;
 }
@@ -97,41 +102,59 @@ export async function loadCachedShellSnapshot(
   }
 }
 
+// Serialize per-environment cache mutations, including removal, so asynchronous
+// writes cannot resurrect a disconnected environment or overwrite newer data.
+const shellCacheOperations = new Map<EnvironmentId, Promise<void>>();
+function queueShellCacheOperation(environmentId: EnvironmentId, operation: () => Promise<void>) {
+  const next = (shellCacheOperations.get(environmentId) ?? Promise.resolve()).then(operation);
+  shellCacheOperations.set(environmentId, next);
+  void next.finally(() => {
+    if (shellCacheOperations.get(environmentId) === next)
+      shellCacheOperations.delete(environmentId);
+  });
+  return next;
+}
+
 export async function saveCachedShellSnapshot(
   environmentId: EnvironmentId,
   snapshot: OrchestrationShellSnapshot,
 ): Promise<void> {
-  try {
-    const { File } = await import("expo-file-system");
-    const directory = await getShellSnapshotCacheDirectory();
-    const file = new File(directory, cachedShellSnapshotFileName(environmentId));
-    const document: CachedShellSnapshot = {
-      schemaVersion: SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
-      environmentId,
-      snapshotReceivedAt: new Date().toISOString(),
-      snapshot,
-    };
+  return queueShellCacheOperation(environmentId, async () => {
+    try {
+      const { File } = await import("expo-file-system");
+      const directory = await getShellSnapshotCacheDirectory();
+      const file = new File(directory, cachedShellSnapshotFileName(environmentId));
+      const document: CachedShellSnapshot = {
+        schemaVersion: SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
+        environmentId,
+        snapshotReceivedAt: new Date().toISOString(),
+        snapshot,
+      };
 
-    if (!file.exists) {
-      file.create({ intermediates: true, overwrite: true });
+      if (!file.exists) {
+        file.create({ intermediates: true, overwrite: true });
+      }
+      const { writeAsStringAsync } = await import("expo-file-system/legacy");
+      await writeAsStringAsync(file.uri, JSON.stringify(encodeCachedShellSnapshot(document)));
+    } catch {
+      // Cache persistence is best-effort and should never block live data.
     }
-    file.write(JSON.stringify(encodeCachedShellSnapshot(document)));
-  } catch {
-    // Cache persistence is best-effort and should never block live data.
-  }
+  });
 }
 
 export async function clearCachedShellSnapshot(environmentId: EnvironmentId): Promise<void> {
-  try {
-    const { File } = await import("expo-file-system");
-    const directory = await getShellSnapshotCacheDirectory();
-    const file = new File(directory, cachedShellSnapshotFileName(environmentId));
-    if (file.exists) {
-      file.delete();
+  return queueShellCacheOperation(environmentId, async () => {
+    try {
+      const { File } = await import("expo-file-system");
+      const directory = await getShellSnapshotCacheDirectory();
+      const file = new File(directory, cachedShellSnapshotFileName(environmentId));
+      if (file.exists) {
+        file.delete();
+      }
+    } catch {
+      // Ignore cache cleanup failures.
     }
-  } catch {
-    // Ignore cache cleanup failures.
-  }
+  });
 }
 
 export async function loadSavedConnections(): Promise<ReadonlyArray<SavedRemoteConnection>> {
@@ -215,11 +238,18 @@ export async function loadPreferences(): Promise<MobilePreferences> {
     return {};
   }
 
-  const preferences: {
-    liveActivitiesEnabled?: boolean;
-    terminalFontSize?: number;
-  } = {};
+  const preferences: { -readonly [Key in keyof MobilePreferences]?: MobilePreferences[Key] } = {};
 
+  for (const key of [
+    "notificationsEnabled",
+    "notifyOnApproval",
+    "notifyOnInput",
+    "notifyOnCompletion",
+    "notifyOnFailure",
+  ] as const) {
+    if (typeof parsed[key] === "boolean")
+      (preferences as Record<string, unknown>)[key] = parsed[key];
+  }
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }

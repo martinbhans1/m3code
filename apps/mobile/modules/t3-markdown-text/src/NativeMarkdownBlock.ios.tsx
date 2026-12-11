@@ -347,8 +347,18 @@ function NativeTableGrid(props: {
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
   const { rows } = props;
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const columnCount = Math.max(1, ...rows.map((row) => row.children?.length ?? 0));
+  // Fill the message's inner width, keeping the existing readable minimum for
+  // wide tables. The two border pixels belong to the table, not its columns.
+  const columnWidth = Math.max(160, (viewportWidth - 2) / columnCount);
   return (
-    <ScrollView horizontal bounces={false} showsHorizontalScrollIndicator={false}>
+    <ScrollView
+      horizontal
+      bounces={false}
+      showsHorizontalScrollIndicator={false}
+      onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
+    >
       <View
         style={{
           borderColor: props.textStyle.dividerColor,
@@ -372,7 +382,7 @@ function NativeTableGrid(props: {
               <View
                 key={nodeKey(cell, cellIndex)}
                 style={{
-                  width: 160,
+                  width: columnWidth,
                   borderLeftColor: props.textStyle.dividerColor,
                   borderLeftWidth: cellIndex === 0 ? 0 : 1,
                   paddingHorizontal: 10,

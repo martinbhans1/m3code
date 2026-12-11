@@ -1,3 +1,4 @@
+import { useNavigationPreferences } from "../../state/use-navigation-preferences";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocalSearchParams } from "expo-router";
 import Stack from "expo-router/stack";
@@ -105,6 +106,7 @@ function ReviewSelectionActionBar(props: {
 }
 
 export function ReviewSheet() {
+  const preferences = useNavigationPreferences();
   const insets = useSafeAreaInsets();
   const colorScheme = useColorScheme();
   const headerForeground = String(useThemeColor("--color-foreground"));
@@ -154,6 +156,7 @@ export function ReviewSheet() {
     nativeReviewDiffData,
   });
   const nativeBridge = useNativeReviewDiffBridge({
+    wordWrap: preferences.diffWordWrap,
     threadKey: reviewCache.threadKey,
     sectionId: selectedSection?.id ?? null,
     diff: selectedSection?.diff,

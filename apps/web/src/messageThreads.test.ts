@@ -207,3 +207,19 @@ describe("anchorForActiveTurn", () => {
     expect(anchorForActiveTurn(partition, TurnId.make("turn-3"))).toBeNull();
   });
 });
+
+it("keeps late events from a previously seen main turn out of a new side reply", () => {
+  const entries = [
+    userMessage("u1", "1"),
+    assistantMessage("a1", "2", "main-turn"),
+    userMessage("reply", "3", "a1"),
+    workEntry("late-main", "4", "main-turn"),
+    assistantMessage("reply-answer", "5", "reply-turn"),
+  ];
+  const result = partitionMessageThreads(entries);
+  expect(result.mainEntries.map((e) => e.id)).toEqual(["u1", "a1", "late-main"]);
+  expect(result.threadsByAnchorId.get(MessageId.make("a1"))?.entries.map((e) => e.id)).toEqual([
+    "reply",
+    "reply-answer",
+  ]);
+});

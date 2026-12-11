@@ -22,7 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/unstable/http";
+import { Cookies, FetchHttpClient, HttpClient, HttpClientError } from "effect/unstable/http";
 import * as HttpApiClient from "effect/unstable/httpapi/HttpApiClient";
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
@@ -217,6 +217,44 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
     }),
   );
   return response;
+});
+
+/** Native clients persist the session issued by the existing web password endpoint. */
+export const bootstrapRemotePasswordSession = Effect.fn(
+  "clientRuntime.remote.bootstrapRemotePasswordSession",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly password: string;
+  readonly timeoutMs?: number;
+}) {
+  const client = yield* makeEnvironmentHttpApiClient(input.httpBaseUrl);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS;
+  const session = yield* executeRemoteRequest(
+    remoteEndpointUrl(input.httpBaseUrl, "/api/auth/session"),
+    timeoutMs,
+    client.auth.session({ headers: {} }),
+  );
+  const requestUrl = remoteEndpointUrl(input.httpBaseUrl, "/api/auth/password-session");
+  const [result, response] = yield* executeRemoteRequest(
+    requestUrl,
+    timeoutMs,
+    client.auth.passwordSession({
+      payload: { password: input.password.trim() },
+      responseMode: "decoded-and-response",
+    }),
+  );
+  // React Native exposes Set-Cookie through headers, but lacks Headers.getSetCookie().
+  const setCookie = response.headers["set-cookie"];
+  const cookie = setCookie
+    ? Cookies.fromSetCookie([setCookie]).cookies[session.auth.sessionCookieName]
+    : undefined;
+  if (!cookie?.value) {
+    return yield* new RemoteEnvironmentAuthInvalidJsonError({
+      message: "The server did not return a password sign-in session.",
+      cause: "Missing session cookie",
+    });
+  }
+  return { sessionToken: cookie.value, expiresAt: result.expiresAt };
 });
 
 export const bootstrapRemoteBearerSession = Effect.fn(

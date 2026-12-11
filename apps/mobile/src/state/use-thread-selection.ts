@@ -2,8 +2,6 @@ import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import { EnvironmentScopedThreadShell } from "@t3tools/client-runtime";
-import { EnvironmentScopedProjectShell } from "@t3tools/client-runtime";
 import { useRemoteCatalog } from "./use-remote-catalog";
 import { useRemoteEnvironmentState } from "./use-remote-environment-registry";
 
@@ -15,42 +13,8 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return value ?? null;
 }
 
-function deriveSelectedThread(
-  selectedThreadRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
-  threads: ReadonlyArray<EnvironmentScopedThreadShell>,
-): EnvironmentScopedThreadShell | null {
-  if (!selectedThreadRef) {
-    return null;
-  }
-
-  return (
-    threads.find(
-      (thread) =>
-        thread.environmentId === selectedThreadRef.environmentId &&
-        thread.id === selectedThreadRef.threadId,
-    ) ?? null
-  );
-}
-
-function deriveSelectedThreadProject(
-  selectedThread: EnvironmentScopedThreadShell | null,
-  projects: ReadonlyArray<EnvironmentScopedProjectShell>,
-): EnvironmentScopedProjectShell | null {
-  if (!selectedThread) {
-    return null;
-  }
-
-  return (
-    projects.find(
-      (project) =>
-        project.environmentId === selectedThread.environmentId &&
-        project.id === selectedThread.projectId,
-    ) ?? null
-  );
-}
-
 export function useThreadSelection() {
-  const { projects, threads } = useRemoteCatalog();
+  const { projectsByKey, threadsByKey } = useRemoteCatalog();
   const { environmentStateById, savedConnectionsById } = useRemoteEnvironmentState();
   const params = useLocalSearchParams<{
     environmentId?: string | string[];
@@ -69,13 +33,20 @@ export function useThreadSelection() {
     };
   }, [params.environmentId, params.threadId]);
   const selectedThread = useMemo(
-    () => deriveSelectedThread(selectedThreadRef, threads),
-    [selectedThreadRef, threads],
+    () =>
+      selectedThreadRef
+        ? (threadsByKey.get(`${selectedThreadRef.environmentId}:${selectedThreadRef.threadId}`) ??
+          null)
+        : null,
+    [selectedThreadRef, threadsByKey],
   );
 
   const selectedThreadProject = useMemo(
-    () => deriveSelectedThreadProject(selectedThread, projects),
-    [projects, selectedThread],
+    () =>
+      selectedThread
+        ? (projectsByKey.get(`${selectedThread.environmentId}:${selectedThread.projectId}`) ?? null)
+        : null,
+    [projectsByKey, selectedThread],
   );
 
   const selectedEnvironmentConnection = selectedThread

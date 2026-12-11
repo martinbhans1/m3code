@@ -23,6 +23,7 @@ type RpcMethod<TTag extends RpcTag> = WsRpcProtocolClient[TTag];
 type RpcInput<TTag extends RpcTag> = Parameters<RpcMethod<TTag>>[0];
 
 interface StreamSubscriptionOptions {
+  readonly onError?: (message: string) => void;
   readonly onResubscribe?: () => void;
 }
 
