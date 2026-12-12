@@ -229,10 +229,11 @@ import { resolveEffectiveEnvMode, resolveEnvironmentOptionLabel } from "./Branch
 import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
+import { subagentTranscriptLoader } from "./chat/SubagentTranscript";
 import { SecretRequestCards } from "./chat/SecretRequestCards";
 import {
   buildResumeInterruptedPrompt,
-  canStopSubagents,
+  providerControlsSubagents,
   deriveBackgroundWork,
 } from "../backgroundWork";
 import { isIdleCompactionMessageId } from "@t3tools/shared/idleCompaction";
@@ -1999,7 +2000,7 @@ function ChatViewContent(props: ChatViewProps) {
     [backgroundSessionStatus, latestUserMessageAt, threadActivities],
   );
   const activeThreadIdForSubagents = activeThread?.id ?? null;
-  const subagentsCanStop = canStopSubagents(activeThread?.session?.provider);
+  const subagentsAreControllable = providerControlsSubagents(activeThread?.session?.provider);
   const onStopSubagent = useCallback(
     async (taskId: string) => {
       const api = readEnvironmentApi(environmentId);
@@ -2007,6 +2008,13 @@ function ChatViewContent(props: ChatViewProps) {
         throw new Error("Not connected");
       }
       await api.orchestration.stopSubagent({ threadId: activeThreadIdForSubagents, taskId });
+    },
+    [activeThreadIdForSubagents, environmentId],
+  );
+  const onLoadSubagentTranscript = useCallback(
+    async (taskId: string) => {
+      if (!activeThreadIdForSubagents) throw new Error("Not connected");
+      return subagentTranscriptLoader(environmentId, activeThreadIdForSubagents, taskId)();
     },
     [activeThreadIdForSubagents, environmentId],
   );
@@ -6455,7 +6463,10 @@ function ChatViewContent(props: ChatViewProps) {
                       turnIsRunning={isWorking}
                       canResume={!isSendBusy && !isConnecting && !activeEnvironmentUnavailable}
                       onResume={() => void onResumeInterruptedWork()}
-                      onStopTask={subagentsCanStop ? onStopSubagent : undefined}
+                      onStopTask={subagentsAreControllable ? onStopSubagent : undefined}
+                      onLoadTranscript={
+                        subagentsAreControllable ? onLoadSubagentTranscript : undefined
+                      }
                     />
                   ) : null}
                   {isServerThread && activeThread ? (

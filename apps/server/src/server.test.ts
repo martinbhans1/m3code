@@ -5595,7 +5595,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect("routes a stop for one subagent to the provider service", () =>
+  it.effect("routes stopping and reading one subagent to the provider service", () =>
     Effect.gen(function* () {
       const stopped: Array<{ threadId: string; taskId: string }> = [];
       yield* buildAppUnderTest({
@@ -5604,6 +5604,12 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             stopTask: (input) =>
               Effect.sync(() => {
                 stopped.push({ threadId: input.threadId, taskId: input.taskId });
+              }),
+            readSubagentTranscript: (input) =>
+              Effect.succeed({
+                found: true,
+                entries: [{ kind: "text" as const, at: null, text: `working of ${input.taskId}` }],
+                omittedEntries: 0,
               }),
           },
         },
@@ -5619,6 +5625,18 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         ),
       );
       assert.deepEqual(stopped, [{ threadId: "thread-1", taskId: "a919d30e80a967e97" }]);
+
+      const transcript = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[ORCHESTRATION_WS_METHODS.getSubagentTranscript]({
+            threadId: ThreadId.make("thread-1"),
+            taskId: "a919d30e80a967e97",
+          }),
+        ),
+      );
+      assert.deepEqual(transcript.entries, [
+        { kind: "text", at: null, text: "working of a919d30e80a967e97" },
+      ]);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 

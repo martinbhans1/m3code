@@ -205,6 +205,7 @@ describe("ProviderSessionReaper", () => {
       },
       rollbackConversation: () => unsupported(),
       stopTask: () => unsupported(),
+      readSubagentTranscript: () => unsupported(),
       streamEvents: Stream.empty,
     };
 

@@ -9,6 +9,7 @@
  */
 import type {
   ApprovalRequestId,
+  OrchestrationSubagentTranscript,
   ProviderApprovalDecision,
   ProviderDriverKind,
   ProviderUserInputAnswers,
@@ -74,6 +75,19 @@ export interface ProviderAdapterShape<TError> {
    * UI offers no stop control for their tasks.
    */
   readonly stopTask?: (threadId: ThreadId, taskId: string) => Effect.Effect<void, TError>;
+
+  /**
+   * Read one subagent's own working from the provider's records. Works with
+   * or without a live session — `resumeCursor` and `cwd` are the thread's
+   * persisted binding, used when no session is running. Optional, like
+   * `stopTask`.
+   */
+  readonly readSubagentTranscript?: (input: {
+    readonly threadId: ThreadId;
+    readonly taskId: string;
+    readonly resumeCursor: unknown;
+    readonly cwd: string | undefined;
+  }) => Effect.Effect<OrchestrationSubagentTranscript, TError>;
 
   /**
    * Respond to an interactive approval request.

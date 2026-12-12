@@ -82,6 +82,27 @@ describe("BackgroundWorkBar", () => {
     expect(onStopTask).toHaveBeenCalledExactlyOnceWith("a2");
   });
 
+  it("opens a subagent onto its whole working when the provider can read it", async () => {
+    const onLoadTranscript = vi.fn(async (taskId: string) => ({
+      found: true,
+      entries: [{ kind: "text" as const, at: null, text: `Working of ${taskId}` }],
+      omittedEntries: 0,
+    }));
+    await render(
+      <BackgroundWorkBar
+        work={{ running: [task("a1", "Fix backend")], interrupted: [] }}
+        turnIsRunning
+        canResume
+        onResume={() => {}}
+        onLoadTranscript={onLoadTranscript}
+      />,
+    );
+    await page.getByRole("button", { name: /1 subagent running/ }).click();
+    await page.getByRole("button", { name: /Fix backend/ }).click();
+    await expect.element(page.getByText("Working of a1")).toBeVisible();
+    expect(onLoadTranscript).toHaveBeenCalledWith("a1");
+  });
+
   it("says why a stop failed", async () => {
     await render(
       <BackgroundWorkBar

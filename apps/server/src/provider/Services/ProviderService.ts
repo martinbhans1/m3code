@@ -12,6 +12,7 @@
  * @module ProviderService
  */
 import type {
+  OrchestrationSubagentTranscript,
   ProviderInterruptTurnInput,
   ProviderInstanceId,
   ProviderRespondToRequestInput,
@@ -113,6 +114,16 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     readonly taskId: string;
   }) => Effect.Effect<void, ProviderServiceError>;
+
+  /**
+   * Read one subagent's own working (brief, text, thinking, tool calls) from
+   * the provider's records. Needs no live session; empty when the provider
+   * keeps none.
+   */
+  readonly readSubagentTranscript: (input: {
+    readonly threadId: ThreadId;
+    readonly taskId: string;
+  }) => Effect.Effect<OrchestrationSubagentTranscript, ProviderServiceError>;
 
   /**
    * Canonical provider runtime event stream.

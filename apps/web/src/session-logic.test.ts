@@ -755,6 +755,39 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.map((entry) => entry.id)).toEqual(["tool-complete"]);
   });
 
+  it("marks the line that closes a subagent with its task id, not a command's", () => {
+    const entries = deriveWorkLogEntries([
+      makeActivity({
+        id: "agent-start",
+        createdAt: "2026-02-23T00:00:01.000Z",
+        kind: "task.started",
+        payload: { taskId: "a1", taskType: "local_agent" },
+      }),
+      makeActivity({
+        id: "bash-start",
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "task.started",
+        payload: { taskId: "b1", taskType: "local_bash" },
+      }),
+      makeActivity({
+        id: "agent-done",
+        createdAt: "2026-02-23T00:00:03.000Z",
+        kind: "task.completed",
+        payload: { taskId: "a1", status: "completed" },
+      }),
+      makeActivity({
+        id: "bash-done",
+        createdAt: "2026-02-23T00:00:04.000Z",
+        kind: "task.completed",
+        payload: { taskId: "b1", status: "completed" },
+      }),
+    ]);
+    expect(entries.map((entry) => [entry.id, entry.subagentTaskId])).toEqual([
+      ["agent-done", "a1"],
+      ["bash-done", undefined],
+    ]);
+  });
+
   it("omits task.started but shows task.progress and task.completed", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

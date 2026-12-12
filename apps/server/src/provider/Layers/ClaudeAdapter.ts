@@ -77,6 +77,7 @@ import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { CLAUDE_USAGE_METHOD } from "../ClaudeUsage.ts";
 import { projectToolServerMatchesPath } from "@t3tools/contracts";
 import { claudeSessionTranscriptExists, makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
+import { makeClaudeSubagentTranscriptReader } from "../Drivers/ClaudeSubagentTranscript.ts";
 import { seedHistoryNoticeMessage, type SeedHistoryReason } from "../sessionSeedHistory.ts";
 import { readProjectToolServers } from "../ProjectToolServerRegistry.ts";
 import {
@@ -5030,6 +5031,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
+  const readSubagentTranscriptFile = yield* makeClaudeSubagentTranscriptReader({
+    config: claudeSettings,
+    environment: options?.environment,
+  }).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+
+  // A live session knows its own id and workspace; otherwise the thread's
+  // persisted resume cursor and cwd name where the transcript was written.
+  const readSubagentTranscript: NonNullable<ClaudeAdapterShape["readSubagentTranscript"]> =
+    Effect.fn("readSubagentTranscript")(function* (input) {
+      const context = sessions.get(input.threadId);
+      const live = context && !context.stopped ? context : undefined;
+      return yield* readSubagentTranscriptFile({
+        taskId: input.taskId,
+        sessionId: live?.resumeSessionId ?? readClaudeResumeState(input.resumeCursor)?.resume,
+        cwd: live?.session.cwd ?? input.cwd,
+      });
+    });
+
   const readThread: ClaudeAdapterShape["readThread"] = Effect.fn("readThread")(
     function* (threadId) {
       const context = yield* requireSession(threadId);
@@ -5139,6 +5161,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     sendTurn,
     interruptTurn,
     stopTask,
+    readSubagentTranscript,
     readThread,
     rollbackThread,
     respondToRequest,

@@ -2171,10 +2171,58 @@ describe("ClaudeAdapterLive", () => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "full-access",
       });
-      yield* adapter.stopTask!(THREAD_ID, "a1b2c3");
+      const stopTask = adapter.stopTask;
+      assert.isDefined(stopTask);
+      if (!stopTask) return;
+      yield* stopTask(THREAD_ID, "a1b2c3");
       assert.deepEqual(harness.query.stopTaskCalls, ["a1b2c3"]);
       assert.equal(harness.query.interruptCalls.length, 0);
     }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("reads a subagent's working from disk without a live session", () => {
+    const configDir = mkdtempSync(path.join(os.tmpdir(), "claude-subagent-adapter-"));
+    const cwd = path.join(configDir, "repo");
+    const sessionId = "11111111-2222-3333-4444-555555555555";
+    const subagentsDir = path.join(
+      configDir,
+      "projects",
+      cwd.replace(/[^a-zA-Z0-9]/g, "-"),
+      sessionId,
+      "subagents",
+    );
+    mkdirSync(subagentsDir, { recursive: true });
+    writeFileSync(
+      path.join(subagentsDir, "agent-a1b2c3.jsonl"),
+      [
+        JSON.stringify({ type: "user", message: { content: "Review the diff." } }),
+        JSON.stringify({
+          type: "assistant",
+          message: { content: [{ type: "text", text: "Looks right." }] },
+        }),
+      ].join("\n"),
+    );
+    const harness = makeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const read = adapter.readSubagentTranscript;
+      assert.isDefined(read);
+      if (!read) return;
+      const transcript = yield* read({
+        threadId: THREAD_ID,
+        taskId: "a1b2c3",
+        resumeCursor: { threadId: THREAD_ID, resume: sessionId },
+        cwd,
+      });
+      assert.deepEqual(
+        transcript.entries.map((entry) => (entry.kind === "tool" ? entry.name : entry.text)),
+        ["Review the diff.", "Looks right."],
+      );
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => rmSync(configDir, { recursive: true, force: true }))),
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
     );

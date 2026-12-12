@@ -33,6 +33,7 @@ export const ORCHESTRATION_WS_METHODS = {
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
   stopSubagent: "orchestration.stopSubagent",
+  getSubagentTranscript: "orchestration.getSubagentTranscript",
 } as const;
 
 export const ProviderApprovalPolicy = Schema.Literals([
@@ -738,6 +739,39 @@ export const OrchestrationSubagentInput = Schema.Struct({
   taskId: TrimmedNonEmptyString,
 });
 export type OrchestrationSubagentInput = typeof OrchestrationSubagentInput.Type;
+
+/**
+ * One step of a subagent's own working, read from the provider's transcript:
+ * the brief it was given, what it wrote and thought, and each tool it ran.
+ * Long text is cut short; `at` is when the provider recorded it.
+ */
+export const OrchestrationSubagentTranscriptEntry = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["prompt", "text", "thinking"]),
+    at: Schema.NullOr(Schema.String),
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("tool"),
+    at: Schema.NullOr(Schema.String),
+    toolUseId: Schema.String,
+    name: Schema.String,
+    /** The call's main argument (a command, a path, a pattern), shortened. */
+    input: Schema.String,
+    status: Schema.Literals(["running", "completed", "failed"]),
+    output: Schema.NullOr(Schema.String),
+  }),
+]);
+export type OrchestrationSubagentTranscriptEntry = typeof OrchestrationSubagentTranscriptEntry.Type;
+
+export const OrchestrationSubagentTranscript = Schema.Struct({
+  /** False when the provider keeps no transcript for this subagent (or no longer). */
+  found: Schema.Boolean,
+  entries: Schema.Array(OrchestrationSubagentTranscriptEntry),
+  /** How many older entries were left out to keep the answer bounded. */
+  omittedEntries: NonNegativeInt,
+});
+export type OrchestrationSubagentTranscript = typeof OrchestrationSubagentTranscript.Type;
 
 export const OrchestrationThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
@@ -1912,6 +1946,10 @@ export const OrchestrationRpcSchemas = {
   stopSubagent: {
     input: OrchestrationSubagentInput,
     output: Schema.Struct({}),
+  },
+  getSubagentTranscript: {
+    input: OrchestrationSubagentInput,
+    output: OrchestrationSubagentTranscript,
   },
 } as const;
 

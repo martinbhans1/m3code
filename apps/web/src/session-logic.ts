@@ -19,7 +19,7 @@ import {
   type TurnId,
 } from "@t3tools/contracts";
 
-import { isSessionEndedTask } from "./backgroundWork";
+import { isSessionEndedTask, isSubagentTaskType } from "./backgroundWork";
 import type {
   ChatMessage,
   ProposedPlan,
@@ -88,6 +88,11 @@ export interface WorkLogEntry {
   itemType?: ToolLifecycleItemType;
   /** The model a spawned subagent ran on, when the provider said. */
   subagentModel?: string;
+  /**
+   * Set on the line that closes a subagent (its task completing, failing or
+   * being stopped): the task id its own working can be read back under.
+   */
+  subagentTaskId?: string;
   requestKind?: PendingApproval["requestKind"];
   /** From runtime item / task payload `status` when present (e.g. tool.updated). */
   toolLifecycleStatus?: WorkLogToolLifecycleStatus;
@@ -839,6 +844,14 @@ export function deriveWorkLogEntries(
 ): WorkLogEntry[] {
   const ordered = [...activities].toSorted(compareActivitiesByOrder);
   const entries: DerivedWorkLogEntry[] = [];
+  const subagentTaskIds = new Set<string>();
+  for (const activity of ordered) {
+    if (activity.kind !== "task.started") continue;
+    const payload = activity.payload as { taskId?: unknown; taskType?: unknown } | null;
+    if (typeof payload?.taskId === "string" && isSubagentTaskType(payload.taskType)) {
+      subagentTaskIds.add(payload.taskId);
+    }
+  }
   for (const activity of ordered) {
     if (activity.kind === "tool.started") continue;
     if (activity.kind === "task.started") continue;
@@ -853,7 +866,14 @@ export function deriveWorkLogEntries(
     if (activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND) continue;
     if (activity.summary === "Checkpoint captured") continue;
     if (isPlanBoundaryToolActivity(activity)) continue;
-    entries.push(toDerivedWorkLogEntry(activity));
+    const entry = toDerivedWorkLogEntry(activity);
+    if (activity.kind === "task.completed") {
+      const taskId = (activity.payload as { taskId?: unknown } | null)?.taskId;
+      if (typeof taskId === "string" && subagentTaskIds.has(taskId)) {
+        entry.subagentTaskId = taskId;
+      }
+    }
+    entries.push(entry);
   }
   return collapseDerivedWorkLogEntries(entries).map((entry) => {
     const { activityKind, collapseKey: _collapseKey, ...rest } = entry;

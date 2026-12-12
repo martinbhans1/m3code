@@ -123,6 +123,7 @@ function createProviderServiceHarness() {
     },
     rollbackConversation: () => unsupported(),
     stopTask: () => unsupported(),
+    readSubagentTranscript: () => unsupported(),
     get streamEvents() {
       return Stream.fromPubSub(runtimeEventPubSub);
     },

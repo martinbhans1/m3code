@@ -157,6 +157,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.getFullThreadDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnActivities, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
+  [ORCHESTRATION_WS_METHODS.getSubagentTranscript, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.searchThreads, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.replayEvents, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeShell, AuthOrchestrationReadScope],
@@ -940,6 +941,20 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                 (cause) =>
                   new OrchestrationSubagentError({
                     message: `Could not stop the subagent: ${cause.message}`,
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.getSubagentTranscript]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.getSubagentTranscript,
+            providerService.readSubagentTranscript(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationSubagentError({
+                    message: `Could not read the subagent's working: ${cause.message}`,
                     cause,
                   }),
               ),

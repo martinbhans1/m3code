@@ -6,7 +6,8 @@ import {
   SquareIcon,
   TerminalIcon,
 } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import type { OrchestrationSubagentTranscript } from "@t3tools/contracts";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   summarizeBackgroundWork,
@@ -16,9 +17,14 @@ import {
 import { formatElapsed } from "../../session-logic";
 import { Button } from "../ui/button";
 import { SubagentModelBadge } from "./SubagentModelBadge";
+import { SubagentTranscript } from "./SubagentTranscript";
 
 /** Stops one subagent. Rejects with the reason when it could not. */
 export type StopBackgroundTask = (taskId: string) => Promise<void>;
+/** Reads one subagent's own working (brief, text, thinking, tool calls). */
+export type LoadBackgroundTaskTranscript = (
+  taskId: string,
+) => Promise<OrchestrationSubagentTranscript>;
 
 function StopTaskButton({ task, onStop }: { task: BackgroundTask; onStop: StopBackgroundTask }) {
   const [stopping, setStopping] = useState(false);
@@ -59,17 +65,24 @@ function BackgroundTaskRow({
   task,
   now,
   onStop,
+  onLoadTranscript,
 }: {
   task: BackgroundTask;
   now: string;
   onStop: StopBackgroundTask | undefined;
+  onLoadTranscript: LoadBackgroundTaskTranscript | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const loadWorking = useMemo(
+    () =>
+      onLoadTranscript && task.kind === "agent" ? () => onLoadTranscript(task.taskId) : undefined,
+    [onLoadTranscript, task.kind, task.taskId],
+  );
   const Icon = task.kind === "agent" ? BotIcon : TerminalIcon;
   // The subagent's own "doing X now" line beats the last raw step: it is
   // written to be read, where a step can be a bare tool name.
   const latestLine = task.currentActivity ?? task.steps.at(-1);
-  const canExpand = task.steps.length > 1;
+  const canExpand = loadWorking !== undefined || task.steps.length > 1;
 
   return (
     <li>
@@ -102,7 +115,11 @@ function BackgroundTaskRow({
         </button>
         {onStop && task.kind === "agent" ? <StopTaskButton task={task} onStop={onStop} /> : null}
       </div>
-      {expanded ? (
+      {expanded && loadWorking ? (
+        <div className="mb-1 ml-7 border-border border-l pl-2">
+          <SubagentTranscript load={loadWorking} live />
+        </div>
+      ) : expanded ? (
         <ol className="mb-1 ml-7 max-h-48 space-y-0.5 overflow-y-auto border-border border-l pl-2 text-muted-foreground">
           {task.steps.map((step, index) => (
             <li key={`${step.at}:${index}`} className="flex gap-2">
@@ -129,10 +146,12 @@ function RunningWork({
   tasks: allTasks,
   turnIsRunning,
   onStopTask,
+  onLoadTranscript,
 }: {
   tasks: ReadonlyArray<BackgroundTask>;
   turnIsRunning: boolean;
   onStopTask: StopBackgroundTask | undefined;
+  onLoadTranscript: LoadBackgroundTaskTranscript | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(() => new Date().toISOString());
@@ -184,7 +203,13 @@ function RunningWork({
       {expanded ? (
         <ul className="mt-1.5 max-h-72 space-y-0.5 overflow-y-auto">
           {tasks.map((task) => (
-            <BackgroundTaskRow key={task.taskId} task={task} now={now} onStop={onStopTask} />
+            <BackgroundTaskRow
+              key={task.taskId}
+              task={task}
+              now={now}
+              onStop={onStopTask}
+              onLoadTranscript={onLoadTranscript}
+            />
           ))}
         </ul>
       ) : null}
@@ -202,6 +227,7 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
   canResume,
   onResume,
   onStopTask,
+  onLoadTranscript,
 }: {
   work: BackgroundWork;
   turnIsRunning: boolean;
@@ -209,6 +235,8 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
   onResume: () => void;
   /** Left out when the thread's provider cannot stop a single subagent. */
   onStopTask?: StopBackgroundTask | undefined;
+  /** Left out when the thread's provider keeps no readable subagent record. */
+  onLoadTranscript?: LoadBackgroundTaskTranscript | undefined;
 }) {
   const showInterrupted = work.interrupted.length > 0 && !turnIsRunning;
   if (work.running.length === 0 && !showInterrupted) return null;
@@ -219,7 +247,12 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
       className="mx-auto mb-2 max-w-208 space-y-2 empty:hidden"
     >
       {work.running.length > 0 ? (
-        <RunningWork tasks={work.running} turnIsRunning={turnIsRunning} onStopTask={onStopTask} />
+        <RunningWork
+          tasks={work.running}
+          turnIsRunning={turnIsRunning}
+          onStopTask={onStopTask}
+          onLoadTranscript={onLoadTranscript}
+        />
       ) : null}
       {showInterrupted ? (
         <div className="flex items-center gap-3 rounded-xl border border-warning/40 bg-card/95 px-3 py-2 text-xs shadow-sm">

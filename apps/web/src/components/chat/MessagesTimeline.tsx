@@ -79,6 +79,7 @@ import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
 import { ChangedFilesTree } from "./ChangedFilesTree";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { SubagentModelBadge } from "./SubagentModelBadge";
+import { SubagentTranscript, subagentTranscriptLoader } from "./SubagentTranscript";
 import {
   computeStableMessagesTimelineRows,
   MAX_VISIBLE_WORK_LOG_ENTRIES,
@@ -2309,7 +2310,17 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
 }) {
   const { workEntry, workspaceRoot } = props;
   const activity = use(TimelineRowActivityCtx);
+  const { threadRef } = use(TimelineRowCtx);
   const [expanded, setExpanded] = useState(false);
+  // A finished subagent's line opens onto its whole working, read on demand.
+  const subagentTaskId = workEntry.subagentTaskId;
+  const loadSubagentWorking = useMemo(
+    () =>
+      subagentTaskId && threadRef
+        ? subagentTranscriptLoader(threadRef.environmentId, threadRef.threadId, subagentTaskId)
+        : undefined,
+    [subagentTaskId, threadRef],
+  );
   const iconConfig = workToneIcon(workEntry.tone);
   // Runtime warnings are cautionary/informational (unknown SDK events, retries,
   // stderr noise) — not failures. Keep the red X for actual errors/tool fails.
@@ -2325,7 +2336,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
       : rawPreview;
   const displayText = preview ? `${heading} - ${preview}` : heading;
   const expandedBody = buildToolCallExpandedBody(workEntry, workspaceRoot);
-  const canExpand = expandedBody !== null;
+  const canExpand = expandedBody !== null || loadSubagentWorking !== undefined;
   const showFailedIndicator = workEntryIndicatesToolFailure(workEntry);
   const showDestructiveRowStyle =
     showFailedIndicator &&
@@ -2461,6 +2472,15 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           <pre className="max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground select-text">
             {expandedBody}
           </pre>
+        </div>
+      ) : null}
+      {expanded && loadSubagentWorking ? (
+        <div
+          className="mt-1 ms-7 cursor-default border-s border-border/45 ps-3 pt-0.5 text-[12px]"
+          onClick={stopRowToggle}
+          onPointerDown={stopRowToggle}
+        >
+          <SubagentTranscript load={loadSubagentWorking} live={false} />
         </div>
       ) : null}
     </div>

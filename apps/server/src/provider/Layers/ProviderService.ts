@@ -151,6 +151,9 @@ function readPersistedModelSelection(
   return isModelSelection(raw) ? raw : undefined;
 }
 
+/** What a thread without a provider record of the subagent gets back. */
+const NO_SUBAGENT_TRANSCRIPT = { found: false, entries: [], omittedEntries: 0 } as const;
+
 function readPersistedCwd(
   runtimePayload: ProviderRuntimeBinding["runtimePayload"],
 ): string | undefined {
@@ -1014,6 +1017,28 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     yield* stop(routed.threadId, input.taskId);
   });
 
+  const readSubagentTranscript: ProviderServiceShape["readSubagentTranscript"] = Effect.fn(
+    "readSubagentTranscript",
+  )(function* (input) {
+    // Read-only and session-free: a finished subagent's transcript is just as
+    // readable after a restart, so this never starts or recovers a session.
+    const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
+    if (!binding) return NO_SUBAGENT_TRANSCRIPT;
+    const instanceId = yield* requireBindingInstanceId(
+      "ProviderService.readSubagentTranscript",
+      binding,
+    );
+    const adapter = yield* registry.getByInstance(instanceId);
+    const read = adapter.readSubagentTranscript;
+    if (!read) return NO_SUBAGENT_TRANSCRIPT;
+    return yield* read({
+      threadId: input.threadId,
+      taskId: input.taskId,
+      resumeCursor: binding.resumeCursor,
+      cwd: readPersistedCwd(binding.runtimePayload),
+    });
+  });
+
   const rollbackConversation: ProviderServiceShape["rollbackConversation"] = Effect.fn(
     "rollbackConversation",
   )(function* (rawInput) {
@@ -1124,6 +1149,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     getInstanceInfo,
     rollbackConversation,
     stopTask,
+    readSubagentTranscript,
     // Each access creates a fresh PubSub subscription so that multiple
     // consumers (ProviderRuntimeIngestion, CheckpointReactor, etc.) each
     // independently receive all runtime events.

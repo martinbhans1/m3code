@@ -683,6 +683,15 @@ export const WsOrchestrationStopSubagentRpc = Rpc.make(ORCHESTRATION_WS_METHODS.
   error: Schema.Union([OrchestrationSubagentError, EnvironmentAuthorizationError]),
 });
 
+export const WsOrchestrationGetSubagentTranscriptRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.getSubagentTranscript,
+  {
+    payload: OrchestrationRpcSchemas.getSubagentTranscript.input,
+    success: OrchestrationRpcSchemas.getSubagentTranscript.output,
+    error: Schema.Union([OrchestrationSubagentError, EnvironmentAuthorizationError]),
+  },
+);
+
 export const WsOrchestrationSearchThreadsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.searchThreads, {
   payload: OrchestrationRpcSchemas.searchThreads.input,
   success: OrchestrationRpcSchemas.searchThreads.output,
@@ -836,6 +845,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationGetFullThreadDiffRpc,
   WsOrchestrationGetTurnActivitiesRpc,
   WsOrchestrationStopSubagentRpc,
+  WsOrchestrationGetSubagentTranscriptRpc,
   WsOrchestrationSearchThreadsRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationGetArchivedShellSnapshotRpc,

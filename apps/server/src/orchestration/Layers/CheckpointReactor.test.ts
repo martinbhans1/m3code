@@ -125,6 +125,7 @@ function createProviderServiceHarness(
       }),
     rollbackConversation,
     stopTask: () => Effect.void,
+    readSubagentTranscript: () => Effect.succeed({ found: false, entries: [], omittedEntries: 0 }),
     get streamEvents() {
       return Stream.fromPubSub(runtimeEventPubSub);
     },

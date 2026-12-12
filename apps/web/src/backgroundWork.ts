@@ -45,16 +45,22 @@ const LIVE_SESSION_STATUSES: ReadonlySet<OrchestrationSessionStatus> = new Set([
   "error",
 ]);
 
+/** Whether a task's provider type is a subagent (as opposed to a shell command). */
+export function isSubagentTaskType(taskType: unknown): boolean {
+  return taskType === "local_agent" || taskType === "local_workflow";
+}
+
 function taskKind(taskType: unknown): BackgroundTask["kind"] | null {
-  if (taskType === "local_agent" || taskType === "local_workflow") return "agent";
+  if (isSubagentTaskType(taskType)) return "agent";
   return taskType === "local_bash" ? "command" : null;
 }
 
 /**
- * Whether a thread's provider can stop one subagent without stopping the turn.
- * Only Claude reports subagents as tasks and offers a per-task stop today.
+ * Whether a thread's provider can stop one subagent without stopping the turn
+ * and read back each subagent's own working. Only Claude reports subagents as
+ * tasks and offers both today.
  */
-export function canStopSubagents(providerName: string | null | undefined): boolean {
+export function providerControlsSubagents(providerName: string | null | undefined): boolean {
   return providerName === "claudeAgent";
 }
 
