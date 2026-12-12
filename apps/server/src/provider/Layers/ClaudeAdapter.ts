@@ -161,6 +161,66 @@ interface AssistantTextBlockState {
   completionEmitted: boolean;
 }
 
+/**
+ * What a refusal fallback needs to take back the reply it replaces.
+ *
+ * When the model declines part-way through a reply, the Claude SDK re-runs the
+ * request on a fallback model and names the messages it retracted by their wire
+ * uuids. Those uuids mean nothing to the conversation, so every top-level SDK
+ * message is remembered here with the runtime items (text blocks, tool calls)
+ * it produced.
+ */
+interface ClaudeRefusalTracking {
+  /** Runtime items each top-level SDK message produced, by the message's uuid. */
+  readonly itemIdsBySdkUuid: Map<string, ReadonlyArray<string>>;
+  /** Items streamed since the last top-level assistant message claimed them. */
+  pendingItemIds: Array<string>;
+  /** Items streamed in the main thread's current API request. */
+  currentRequestItemIds: Array<string>;
+  /**
+   * Items of a request that ended with a refusal, held until a fallback takes
+   * them back. Covers a refused partial the SDK never wrapped in a message of
+   * its own, whose uuid could therefore never be named.
+   */
+  refusedRequestItemIds: Array<string>;
+  /** Top-level assistant message uuids, oldest first, so the resume point can step back. */
+  assistantUuids: Array<string>;
+  /** Items already taken back: the end-of-turn notice repeats what a supersede did. */
+  readonly retractedItemIds: Set<string>;
+}
+
+/** Enough to cover any one turn; older entries can no longer be retracted. */
+const MAX_TRACKED_REFUSAL_ENTRIES = 512;
+
+function makeClaudeRefusalTracking(): ClaudeRefusalTracking {
+  return {
+    itemIdsBySdkUuid: new Map(),
+    pendingItemIds: [],
+    currentRequestItemIds: [],
+    refusedRequestItemIds: [],
+    assistantUuids: [],
+    retractedItemIds: new Set(),
+  };
+}
+
+function trimOldestMapEntries<K, V>(map: Map<K, V>, max: number): void {
+  for (const key of map.keys()) {
+    if (map.size <= max) {
+      return;
+    }
+    map.delete(key);
+  }
+}
+
+function trimOldestSetEntries<T>(set: Set<T>, max: number): void {
+  for (const value of set) {
+    if (set.size <= max) {
+      return;
+    }
+    set.delete(value);
+  }
+}
+
 interface PendingApproval {
   readonly requestType: CanonicalRequestType;
   readonly detail?: string;
@@ -231,6 +291,7 @@ interface ClaudeSessionContext {
    */
   promptCache: { requestedAtMs: number | undefined; ttlMs: number | undefined };
   lastAssistantUuid: string | undefined;
+  readonly refusalTracking: ClaudeRefusalTracking;
   lastThreadStartedId: string | undefined;
   stopped: boolean;
   /**
@@ -1944,6 +2005,106 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     });
   });
 
+  const noteStreamedRuntimeItem = (context: ClaudeSessionContext, itemId: string): void => {
+    context.refusalTracking.pendingItemIds.push(itemId);
+    context.refusalTracking.currentRequestItemIds.push(itemId);
+  };
+
+  /**
+   * Take back what the named SDK messages put in the conversation, plus any
+   * request that ended in a refusal, and keep the resume point off them.
+   * Unknown or already-retracted uuids are a no-op, as the SDK promises.
+   */
+  const retractSdkMessages = Effect.fn("retractSdkMessages")(function* (
+    context: ClaudeSessionContext,
+    sdkUuids: ReadonlyArray<string>,
+    options: {
+      readonly keepItemIds?: ReadonlyArray<string>;
+      readonly rawMethod: string;
+      readonly rawPayload: unknown;
+    },
+  ) {
+    const tracking = context.refusalTracking;
+    const retractedUuids = new Set(sdkUuids);
+    const itemIds = new Set<string>();
+    for (const uuid of retractedUuids) {
+      for (const itemId of tracking.itemIdsBySdkUuid.get(uuid) ?? []) {
+        itemIds.add(itemId);
+      }
+      tracking.itemIdsBySdkUuid.delete(uuid);
+    }
+    for (const itemId of tracking.refusedRequestItemIds) {
+      itemIds.add(itemId);
+    }
+    tracking.refusedRequestItemIds = [];
+    for (const itemId of options.keepItemIds ?? []) {
+      itemIds.delete(itemId);
+    }
+    for (const itemId of tracking.retractedItemIds) {
+      itemIds.delete(itemId);
+    }
+
+    // Nothing may complete a retracted text block later: a completion would
+    // put the refused text straight back into the conversation.
+    const turnState = context.turnState;
+    if (turnState && itemIds.size > 0) {
+      for (const block of turnState.assistantTextBlockOrder) {
+        if (!itemIds.has(block.itemId)) {
+          continue;
+        }
+        block.completionEmitted = true;
+        if (turnState.assistantTextBlocks.get(block.blockIndex) === block) {
+          turnState.assistantTextBlocks.delete(block.blockIndex);
+        }
+      }
+      const kept = turnState.assistantTextBlockOrder.filter((block) => !itemIds.has(block.itemId));
+      turnState.assistantTextBlockOrder.splice(
+        0,
+        turnState.assistantTextBlockOrder.length,
+        ...kept,
+      );
+    }
+    tracking.pendingItemIds = tracking.pendingItemIds.filter((itemId) => !itemIds.has(itemId));
+    tracking.currentRequestItemIds = tracking.currentRequestItemIds.filter(
+      (itemId) => !itemIds.has(itemId),
+    );
+
+    // Resuming at a retracted message would bring the refused reply back.
+    tracking.assistantUuids = tracking.assistantUuids.filter((uuid) => !retractedUuids.has(uuid));
+    if (context.lastAssistantUuid !== undefined && retractedUuids.has(context.lastAssistantUuid)) {
+      context.lastAssistantUuid = tracking.assistantUuids.at(-1);
+      yield* updateResumeCursor(context);
+    }
+
+    if (itemIds.size === 0) {
+      return;
+    }
+    for (const itemId of itemIds) {
+      tracking.retractedItemIds.add(itemId);
+    }
+    trimOldestSetEntries(tracking.retractedItemIds, MAX_TRACKED_REFUSAL_ENTRIES);
+
+    const stamp = yield* makeEventStamp();
+    yield* offerRuntimeEvent({
+      type: "content.retracted",
+      eventId: stamp.eventId,
+      provider: PROVIDER,
+      createdAt: stamp.createdAt,
+      threadId: context.session.threadId,
+      ...(turnState ? { turnId: asCanonicalTurnId(turnState.turnId) } : {}),
+      payload: {
+        itemIds: [...itemIds].map(asRuntimeItemId),
+        reason: "model refusal fallback",
+      },
+      providerRefs: nativeProviderRefs(context),
+      raw: {
+        source: "claude.sdk.message",
+        method: options.rawMethod,
+        payload: options.rawPayload,
+      },
+    });
+  });
+
   const ensureAssistantTextBlock = Effect.fn("ensureAssistantTextBlock")(function* (
     context: ClaudeSessionContext,
     blockIndex: number,
@@ -1978,6 +2139,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     };
     turnState.assistantTextBlocks.set(blockIndex, block);
     turnState.assistantTextBlockOrder.push(block);
+    noteStreamedRuntimeItem(context, block.itemId);
     return { blockIndex, block };
   });
 
@@ -2684,12 +2846,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         requestedAtMs: DateTime.toEpochMillis(yield* DateTime.now),
         ttlMs: claudePromptCacheTtlMs(event.message.usage) ?? context.promptCache.ttlMs,
       };
+      context.refusalTracking.currentRequestItemIds = [];
       return;
     }
 
     if (event.type === "message_delta") {
       if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) {
         return;
+      }
+
+      // A refused request may be re-run on a fallback model, which then takes
+      // this partial back. No message of its own need ever name it, so hold
+      // its items aside rather than let the next message claim them.
+      if (event.delta.stop_reason === "refusal") {
+        const tracking = context.refusalTracking;
+        const refused = new Set(tracking.currentRequestItemIds);
+        tracking.refusedRequestItemIds = [...tracking.currentRequestItemIds];
+        tracking.pendingItemIds = tracking.pendingItemIds.filter((itemId) => !refused.has(itemId));
       }
 
       const snapshot = normalizeClaudeActiveTokenUsage(
@@ -2901,6 +3074,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(inputFingerprint ? { lastEmittedInputFingerprint: inputFingerprint } : {}),
       };
       context.inFlightTools.set(index, tool);
+      noteStreamedRuntimeItem(context, tool.itemId);
 
       const stamp = yield* makeEventStamp();
       yield* offerRuntimeEvent({
@@ -3210,8 +3384,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       yield* backfillAssistantTextBlocksFromSnapshot(context, message);
     }
 
+    const tracking = context.refusalTracking;
+    const producedItemIds = new Set(tracking.pendingItemIds);
+    tracking.pendingItemIds = [];
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        const toolUse = block as { type?: unknown; id?: unknown };
+        if (toolUse?.type === "tool_use" && typeof toolUse.id === "string") {
+          producedItemIds.add(toolUse.id);
+        }
+      }
+    }
+    if (producedItemIds.size > 0) {
+      tracking.itemIdsBySdkUuid.set(message.uuid, [...producedItemIds]);
+      trimOldestMapEntries(tracking.itemIdsBySdkUuid, MAX_TRACKED_REFUSAL_ENTRIES);
+    }
+    tracking.assistantUuids.push(message.uuid);
+    if (tracking.assistantUuids.length > MAX_TRACKED_REFUSAL_ENTRIES) {
+      tracking.assistantUuids.splice(
+        0,
+        tracking.assistantUuids.length - MAX_TRACKED_REFUSAL_ENTRIES,
+      );
+    }
+
     context.lastAssistantUuid = message.uuid;
     yield* updateResumeCursor(context);
+
+    // This message replaces a reply the declining model had already streamed.
+    if (message.supersedes && message.supersedes.length > 0) {
+      yield* retractSdkMessages(context, message.supersedes, {
+        keepItemIds: [...producedItemIds],
+        rawMethod: "claude/assistant/supersedes",
+        rawPayload: message,
+      });
+    }
   });
 
   const handleResultMessage = Effect.fn("handleResultMessage")(function* (
@@ -3438,6 +3644,45 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         return;
       case "thinking_tokens":
+        return;
+      case "model_refusal_fallback": {
+        yield* retractSdkMessages(context, message.retracted_message_uuids ?? [], {
+          rawMethod: "claude/system/model_refusal_fallback",
+          rawPayload: message,
+        });
+        const fromModel = message.original_model?.trim();
+        const toModel = message.fallback_model?.trim();
+        if (fromModel && toModel) {
+          yield* offerRuntimeEvent({
+            ...base,
+            type: "model.rerouted",
+            payload: {
+              fromModel,
+              toModel,
+              reason: "refusal",
+            },
+          });
+        }
+        return;
+      }
+      case "api_retry":
+        yield* offerRuntimeEvent({
+          ...base,
+          type: "api.retrying",
+          payload: {
+            attempt: Math.max(0, Math.trunc(message.attempt)),
+            maxRetries: Math.max(0, Math.trunc(message.max_retries)),
+            ...(Number.isFinite(message.retry_delay_ms)
+              ? { retryDelayMs: message.retry_delay_ms }
+              : {}),
+            ...(typeof message.error_status === "number" && Number.isInteger(message.error_status)
+              ? { errorStatus: message.error_status }
+              : {}),
+            ...(typeof message.error === "string" && message.error.trim().length > 0
+              ? { error: message.error.trim() }
+              : {}),
+          },
+        });
         return;
       case "permission_denied":
         yield* offerRuntimeEvent({
@@ -4507,6 +4752,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         lastKnownTotalProcessedTokens: undefined,
         promptCache: { requestedAtMs: undefined, ttlMs: undefined },
         lastAssistantUuid: resumeState?.resumeSessionAt,
+        refusalTracking: makeClaudeRefusalTracking(),
         lastThreadStartedId: undefined,
         stopped: false,
         interruptRequested: false,
@@ -4686,6 +4932,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       const updatedAt = yield* nowIso;
       context.turnState = turnState;
+      // A refusal the SDK never fell back from stays on screen as the answer;
+      // a later turn's fallback must not take it back.
+      context.refusalTracking.refusedRequestItemIds = [];
       context.session = {
         ...context.session,
         status: "running",

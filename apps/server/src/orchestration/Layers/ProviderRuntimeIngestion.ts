@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { formatModelIdLabel } from "@t3tools/shared/model";
 
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { ProviderUsageRegistry } from "../../provider/Layers/ProviderUsageRegistry.ts";
@@ -218,6 +219,64 @@ function assistantSegmentMessageId(baseKey: string, segmentIndex: number): Messa
     segmentIndex === 0 ? `assistant:${baseKey}` : `assistant:${baseKey}:segment:${segmentIndex}`,
   );
 }
+/**
+ * Every message an assistant item can have produced: its first segment and any
+ * later segments (a reply split by an approval or question it waited on).
+ */
+function isAssistantMessageIdForItem(messageId: string, itemId: string): boolean {
+  const baseId = `assistant:${itemId}`;
+  return messageId === baseId || messageId.startsWith(`${baseId}:segment:`);
+}
+
+/** "Opus 5.5 declined; retried on Sonnet 4.5", in words a user follows. */
+function modelReroutedSummary(payload: {
+  readonly fromModel: string;
+  readonly toModel: string;
+  readonly reason: string;
+}): string {
+  const fromModel = formatModelIdLabel(payload.fromModel);
+  const toModel = formatModelIdLabel(payload.toModel);
+  return payload.reason === "refusal"
+    ? `${fromModel} declined; retried on ${toModel}`
+    : `Switched from ${fromModel} to ${toModel}`;
+}
+
+function apiRetryReason(payload: {
+  readonly errorStatus?: number | undefined;
+  readonly error?: string | undefined;
+}): string {
+  switch (payload.error) {
+    case "overloaded":
+      return "Servers overloaded";
+    case "rate_limit":
+      return "Rate limited";
+    case "server_error":
+      return "Server error";
+    default:
+      break;
+  }
+  if (payload.errorStatus === undefined) {
+    return "Connection problem";
+  }
+  if (payload.errorStatus === 429) {
+    return "Rate limited";
+  }
+  if (payload.errorStatus === 529) {
+    return "Servers overloaded";
+  }
+  return payload.errorStatus >= 500
+    ? `Server error ${payload.errorStatus}`
+    : `Request failed (${payload.errorStatus})`;
+}
+
+function formatRetryDelay(delayMs: number | undefined): string | undefined {
+  if (delayMs === undefined || !Number.isFinite(delayMs) || delayMs <= 0) {
+    return undefined;
+  }
+  const seconds = Math.max(1, Math.round(delayMs / 1000));
+  return `trying again in ${seconds}s`;
+}
+
 function buildContextWindowActivityPayload(
   event: ProviderRuntimeEvent,
 ): ThreadTokenUsageSnapshot | undefined {
@@ -395,6 +454,60 @@ function runtimeEventToActivities(
             ...(event.payload.detail !== undefined ? { detail: event.payload.detail } : {}),
           },
           turnId: toTurnId(event.turnId) ?? null,
+          ...maybeSequence,
+        },
+      ];
+    }
+
+    case "model.rerouted": {
+      return [
+        {
+          id: event.eventId,
+          createdAt: event.createdAt,
+          tone: "info",
+          kind: "model.rerouted",
+          summary: modelReroutedSummary(event.payload),
+          payload: {
+            fromModel: event.payload.fromModel,
+            toModel: event.payload.toModel,
+            reason: event.payload.reason,
+          },
+          turnId: toTurnId(event.turnId) ?? null,
+          ...maybeSequence,
+        },
+      ];
+    }
+
+    case "api.retrying": {
+      const turnId = toTurnId(event.turnId) ?? null;
+      const detail = [apiRetryReason(event.payload), formatRetryDelay(event.payload.retryDelayMs)]
+        .filter((part): part is string => part !== undefined)
+        .join("; ");
+      return [
+        {
+          // One row per turn that each further attempt overwrites, so a run of
+          // retries reads as one line counting up rather than a stack of them.
+          id: EventId.make(`api-retry:${event.threadId}:${turnId ?? event.eventId}`),
+          createdAt: event.createdAt,
+          tone: "info",
+          kind: "api.retrying",
+          summary:
+            event.payload.maxRetries > 0
+              ? `Retrying (${event.payload.attempt} of ${event.payload.maxRetries})`
+              : "Retrying",
+          payload: {
+            detail,
+            attempt: event.payload.attempt,
+            maxRetries: event.payload.maxRetries,
+            ...(event.payload.retryDelayMs !== undefined
+              ? { retryDelayMs: event.payload.retryDelayMs }
+              : {}),
+            ...(event.payload.errorStatus !== undefined
+              ? { errorStatus: event.payload.errorStatus }
+              : {}),
+            ...(event.payload.error !== undefined ? { error: event.payload.error } : {}),
+          },
+          turnId,
           ...maybeSequence,
         },
       ];
@@ -1059,6 +1172,63 @@ const make = Effect.gen(function* () {
       }
     });
 
+  /**
+   * Take the messages the named assistant items produced back out of the
+   * conversation, and drop any text still buffered for them so nothing
+   * re-creates them later in the turn.
+   */
+  const retractAssistantItems = (input: {
+    event: ProviderRuntimeEvent;
+    threadId: ThreadId;
+    itemIds: ReadonlyArray<string>;
+    createdAt: string;
+    messages: ReadonlyArray<OrchestrationMessage>;
+  }) =>
+    Effect.gen(function* () {
+      const turnId = toTurnId(input.event.turnId);
+      const belongsToRetractedItem = (messageId: string) =>
+        input.itemIds.some((itemId) => isAssistantMessageIdForItem(messageId, itemId));
+
+      for (const itemId of input.itemIds) {
+        yield* clearAssistantMessageState(assistantSegmentMessageId(itemId, 0));
+      }
+
+      if (turnId) {
+        const activeMessageId = yield* getActiveAssistantMessageIdForTurn(input.threadId, turnId);
+        if (Option.isSome(activeMessageId) && belongsToRetractedItem(activeMessageId.value)) {
+          yield* clearAssistantSegmentStateForTurn(input.threadId, turnId);
+        }
+        const rememberedIds = yield* getAssistantMessageIdsForTurn(input.threadId, turnId);
+        for (const messageId of rememberedIds) {
+          if (belongsToRetractedItem(messageId)) {
+            yield* clearAssistantMessageState(messageId);
+            yield* forgetAssistantMessageId(input.threadId, turnId, messageId);
+          }
+        }
+      }
+
+      const retractedMessages = input.messages.filter(
+        (message) => message.role === "assistant" && belongsToRetractedItem(message.id),
+      );
+      yield* Effect.forEach(
+        retractedMessages,
+        (message) =>
+          providerCommandId(input.event, "assistant-retract").pipe(
+            Effect.flatMap((commandId) =>
+              orchestrationEngine.dispatch({
+                type: "thread.message.retract",
+                commandId,
+                threadId: input.threadId,
+                messageId: message.id,
+                ...(message.turnId ? { turnId: message.turnId } : turnId ? { turnId } : {}),
+                createdAt: input.createdAt,
+              }),
+            ),
+          ),
+        { concurrency: 1 },
+      ).pipe(Effect.asVoid);
+    });
+
   const upsertProposedPlan = (input: {
     event: ProviderRuntimeEvent;
     threadId: ThreadId;
@@ -1592,6 +1762,16 @@ const make = Effect.gen(function* () {
               streamingOnly: true,
             }),
           flushedMessageIds,
+        });
+      }
+
+      if (event.type === "content.retracted" && event.payload.itemIds.length > 0) {
+        yield* retractAssistantItems({
+          event,
+          threadId: thread.id,
+          itemIds: event.payload.itemIds,
+          createdAt: now,
+          messages: (yield* getLoadedThreadDetail())?.messages ?? [],
         });
       }
 
