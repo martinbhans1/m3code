@@ -254,6 +254,13 @@ export function applyAntigravityAcpModelSelection<E>(input: {
 }
 
 /**
+ * Gemini keeps its reasoning private and goes straight to tool calls, so a
+ * long task reads as a silent wall of tool rows. Claude narrates by default;
+ * this asks Gemini to do the same, as visible text the user can follow.
+ */
+const ANTIGRAVITY_NARRATION_NOTE = `Narrate your work in visible text, not only in your private thinking. Before each batch of tool calls, write one short plain-language sentence saying what you are about to do and why (for example "Checking how the customer list loads its data."). When a result changes your plan or reveals something important, say so in a sentence before carrying on. Keep these updates brief; the full answer still belongs in your final message.`;
+
+/**
  * The tool names in M3 Code's briefs are written the way Claude sees them
  * (`mcp__t3-code__suggest_followup`). Gemini sees the same tools under its own
  * naming, so tell it how to map them rather than forking every brief.
@@ -273,6 +280,7 @@ export function buildAntigravitySystemPromptAppend(input: {
   const userRules = input.userRules?.trim();
   return [
     input.m3CodeBriefs,
+    ANTIGRAVITY_NARRATION_NOTE,
     ANTIGRAVITY_TOOL_NAME_NOTE,
     ...(userRules
       ? [
