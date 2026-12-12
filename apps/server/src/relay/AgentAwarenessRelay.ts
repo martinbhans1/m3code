@@ -70,6 +70,7 @@ export function shouldPublishAgentAwarenessEvent(event: OrchestrationEvent): boo
   switch (event.type) {
     case "thread.message-sent":
       return !event.payload.streaming;
+    case "thread.message-retracted":
     case "thread.proposed-plan-upserted":
     case "thread.runtime-mode-set":
     case "thread.interaction-mode-set":
