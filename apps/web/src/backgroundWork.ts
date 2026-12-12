@@ -16,6 +16,11 @@ export interface BackgroundTask {
   readonly lastActivityAt: string;
   /** What it has reported doing, newest last. Commands report nothing. */
   readonly steps: ReadonlyArray<{ readonly at: string; readonly text: string }>;
+  /**
+   * A subagent's own present-tense line about what it is doing right now,
+   * refreshed by the provider about every 30 seconds. Null until the first.
+   */
+  readonly currentActivity: { readonly at: string; readonly text: string } | null;
 }
 
 export interface BackgroundWork {
@@ -60,10 +65,11 @@ export function deriveBackgroundWork(input: {
 }): BackgroundWork {
   const tasks = new Map<
     string,
-    Omit<BackgroundTask, "lastActivityAt" | "steps" | "model"> & {
+    Omit<BackgroundTask, "lastActivityAt" | "steps" | "model" | "currentActivity"> & {
       model: string | null;
       lastActivityAt: string;
       steps: Array<{ at: string; text: string }>;
+      currentActivity: { at: string; text: string } | null;
     }
   >();
   const ended = new Map<string, { bySession: boolean; at: string; exit: boolean }>();
@@ -90,12 +96,15 @@ export function deriveBackgroundWork(input: {
         startedAt: activity.createdAt,
         lastActivityAt: activity.createdAt,
         steps: [],
+        currentActivity: null,
       });
     } else if (activity.kind === "task.progress") {
       const task = tasks.get(taskId);
       if (!task) continue;
       task.lastActivityAt = activity.createdAt;
       if (model) task.model = model;
+      const summary = typeof payload?.summary === "string" ? payload.summary.trim() : "";
+      if (summary) task.currentActivity = { at: activity.createdAt, text: summary };
       if (detail) {
         task.steps.push({ at: activity.createdAt, text: detail });
         if (task.steps.length > MAX_STEPS) task.steps.shift();

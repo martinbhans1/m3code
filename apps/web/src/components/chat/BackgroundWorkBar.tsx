@@ -13,7 +13,9 @@ import { SubagentModelBadge } from "./SubagentModelBadge";
 function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string }) {
   const [expanded, setExpanded] = useState(false);
   const Icon = task.kind === "agent" ? BotIcon : TerminalIcon;
-  const latestStep = task.steps.at(-1);
+  // The subagent's own "doing X now" line beats the last raw step: it is
+  // written to be read, where a step can be a bare tool name.
+  const latestLine = task.currentActivity ?? task.steps.at(-1);
   const canExpand = task.steps.length > 1;
 
   return (
@@ -31,9 +33,12 @@ function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string })
             <span className="truncate text-foreground">{task.title}</span>
             {task.model ? <SubagentModelBadge model={task.model} /> : null}
           </span>
-          {latestStep && !expanded ? (
-            <span className="block truncate text-muted-foreground">
-              {latestStep.text} · {formatElapsed(task.lastActivityAt, now) ?? "0s"} ago
+          {latestLine && !expanded ? (
+            <span
+              data-testid="background-task-now"
+              className="block truncate text-muted-foreground"
+            >
+              {latestLine.text} · {formatElapsed(latestLine.at, now) ?? "0s"} ago
             </span>
           ) : null}
         </span>

@@ -19,6 +19,7 @@ const task = (taskId: string, title: string): BackgroundTask => ({
     { at: startedAt, text: "Reading the failing test" },
     { at: startedAt, text: "Running the type check" },
   ],
+  currentActivity: null,
 });
 
 describe("BackgroundWorkBar", () => {
@@ -36,6 +37,29 @@ describe("BackgroundWorkBar", () => {
     await page.getByRole("button", { name: /Waiting on 2 subagents/ }).click();
     await page.getByRole("button", { name: /Fix backend/ }).click();
     await expect.element(page.getByText("Reading the failing test")).toBeVisible();
+  });
+
+  it("shows what each subagent says it is doing now over its last raw step", async () => {
+    await render(
+      <BackgroundWorkBar
+        work={{
+          running: [
+            {
+              ...task("a1", "Fix backend"),
+              currentActivity: { at: startedAt, text: "Tracing the login redirect" },
+            },
+          ],
+          interrupted: [],
+        }}
+        turnIsRunning={false}
+        canResume
+        onResume={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: /Waiting on 1 subagent/ }).click();
+    await expect
+      .element(page.getByTestId("background-task-now"))
+      .toHaveTextContent(/^Tracing the login redirect/);
   });
 
   it("names the model each subagent runs on", async () => {

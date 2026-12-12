@@ -4618,6 +4618,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
         ...(newSessionId ? { sessionId: newSessionId } : {}),
         includePartialMessages: true,
+        // A cheap side-call every ~30s per running subagent that says what it
+        // is doing right now; it arrives as `task_progress.summary` and is the
+        // live line under each subagent in the background-work bar.
+        agentProgressSummaries: true,
         canUseTool,
         env: claudeEnvironment,
         // Always grant read access to the attachments dir so the agent can open

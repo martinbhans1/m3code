@@ -44,6 +44,24 @@ describe("deriveBackgroundWork", () => {
     expect(work.interrupted).toEqual([]);
   });
 
+  it("keeps the subagent's latest own summary as what it is doing now", () => {
+    const work = derive([
+      started("a1", 1),
+      activity("task.progress", at(2), { taskId: "a1", detail: "Bash" }),
+      activity("task.progress", at(3), {
+        taskId: "a1",
+        detail: "Reading the auth module",
+        summary: "Reading the auth module",
+      }),
+      activity("task.progress", at(4), { taskId: "a1", detail: "Grep" }),
+    ]);
+    expect(work.running[0]?.currentActivity).toEqual({
+      at: at(3),
+      text: "Reading the auth module",
+    });
+    expect(derive([started("a2", 1)]).running[0]?.currentActivity).toBeNull();
+  });
+
   it("picks up the model a subagent runs on from its progress", () => {
     const work = derive([
       started("a1", 1),
