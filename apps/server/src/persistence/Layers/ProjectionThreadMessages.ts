@@ -170,6 +170,15 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
       `,
   });
 
+  const deleteProjectionThreadMessageRow = SqlSchema.void({
+    Request: GetProjectionThreadMessageInput,
+    execute: ({ messageId }) =>
+      sql`
+        DELETE FROM projection_thread_messages
+        WHERE message_id = ${messageId}
+      `,
+  });
+
   const upsert: ProjectionThreadMessageRepositoryShape["upsert"] = (row) =>
     upsertProjectionThreadMessageRow(row).pipe(
       Effect.mapError(toPersistenceSqlError("ProjectionThreadMessageRepository.upsert:query")),
@@ -209,12 +218,20 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
       ),
     );
 
+  const deleteByMessageId: ProjectionThreadMessageRepositoryShape["deleteByMessageId"] = (input) =>
+    deleteProjectionThreadMessageRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("ProjectionThreadMessageRepository.deleteByMessageId:query"),
+      ),
+    );
+
   return {
     upsert,
     getByMessageId,
     listByThreadId,
     getLatestUserMessageCreatedAt,
     deleteByThreadId,
+    deleteByMessageId,
   } satisfies ProjectionThreadMessageRepositoryShape;
 });
 

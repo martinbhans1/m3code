@@ -10,6 +10,7 @@ import {
   ThreadDeletedPayload as ContractsThreadDeletedPayloadSchema,
   ThreadUnarchivedPayload as ContractsThreadUnarchivedPayloadSchema,
   ThreadMarkedDonePayload as ContractsThreadMarkedDonePayloadSchema,
+  ThreadMessageRetractedPayload as ContractsThreadMessageRetractedPayloadSchema,
   ThreadPinnedPayload as ContractsThreadPinnedPayloadSchema,
   ThreadUnmarkedDonePayload as ContractsThreadUnmarkedDonePayloadSchema,
   ThreadAttentionSetPayload as ContractsThreadAttentionSetPayloadSchema,
@@ -44,6 +45,7 @@ export const ThreadUnarchivedPayload = ContractsThreadUnarchivedPayloadSchema;
 export const ThreadPinnedPayload = ContractsThreadPinnedPayloadSchema;
 export const ThreadUnpinnedPayload = ContractsThreadUnpinnedPayloadSchema;
 export const ThreadMarkedDonePayload = ContractsThreadMarkedDonePayloadSchema;
+export const ThreadMessageRetractedPayload = ContractsThreadMessageRetractedPayloadSchema;
 export const ThreadUnmarkedDonePayload = ContractsThreadUnmarkedDonePayloadSchema;
 export const ThreadAttentionSetPayload = ContractsThreadAttentionSetPayloadSchema;
 export const ThreadSnoozedPayload = ContractsThreadSnoozedPayloadSchema;

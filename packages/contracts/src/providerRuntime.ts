@@ -172,6 +172,7 @@ const ProviderRuntimeEventType = Schema.Literals([
   "item.updated",
   "item.completed",
   "content.delta",
+  "content.retracted",
   "request.opened",
   "request.resolved",
   "user-input.requested",
@@ -190,6 +191,7 @@ const ProviderRuntimeEventType = Schema.Literals([
   "mcp.status.updated",
   "mcp.oauth.completed",
   "model.rerouted",
+  "api.retrying",
   "config.warning",
   "deprecation.notice",
   "files.persisted",
@@ -224,6 +226,7 @@ const ItemStartedType = Schema.Literal("item.started");
 const ItemUpdatedType = Schema.Literal("item.updated");
 const ItemCompletedType = Schema.Literal("item.completed");
 const ContentDeltaType = Schema.Literal("content.delta");
+const ContentRetractedType = Schema.Literal("content.retracted");
 const RequestOpenedType = Schema.Literal("request.opened");
 const RequestResolvedType = Schema.Literal("request.resolved");
 const UserInputRequestedType = Schema.Literal("user-input.requested");
@@ -242,6 +245,7 @@ const AccountRateLimitsUpdatedType = Schema.Literal("account.rate-limits.updated
 const McpStatusUpdatedType = Schema.Literal("mcp.status.updated");
 const McpOauthCompletedType = Schema.Literal("mcp.oauth.completed");
 const ModelReroutedType = Schema.Literal("model.rerouted");
+const ApiRetryingType = Schema.Literal("api.retrying");
 const ConfigWarningType = Schema.Literal("config.warning");
 const DeprecationNoticeType = Schema.Literal("deprecation.notice");
 const FilesPersistedType = Schema.Literal("files.persisted");
@@ -438,6 +442,18 @@ const ContentDeltaPayload = Schema.Struct({
 });
 export type ContentDeltaPayload = typeof ContentDeltaPayload.Type;
 
+/**
+ * The provider took back content it already streamed: the items named here
+ * must disappear from the conversation. Claude does this when a model declines
+ * part-way through a reply and the turn is re-run on a fallback model.
+ */
+const ContentRetractedPayload = Schema.Struct({
+  itemIds: Schema.Array(RuntimeItemId),
+  /** Why, for the log. The user-facing note travels as its own event. */
+  reason: Schema.optional(TrimmedNonEmptyStringSchema),
+});
+export type ContentRetractedPayload = typeof ContentRetractedPayload.Type;
+
 const RequestOpenedPayload = Schema.Struct({
   requestType: CanonicalRequestType,
   detail: Schema.optional(TrimmedNonEmptyStringSchema),
@@ -585,6 +601,20 @@ const ModelReroutedPayload = Schema.Struct({
   reason: TrimmedNonEmptyStringSchema,
 });
 export type ModelReroutedPayload = typeof ModelReroutedPayload.Type;
+
+/**
+ * A request to the model failed with a retryable error and will be retried
+ * after a delay. Purely informational: the turn is still running.
+ */
+const ApiRetryingPayload = Schema.Struct({
+  attempt: NonNegativeInt,
+  maxRetries: NonNegativeInt,
+  retryDelayMs: Schema.optional(Schema.Number),
+  /** HTTP status of the failed request; absent for connection errors. */
+  errorStatus: Schema.optional(Schema.Int),
+  error: Schema.optional(TrimmedNonEmptyStringSchema),
+});
+export type ApiRetryingPayload = typeof ApiRetryingPayload.Type;
 
 const ConfigWarningPayload = Schema.Struct({
   summary: TrimmedNonEmptyStringSchema,
@@ -852,6 +882,13 @@ const ProviderRuntimeContentDeltaEvent = Schema.Struct({
 });
 export type ProviderRuntimeContentDeltaEvent = typeof ProviderRuntimeContentDeltaEvent.Type;
 
+const ProviderRuntimeContentRetractedEvent = Schema.Struct({
+  ...ProviderRuntimeEventBase.fields,
+  type: ContentRetractedType,
+  payload: ContentRetractedPayload,
+});
+export type ProviderRuntimeContentRetractedEvent = typeof ProviderRuntimeContentRetractedEvent.Type;
+
 const ProviderRuntimeRequestOpenedEvent = Schema.Struct({
   ...ProviderRuntimeEventBase.fields,
   type: RequestOpenedType,
@@ -982,6 +1019,13 @@ const ProviderRuntimeModelReroutedEvent = Schema.Struct({
 });
 export type ProviderRuntimeModelReroutedEvent = typeof ProviderRuntimeModelReroutedEvent.Type;
 
+const ProviderRuntimeApiRetryingEvent = Schema.Struct({
+  ...ProviderRuntimeEventBase.fields,
+  type: ApiRetryingType,
+  payload: ApiRetryingPayload,
+});
+export type ProviderRuntimeApiRetryingEvent = typeof ProviderRuntimeApiRetryingEvent.Type;
+
 const ProviderRuntimeConfigWarningEvent = Schema.Struct({
   ...ProviderRuntimeEventBase.fields,
   type: ConfigWarningType,
@@ -1052,6 +1096,7 @@ export const ProviderRuntimeEventV2 = Schema.Union([
   ProviderRuntimeItemUpdatedEvent,
   ProviderRuntimeItemCompletedEvent,
   ProviderRuntimeContentDeltaEvent,
+  ProviderRuntimeContentRetractedEvent,
   ProviderRuntimeRequestOpenedEvent,
   ProviderRuntimeRequestResolvedEvent,
   ProviderRuntimeUserInputRequestedEvent,
@@ -1070,6 +1115,7 @@ export const ProviderRuntimeEventV2 = Schema.Union([
   ProviderRuntimeMcpStatusUpdatedEvent,
   ProviderRuntimeMcpOauthCompletedEvent,
   ProviderRuntimeModelReroutedEvent,
+  ProviderRuntimeApiRetryingEvent,
   ProviderRuntimeConfigWarningEvent,
   ProviderRuntimeDeprecationNoticeEvent,
   ProviderRuntimeFilesPersistedEvent,

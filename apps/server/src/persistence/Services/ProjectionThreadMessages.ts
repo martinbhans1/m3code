@@ -96,6 +96,13 @@ export interface ProjectionThreadMessageRepositoryShape {
   readonly deleteByThreadId: (
     input: DeleteProjectionThreadMessagesInput,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
+
+  /**
+   * Delete one projected message. A no-op when it does not exist.
+   */
+  readonly deleteByMessageId: (
+    input: GetProjectionThreadMessageInput,
+  ) => Effect.Effect<void, ProjectionRepositoryError>;
 }
 
 /**

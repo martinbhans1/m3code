@@ -1804,6 +1804,18 @@ function applyEnvironmentOrchestrationEvent(
         };
       });
 
+    case "thread.message-retracted":
+      return updateThreadState(state, event.payload.threadId, (thread) => {
+        if (!thread.messages.some((entry) => entry.id === event.payload.messageId)) {
+          return thread;
+        }
+        return {
+          ...thread,
+          messages: thread.messages.filter((entry) => entry.id !== event.payload.messageId),
+          updatedAt: event.occurredAt,
+        };
+      });
+
     case "thread.reverted":
       return updateThreadState(state, event.payload.threadId, (thread) => {
         const turnDiffSummaries = thread.turnDiffSummaries

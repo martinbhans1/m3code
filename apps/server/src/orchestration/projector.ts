@@ -27,6 +27,7 @@ import {
   ThreadRuntimeModeSetPayload,
   ThreadUnarchivedPayload,
   ThreadMarkedDonePayload,
+  ThreadMessageRetractedPayload,
   ThreadPinnedPayload,
   ThreadUnmarkedDonePayload,
   ThreadAttentionSetPayload,
@@ -579,6 +580,28 @@ export function projectEvent(
           }),
         };
       });
+
+    case "thread.message-retracted":
+      return decodeForEvent(
+        ThreadMessageRetractedPayload,
+        event.payload,
+        event.type,
+        "payload",
+      ).pipe(
+        Effect.map((payload) => {
+          const thread = nextBase.threads.find((entry) => entry.id === payload.threadId);
+          if (!thread || !thread.messages.some((entry) => entry.id === payload.messageId)) {
+            return nextBase;
+          }
+          return {
+            ...nextBase,
+            threads: updateThread(nextBase.threads, payload.threadId, {
+              messages: thread.messages.filter((entry) => entry.id !== payload.messageId),
+              updatedAt: event.occurredAt,
+            }),
+          };
+        }),
+      );
 
     case "thread.session-set":
       return Effect.gen(function* () {
