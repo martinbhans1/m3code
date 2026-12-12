@@ -285,6 +285,20 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
   private var iconImages: [String: UIImage] = [:]
   private var pendingIconUris = Set<String>()
   private var tokensNeedRebuild = false
+  // Text this view reported to JS that JS has not yet sent back as `value`.
+  // While it is non-empty, JS is behind the keyboard, and any `value`,
+  // `tokensJson` or `selectionJson` it sends describes older text. Applying
+  // those wipes what was just typed until the next echo puts it back: the
+  // letters vanish and re-type themselves.
+  private var unacknowledgedValues: [String] = []
+  private static let maxUnacknowledgedValues = 64
+  // A caret position JS sent while it was behind. Used only if the `value`
+  // that follows turns out to be a genuine change from JS, not an echo.
+  private var deferredSelectionJson: String?
+
+  private var isAwaitingEcho: Bool {
+    !unacknowledgedValues.isEmpty
+  }
 
   let onComposerChange = EventDispatcher()
   let onComposerSelectionChange = EventDispatcher()
@@ -351,7 +365,31 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
   }
 
   func setValue(_ value: String) {
+    let deferredSelectionJson = self.deferredSelectionJson
+    self.deferredSelectionJson = nil
+    if value == textView.serializedText() {
+      // JS has caught up with what is on screen.
+      unacknowledgedValues.removeAll()
+    } else if let index = unacknowledgedValues.firstIndex(of: value) {
+      // An echo of text this view already moved past: drop it and everything
+      // older. Newer keystrokes are still on their way to JS.
+      unacknowledgedValues.removeFirst(index + 1)
+      if isAwaitingEcho {
+        return
+      }
+    } else {
+      // A genuine change from JS (send, insert, clear): it wins.
+      unacknowledgedValues.removeAll()
+      if let deferredSelectionJson {
+        requestedSelection = decode(ComposerSelectionPayload.self, from: deferredSelectionJson)
+      }
+    }
     self.value = value
+    guard textView.markedTextRange == nil || value != textView.serializedText() else {
+      // Mid-composition and already in sync: rebuilding would cancel it.
+      updatePlaceholderVisibility()
+      return
+    }
     applyControlledDocument(force: tokensNeedRebuild)
     if tokensMatchCurrentValue() {
       tokensNeedRebuild = false
@@ -363,17 +401,36 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
       return
     }
     self.tokensJson = tokensJson
-    tokens = decode([ComposerTokenPayload].self, from: tokensJson) ?? []
-    tokensNeedRebuild = true
-    applyControlledDocument(force: true)
+    let nextTokens = decode([ComposerTokenPayload].self, from: tokensJson) ?? []
+    // Token offsets shift on every keystroke before a chip; only a change in
+    // what a chip shows needs the document rebuilt.
+    if Self.tokenAppearance(nextTokens) != Self.tokenAppearance(tokens) {
+      tokensNeedRebuild = true
+    }
+    tokens = nextTokens
+    guard !isAwaitingEcho, textView.markedTextRange == nil else {
+      // Applied by the next in-sync `setValue`.
+      return
+    }
+    applyControlledDocument(force: tokensNeedRebuild)
     if tokensMatchCurrentValue() {
       tokensNeedRebuild = false
     }
   }
 
   func setSelectionJson(_ selectionJson: String) {
+    guard !isAwaitingEcho else {
+      // Likely a caret position for older text; moving there drops the next
+      // keystrokes into the wrong place. `setValue` decides.
+      deferredSelectionJson = selectionJson
+      return
+    }
     requestedSelection = decode(ComposerSelectionPayload.self, from: selectionJson)
     applyRequestedSelection()
+  }
+
+  private static func tokenAppearance(_ tokens: [ComposerTokenPayload]) -> [String] {
+    tokens.map { [$0.type, $0.source, $0.label, $0.iconUri ?? ""].joined(separator: "\u{1f}") }
   }
 
   func setThemeJson(_ themeJson: String) {
@@ -676,6 +733,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
       return
     }
     value = textView.serializedText()
+    unacknowledgedValues.append(value)
+    if unacknowledgedValues.count > Self.maxUnacknowledgedValues {
+      unacknowledgedValues.removeFirst(unacknowledgedValues.count - Self.maxUnacknowledgedValues)
+    }
     let selection = sourceSelection()
     onComposerChange([
       "value": value,
@@ -722,6 +783,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate {
       return
     }
     let nextRange = displayRange(for: requestedSelection)
+    guard nextRange != textView.selectedRange, textView.markedTextRange == nil else {
+      // Re-setting the same caret resets the keyboard's autocorrect state.
+      self.requestedSelection = nil
+      return
+    }
     guard nextRange.location <= textView.attributedText.length,
           NSMaxRange(nextRange) <= textView.attributedText.length else {
       return
