@@ -58,6 +58,7 @@ import {
   OrchestrationReplayEventsError,
   OrchestrationReplayEventsInput,
   OrchestrationSearchThreadsError,
+  OrchestrationSubagentError,
   OrchestrationRpcSchemas,
 } from "./orchestration.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
@@ -676,6 +677,12 @@ export const WsOrchestrationGetTurnActivitiesRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationStopSubagentRpc = Rpc.make(ORCHESTRATION_WS_METHODS.stopSubagent, {
+  payload: OrchestrationRpcSchemas.stopSubagent.input,
+  success: OrchestrationRpcSchemas.stopSubagent.output,
+  error: Schema.Union([OrchestrationSubagentError, EnvironmentAuthorizationError]),
+});
+
 export const WsOrchestrationSearchThreadsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.searchThreads, {
   payload: OrchestrationRpcSchemas.searchThreads.input,
   success: OrchestrationRpcSchemas.searchThreads.output,
@@ -828,6 +835,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
   WsOrchestrationGetTurnActivitiesRpc,
+  WsOrchestrationStopSubagentRpc,
   WsOrchestrationSearchThreadsRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationGetArchivedShellSnapshotRpc,

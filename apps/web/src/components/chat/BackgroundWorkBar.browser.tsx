@@ -62,6 +62,43 @@ describe("BackgroundWorkBar", () => {
       .toHaveTextContent(/^Tracing the login redirect/);
   });
 
+  it("stops one subagent from its row, and offers no stop when the provider cannot", async () => {
+    const onStopTask = vi.fn(async (_taskId: string) => {});
+    const bar = (stop: typeof onStopTask | undefined) => (
+      <BackgroundWorkBar
+        work={{ running: [task("a1", "Fix backend"), task("a2", "Fix frontend")], interrupted: [] }}
+        turnIsRunning
+        canResume
+        onResume={() => {}}
+        onStopTask={stop}
+      />
+    );
+    const view = await render(bar(undefined));
+    await page.getByRole("button", { name: /2 subagents running/ }).click();
+    expect(document.querySelector('[aria-label^="Stop subagent"]')).toBeNull();
+
+    await view.rerender(bar(onStopTask));
+    await page.getByRole("button", { name: "Stop subagent: Fix frontend" }).click();
+    expect(onStopTask).toHaveBeenCalledExactlyOnceWith("a2");
+  });
+
+  it("says why a stop failed", async () => {
+    await render(
+      <BackgroundWorkBar
+        work={{ running: [task("a1", "Fix backend")], interrupted: [] }}
+        turnIsRunning
+        canResume
+        onResume={() => {}}
+        onStopTask={async () => {
+          throw new Error("Session is gone");
+        }}
+      />,
+    );
+    await page.getByRole("button", { name: /1 subagent running/ }).click();
+    await page.getByRole("button", { name: "Stop subagent: Fix backend" }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Session is gone");
+  });
+
   it("names the model each subagent runs on", async () => {
     await render(
       <BackgroundWorkBar

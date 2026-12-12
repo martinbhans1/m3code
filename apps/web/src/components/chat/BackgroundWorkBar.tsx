@@ -1,4 +1,11 @@
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "lucide-react";
+import {
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  LoaderIcon,
+  SquareIcon,
+  TerminalIcon,
+} from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 import {
@@ -10,7 +17,53 @@ import { formatElapsed } from "../../session-logic";
 import { Button } from "../ui/button";
 import { SubagentModelBadge } from "./SubagentModelBadge";
 
-function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string }) {
+/** Stops one subagent. Rejects with the reason when it could not. */
+export type StopBackgroundTask = (taskId: string) => Promise<void>;
+
+function StopTaskButton({ task, onStop }: { task: BackgroundTask; onStop: StopBackgroundTask }) {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {error ? (
+        <span role="alert" className="max-w-48 truncate text-destructive" title={error}>
+          {error}
+        </span>
+      ) : null}
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={`Stop subagent: ${task.title}`}
+        title="Stop this subagent. The rest of the turn keeps going."
+        disabled={stopping}
+        onClick={() => {
+          setStopping(true);
+          setError(null);
+          onStop(task.taskId).catch((cause: unknown) => {
+            setStopping(false);
+            setError(cause instanceof Error ? cause.message : "Could not stop it");
+          });
+        }}
+      >
+        {stopping ? (
+          <LoaderIcon aria-hidden className="size-3 animate-spin" />
+        ) : (
+          <SquareIcon aria-hidden className="size-3 fill-current" />
+        )}
+      </Button>
+    </span>
+  );
+}
+
+function BackgroundTaskRow({
+  task,
+  now,
+  onStop,
+}: {
+  task: BackgroundTask;
+  now: string;
+  onStop: StopBackgroundTask | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
   const Icon = task.kind === "agent" ? BotIcon : TerminalIcon;
   // The subagent's own "doing X now" line beats the last raw step: it is
@@ -20,32 +73,35 @@ function BackgroundTaskRow({ task, now }: { task: BackgroundTask; now: string })
 
   return (
     <li>
-      <button
-        type="button"
-        className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left enabled:cursor-pointer enabled:hover:bg-accent"
-        disabled={!canExpand}
-        aria-expanded={canExpand ? expanded : undefined}
-        onClick={() => setExpanded((open) => !open)}
-      >
-        <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-foreground">{task.title}</span>
-            {task.model ? <SubagentModelBadge model={task.model} /> : null}
-          </span>
-          {latestLine && !expanded ? (
-            <span
-              data-testid="background-task-now"
-              className="block truncate text-muted-foreground"
-            >
-              {latestLine.text} · {formatElapsed(latestLine.at, now) ?? "0s"} ago
+      <div className="flex items-start gap-1">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-1.5 py-1 text-left enabled:cursor-pointer enabled:hover:bg-accent"
+          disabled={!canExpand}
+          aria-expanded={canExpand ? expanded : undefined}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-foreground">{task.title}</span>
+              {task.model ? <SubagentModelBadge model={task.model} /> : null}
             </span>
-          ) : null}
-        </span>
-        <span className="shrink-0 text-muted-foreground tabular-nums">
-          {formatElapsed(task.startedAt, now) ?? "0s"}
-        </span>
-      </button>
+            {latestLine && !expanded ? (
+              <span
+                data-testid="background-task-now"
+                className="block truncate text-muted-foreground"
+              >
+                {latestLine.text} · {formatElapsed(latestLine.at, now) ?? "0s"} ago
+              </span>
+            ) : null}
+          </span>
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {formatElapsed(task.startedAt, now) ?? "0s"}
+          </span>
+        </button>
+        {onStop && task.kind === "agent" ? <StopTaskButton task={task} onStop={onStop} /> : null}
+      </div>
       {expanded ? (
         <ol className="mb-1 ml-7 max-h-48 space-y-0.5 overflow-y-auto border-border border-l pl-2 text-muted-foreground">
           {task.steps.map((step, index) => (
@@ -72,9 +128,11 @@ const COMMAND_MIN_AGE_MS = 30_000;
 function RunningWork({
   tasks: allTasks,
   turnIsRunning,
+  onStopTask,
 }: {
   tasks: ReadonlyArray<BackgroundTask>;
   turnIsRunning: boolean;
+  onStopTask: StopBackgroundTask | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(() => new Date().toISOString());
@@ -126,7 +184,7 @@ function RunningWork({
       {expanded ? (
         <ul className="mt-1.5 max-h-72 space-y-0.5 overflow-y-auto">
           {tasks.map((task) => (
-            <BackgroundTaskRow key={task.taskId} task={task} now={now} />
+            <BackgroundTaskRow key={task.taskId} task={task} now={now} onStop={onStopTask} />
           ))}
         </ul>
       ) : null}
@@ -143,11 +201,14 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
   turnIsRunning,
   canResume,
   onResume,
+  onStopTask,
 }: {
   work: BackgroundWork;
   turnIsRunning: boolean;
   canResume: boolean;
   onResume: () => void;
+  /** Left out when the thread's provider cannot stop a single subagent. */
+  onStopTask?: StopBackgroundTask | undefined;
 }) {
   const showInterrupted = work.interrupted.length > 0 && !turnIsRunning;
   if (work.running.length === 0 && !showInterrupted) return null;
@@ -158,7 +219,7 @@ export const BackgroundWorkBar = memo(function BackgroundWorkBar({
       className="mx-auto mb-2 max-w-208 space-y-2 empty:hidden"
     >
       {work.running.length > 0 ? (
-        <RunningWork tasks={work.running} turnIsRunning={turnIsRunning} />
+        <RunningWork tasks={work.running} turnIsRunning={turnIsRunning} onStopTask={onStopTask} />
       ) : null}
       {showInterrupted ? (
         <div className="flex items-center gap-3 rounded-xl border border-warning/40 bg-card/95 px-3 py-2 text-xs shadow-sm">

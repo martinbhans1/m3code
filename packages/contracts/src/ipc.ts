@@ -103,6 +103,7 @@ import type {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
   OrchestrationSearchThreadsInput,
+  OrchestrationSubagentInput,
   OrchestrationSearchThreadsResult,
   OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
@@ -1204,6 +1205,8 @@ export interface EnvironmentApi {
       input: OrchestrationSearchThreadsInput,
     ) => Promise<OrchestrationSearchThreadsResult>;
     getArchivedShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
+    /** Stop one subagent; the turn that started it keeps running. */
+    stopSubagent: (input: OrchestrationSubagentInput) => Promise<unknown>;
     subscribeShell: (
       callback: (event: OrchestrationShellStreamItem) => void,
       options?: {

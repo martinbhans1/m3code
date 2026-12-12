@@ -230,7 +230,11 @@ import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
 import { SecretRequestCards } from "./chat/SecretRequestCards";
-import { buildResumeInterruptedPrompt, deriveBackgroundWork } from "../backgroundWork";
+import {
+  buildResumeInterruptedPrompt,
+  canStopSubagents,
+  deriveBackgroundWork,
+} from "../backgroundWork";
 import { isIdleCompactionMessageId } from "@t3tools/shared/idleCompaction";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import {
@@ -1993,6 +1997,18 @@ function ChatViewContent(props: ChatViewProps) {
         now: Date.now(),
       }),
     [backgroundSessionStatus, latestUserMessageAt, threadActivities],
+  );
+  const activeThreadIdForSubagents = activeThread?.id ?? null;
+  const subagentsCanStop = canStopSubagents(activeThread?.session?.provider);
+  const onStopSubagent = useCallback(
+    async (taskId: string) => {
+      const api = readEnvironmentApi(environmentId);
+      if (!api || !activeThreadIdForSubagents) {
+        throw new Error("Not connected");
+      }
+      await api.orchestration.stopSubagent({ threadId: activeThreadIdForSubagents, taskId });
+    },
+    [activeThreadIdForSubagents, environmentId],
   );
   const pendingFollowups = useMemo(
     () => derivePendingFollowups(threadActivities),
@@ -6439,6 +6455,7 @@ function ChatViewContent(props: ChatViewProps) {
                       turnIsRunning={isWorking}
                       canResume={!isSendBusy && !isConnecting && !activeEnvironmentUnavailable}
                       onResume={() => void onResumeInterruptedWork()}
+                      onStopTask={subagentsCanStop ? onStopSubagent : undefined}
                     />
                   ) : null}
                   {isServerThread && activeThread ? (

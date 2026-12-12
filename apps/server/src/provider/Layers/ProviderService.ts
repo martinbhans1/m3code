@@ -990,6 +990,30 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const getInstanceInfo: ProviderServiceShape["getInstanceInfo"] = (instanceId) =>
     registry.getInstanceInfo(instanceId);
 
+  const stopTask: ProviderServiceShape["stopTask"] = Effect.fn("stopTask")(function* (input) {
+    // Never recovers a session: a subagent only runs inside a live one, so
+    // with none there is nothing to stop, and starting one would be absurd.
+    const routed = yield* resolveRoutableSession({
+      threadId: input.threadId,
+      operation: "ProviderService.stopTask",
+      allowRecovery: false,
+    });
+    if (!routed.isActive) {
+      return yield* toValidationError(
+        "ProviderService.stopTask",
+        "The conversation's session is no longer running, so neither is the subagent.",
+      );
+    }
+    const stop = routed.adapter.stopTask;
+    if (!stop) {
+      return yield* toValidationError(
+        "ProviderService.stopTask",
+        `Provider '${routed.adapter.provider}' cannot stop a single subagent.`,
+      );
+    }
+    yield* stop(routed.threadId, input.taskId);
+  });
+
   const rollbackConversation: ProviderServiceShape["rollbackConversation"] = Effect.fn(
     "rollbackConversation",
   )(function* (rawInput) {
@@ -1099,6 +1123,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     getCapabilities,
     getInstanceInfo,
     rollbackConversation,
+    stopTask,
     // Each access creates a fresh PubSub subscription so that multiple
     // consumers (ProviderRuntimeIngestion, CheckpointReactor, etc.) each
     // independently receive all runtime events.

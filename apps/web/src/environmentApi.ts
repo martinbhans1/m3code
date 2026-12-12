@@ -67,6 +67,7 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
       getFullThreadDiff: rpcClient.orchestration.getFullThreadDiff,
       searchThreads: rpcClient.orchestration.searchThreads,
       getArchivedShellSnapshot: rpcClient.orchestration.getArchivedShellSnapshot,
+      stopSubagent: rpcClient.orchestration.stopSubagent,
       subscribeShell: (callback, options) =>
         rpcClient.orchestration.subscribeShell(callback, options),
       subscribeThread: (input, callback, options) =>

@@ -32,6 +32,7 @@ export const ORCHESTRATION_WS_METHODS = {
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
+  stopSubagent: "orchestration.stopSubagent",
 } as const;
 
 export const ProviderApprovalPolicy = Schema.Literals([
@@ -730,6 +731,13 @@ export const OrchestrationGetTurnActivitiesInput = Schema.Struct({
   turnId: TurnId,
 });
 export type OrchestrationGetTurnActivitiesInput = typeof OrchestrationGetTurnActivitiesInput.Type;
+
+/** One subagent (a provider task) inside a thread, by the task id its events carry. */
+export const OrchestrationSubagentInput = Schema.Struct({
+  threadId: ThreadId,
+  taskId: TrimmedNonEmptyString,
+});
+export type OrchestrationSubagentInput = typeof OrchestrationSubagentInput.Type;
 
 export const OrchestrationThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
@@ -1901,10 +1909,23 @@ export const OrchestrationRpcSchemas = {
     input: Schema.Struct({}),
     output: OrchestrationShellStreamItem,
   },
+  stopSubagent: {
+    input: OrchestrationSubagentInput,
+    output: Schema.Struct({}),
+  },
 } as const;
 
 export class OrchestrationGetSnapshotError extends Schema.TaggedErrorClass<OrchestrationGetSnapshotError>()(
   "OrchestrationGetSnapshotError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+/** Stopping or reading one subagent failed, or its provider cannot do it. */
+export class OrchestrationSubagentError extends Schema.TaggedErrorClass<OrchestrationSubagentError>()(
+  "OrchestrationSubagentError",
   {
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),

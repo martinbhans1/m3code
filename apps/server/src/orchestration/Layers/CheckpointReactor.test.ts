@@ -124,6 +124,7 @@ function createProviderServiceHarness(
         },
       }),
     rollbackConversation,
+    stopTask: () => Effect.void,
     get streamEvents() {
       return Stream.fromPubSub(runtimeEventPubSub);
     },

@@ -204,6 +204,7 @@ describe("ProviderSessionReaper", () => {
         });
       },
       rollbackConversation: () => unsupported(),
+      stopTask: () => unsupported(),
       streamEvents: Stream.empty,
     };
 

@@ -36,6 +36,7 @@ import {
   OrchestrationGetSnapshotError,
   OrchestrationGetTurnDiffError,
   OrchestrationSearchThreadsError,
+  OrchestrationSubagentError,
   ORCHESTRATION_WS_METHODS,
   ProjectListEntriesError,
   ProjectReadFileError,
@@ -77,6 +78,7 @@ import {
   observeRpcStreamEffect as instrumentRpcStreamEffect,
 } from "./observability/RpcInstrumentation.ts";
 import { ProviderRegistry } from "./provider/Services/ProviderRegistry.ts";
+import { ProviderService } from "./provider/Services/ProviderService.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthenticationRunner from "./provider/providerAuthenticationRunner.ts";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents.ts";
@@ -154,6 +156,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getFullThreadDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnActivities, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.searchThreads, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.replayEvents, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeShell, AuthOrchestrationReadScope],
@@ -292,6 +295,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry;
+      const providerService = yield* ProviderService;
       const providerAuthenticationRunner =
         yield* ProviderAuthenticationRunner.ProviderAuthenticationRunner;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -921,6 +925,21 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                 (cause) =>
                   new OrchestrationGetSnapshotError({
                     message: `Failed to load the steps of turn ${input.turnId}`,
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.stopSubagent]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.stopSubagent,
+            providerService.stopTask(input).pipe(
+              Effect.as({}),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationSubagentError({
+                    message: `Could not stop the subagent: ${cause.message}`,
                     cause,
                   }),
               ),

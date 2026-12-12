@@ -69,6 +69,13 @@ export interface ProviderAdapterShape<TError> {
   readonly interruptTurn: (threadId: ThreadId, turnId?: TurnId) => Effect.Effect<void, TError>;
 
   /**
+   * Stop one subagent (a provider task) without interrupting the turn around
+   * it. Optional: providers without per-task control leave it out, and the
+   * UI offers no stop control for their tasks.
+   */
+  readonly stopTask?: (threadId: ThreadId, taskId: string) => Effect.Effect<void, TError>;
+
+  /**
    * Respond to an interactive approval request.
    */
   readonly respondToRequest: (

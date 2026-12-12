@@ -194,6 +194,7 @@ export interface WsRpcClient {
     readonly getTurnDiff: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.getTurnDiff>;
     readonly getFullThreadDiff: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.getFullThreadDiff>;
     readonly getTurnActivities: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.getTurnActivities>;
+    readonly stopSubagent: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.stopSubagent>;
     readonly searchThreads: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.searchThreads>;
     readonly getArchivedShellSnapshot: RpcUnaryNoArgMethod<
       typeof ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot
@@ -449,6 +450,8 @@ export function createWsRpcClient(
         transport.request((client) => client[ORCHESTRATION_WS_METHODS.getFullThreadDiff](input)),
       getTurnActivities: (input) =>
         transport.request((client) => client[ORCHESTRATION_WS_METHODS.getTurnActivities](input)),
+      stopSubagent: (input) =>
+        transport.request((client) => client[ORCHESTRATION_WS_METHODS.stopSubagent](input)),
       searchThreads: (input) =>
         transport.request((client) => client[ORCHESTRATION_WS_METHODS.searchThreads](input)),
       getArchivedShellSnapshot: () =>

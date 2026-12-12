@@ -50,6 +50,14 @@ function taskKind(taskType: unknown): BackgroundTask["kind"] | null {
   return taskType === "local_bash" ? "command" : null;
 }
 
+/**
+ * Whether a thread's provider can stop one subagent without stopping the turn.
+ * Only Claude reports subagents as tasks and offers a per-task stop today.
+ */
+export function canStopSubagents(providerName: string | null | undefined): boolean {
+  return providerName === "claudeAgent";
+}
+
 export function isSessionEndedTask(activity: OrchestrationThreadActivity): boolean {
   return (
     activity.kind === "task.completed" &&
