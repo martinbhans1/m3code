@@ -614,6 +614,21 @@ export function makeAntigravityAdapter(
                       }),
                     );
                     return;
+                  case "ContextUsageUpdated":
+                    // agy sends 0 at turn start before anything is counted;
+                    // showing an empty meter then is noise, not information.
+                    if (event.usedTokens === 0) return;
+                    yield* offerRuntimeEvent({
+                      type: "thread.token-usage.updated",
+                      ...(yield* makeEventStamp()),
+                      provider: PROVIDER,
+                      threadId: ctx.threadId,
+                      ...(ctx.activeTurnId ? { turnId: ctx.activeTurnId } : {}),
+                      payload: {
+                        usage: { usedTokens: event.usedTokens, maxTokens: event.maxTokens },
+                      },
+                    });
+                    return;
                   case "ContentDelta":
                     yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                     yield* offerRuntimeEvent(

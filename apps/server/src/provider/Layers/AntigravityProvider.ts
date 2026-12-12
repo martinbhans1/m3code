@@ -2,7 +2,6 @@ import {
   type AntigravitySettings,
   type ModelCapabilities,
   ProviderDriverKind,
-  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/schema";
@@ -12,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { HttpClient } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -27,10 +25,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  type ProviderMaintenanceCapabilities,
-} from "../providerMaintenance.ts";
+import { parseAntigravityUsage } from "../AntigravityUsage.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ANTIGRAVITY_SIGNED_OUT_MESSAGE,
@@ -200,6 +195,35 @@ const runAntigravityVersionCommand = (
     );
   });
 
+const USAGE_PROBE_TIMEOUT_MS = 15_000;
+
+/** Plan quota via `agy usage --json`; absent (never an error) if it fails. */
+const readAntigravityUsage = (
+  antigravitySettings: AntigravitySettings,
+  environment: NodeJS.ProcessEnv,
+  capturedAt: string,
+) =>
+  Effect.gen(function* () {
+    const command = resolveAntigravityBinary(antigravitySettings, environment);
+    const spawnCommand = yield* resolveSpawnCommand(command, ["usage", "--json"], {
+      env: environment,
+    });
+    const result = yield* spawnAndCollect(
+      command,
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        env: environment,
+        shell: spawnCommand.shell,
+      }),
+    );
+    return result.code === 0
+      ? parseAntigravityUsage({ stdout: result.stdout, capturedAt })
+      : undefined;
+  }).pipe(
+    Effect.timeoutOption(USAGE_PROBE_TIMEOUT_MS),
+    Effect.map(Option.getOrUndefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProviderStatus")(
   function* (
     antigravitySettings: AntigravitySettings,
@@ -335,12 +359,14 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
       discoveredModels.length > 0
         ? antigravityModelsFromSettings(antigravitySettings.customModels, discoveredModels)
         : fallbackModels;
+    const usage = yield* readAntigravityUsage(antigravitySettings, environment, checkedAt);
 
     return buildServerProvider({
       presentation: ANTIGRAVITY_PRESENTATION,
       enabled: antigravitySettings.enabled,
       checkedAt,
       models,
+      ...(usage ? { usage } : {}),
       probe: {
         installed: true,
         version,
@@ -350,23 +376,3 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
     });
   },
 );
-
-export const enrichAntigravitySnapshot = (input: {
-  readonly snapshot: ServerProvider;
-  readonly maintenanceCapabilities: ProviderMaintenanceCapabilities;
-  readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
-  readonly httpClient: HttpClient.HttpClient;
-}): Effect.Effect<void> => {
-  const { snapshot, publishSnapshot } = input;
-
-  return enrichProviderSnapshotWithVersionAdvisory(snapshot, input.maintenanceCapabilities).pipe(
-    Effect.provideService(HttpClient.HttpClient, input.httpClient),
-    Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Antigravity version advisory enrichment failed", {
-        cause: Cause.pretty(cause),
-      }),
-    ),
-    Effect.asVoid,
-  );
-};

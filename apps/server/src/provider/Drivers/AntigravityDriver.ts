@@ -16,8 +16,11 @@ import { makeAntigravityAdapter } from "../Layers/AntigravityAdapter.ts";
 import {
   buildInitialAntigravityProviderSnapshot,
   checkAntigravityProviderStatus,
-  enrichAntigravitySnapshot,
 } from "../Layers/AntigravityProvider.ts";
+import {
+  enrichProviderSnapshotWithAdvisoryAndUsage,
+  ProviderUsageRegistry,
+} from "../Layers/ProviderUsageRegistry.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import {
@@ -28,6 +31,7 @@ import {
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
+  enrichProviderSnapshotWithVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeStaticProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -50,6 +54,7 @@ export type AntigravityDriverEnv =
   | HttpClient.HttpClient
   | Path.Path
   | ProviderEventLoggers
+  | ProviderUsageRegistry
   | ServerConfig;
 
 const withInstanceIdentity =
@@ -81,6 +86,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
+      const usageRegistry = yield* ProviderUsageRegistry;
       const processEnv = mergeProviderInstanceEnvironment(environment);
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
@@ -118,12 +124,23 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         initialSnapshot: (settings) =>
           buildInitialAntigravityProviderSnapshot(settings).pipe(Effect.map(stampIdentity)),
         checkProvider,
-        enrichSnapshot: ({ snapshot: currentSnapshot, publishSnapshot }) =>
-          enrichAntigravitySnapshot({
+        // Same path as Codex: the probe's plan-usage reading is published to
+        // the usage registry, which feeds the composer meter and the
+        // recorded usage history.
+        enrichSnapshot: ({ snapshot: currentSnapshot, updateSnapshot }) =>
+          enrichProviderSnapshotWithAdvisoryAndUsage({
             snapshot: currentSnapshot,
-            maintenanceCapabilities,
-            publishSnapshot,
-            httpClient,
+            updateSnapshot,
+            resolveVersionAdvisory: (snapshotForAdvisory) =>
+              enrichProviderSnapshotWithVersionAdvisory(
+                snapshotForAdvisory,
+                maintenanceCapabilities,
+              ).pipe(
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+                Effect.map((enriched) => enriched.versionAdvisory),
+              ),
+            registry: usageRegistry,
+            instanceId,
           }),
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
       }).pipe(

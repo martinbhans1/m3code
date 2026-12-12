@@ -69,6 +69,13 @@ export type AcpParsedSessionEvent =
       readonly itemId?: string;
       readonly text: string;
       readonly rawPayload: unknown;
+    }
+  | {
+      /** Context window fill (`usage_update`): tokens in context and the window size. */
+      readonly _tag: "ContextUsageUpdated";
+      readonly usedTokens: number;
+      readonly maxTokens: number;
+      readonly rawPayload: unknown;
     };
 
 type AcpSessionSetupResponse =
@@ -468,6 +475,17 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "ToolCallUpdated",
           toolCall,
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "usage_update": {
+      if (Number.isFinite(upd.used) && Number.isFinite(upd.size) && upd.size > 0) {
+        events.push({
+          _tag: "ContextUsageUpdated",
+          usedTokens: Math.max(0, Math.round(upd.used)),
+          maxTokens: Math.round(upd.size),
           rawPayload: params,
         });
       }
