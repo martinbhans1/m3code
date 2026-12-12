@@ -2029,6 +2029,31 @@ const handlers = {
         )
         .pipe(Effect.mapError(dispatchFailed(`create a conversation in "${project.title}"`)));
 
+      // The new conversation remembers which one started it, the same record a
+      // spun-off follow-up writes, so it can link back and be grouped under it.
+      // Only this side is written: "continued in" on the orchestrator would
+      // claim its own work moved on, which starting a conversation does not.
+      // Best effort: a missing back-link is not worth failing the start over.
+      if (Option.isSome(callerThread)) {
+        yield* orchestrationEngine
+          .dispatch({
+            type: "thread.handoff.record",
+            commandId: CommandId.make(
+              `orchestrator:${yield* crypto.randomUUIDv4.pipe(Effect.orDie)}`,
+            ),
+            threadId,
+            handoff: {
+              direction: "spunOffFrom",
+              counterpartThreadId: callerThread.value.id,
+              counterpartTitle: callerThread.value.title,
+              followupId: null,
+              createdAt,
+            },
+            createdAt,
+          })
+          .pipe(Effect.ignoreCause({ log: true }));
+      }
+
       // Leaving an empty, never-started thread behind would show up in the
       // sidebar as a conversation the user did not open and cannot explain.
       const deleteCreatedThread = crypto.randomUUIDv4.pipe(

@@ -2522,7 +2522,13 @@ it.effect("creates a new conversation and starts it, keeping control of what it 
         orchestratorAccess: "control",
       });
 
-      const [create, turn] = dispatched;
+      const [create, handoff, turn] = dispatched;
+      // The new conversation links back to the one that started it.
+      expect(handoff).toMatchObject({
+        type: "thread.handoff.record",
+        threadId: (create as { threadId: string }).threadId,
+        handoff: { direction: "spunOffFrom", counterpartThreadId: metaThreadId, followupId: null },
+      });
       expect(create).toMatchObject({
         type: "thread.create",
         projectId: workProjectId,
@@ -3333,6 +3339,7 @@ it.effect("gives a worktree conversation its own branch and checkout", () =>
       // Order matters: the thread exists, gets its worktree, then runs.
       expect(dispatched.map((command) => command.type)).toEqual([
         "thread.create",
+        "thread.handoff.record",
         "thread.meta.update",
         "thread.turn.start",
       ]);
@@ -3362,7 +3369,11 @@ it.effect("creates nothing when the worktree cannot be prepared", () =>
       expect(text).toContain("already checked out");
 
       // The half-created thread is rolled back, and no turn was ever started.
-      expect(dispatched.map((command) => command.type)).toEqual(["thread.create", "thread.delete"]);
+      expect(dispatched.map((command) => command.type)).toEqual([
+        "thread.create",
+        "thread.handoff.record",
+        "thread.delete",
+      ]);
 
       resetAccess();
       dispatched.length = 0;
@@ -3386,7 +3397,11 @@ it.effect("refuses a worktree in a project git cannot branch from", () =>
       expect(result.isError).toBe(true);
       const text = result.content.map((entry) => ("text" in entry ? entry.text : "")).join(" ");
       expect(text).toContain("envMode:'local'");
-      expect(dispatched.map((command) => command.type)).toEqual(["thread.create", "thread.delete"]);
+      expect(dispatched.map((command) => command.type)).toEqual([
+        "thread.create",
+        "thread.handoff.record",
+        "thread.delete",
+      ]);
 
       resetAccess();
       dispatched.length = 0;
@@ -3412,6 +3427,7 @@ it.effect("still defaults to sharing the project checkout", () =>
       expect(created.setupScript).toBeNull();
       expect(dispatched.map((command) => command.type)).toEqual([
         "thread.create",
+        "thread.handoff.record",
         "thread.turn.start",
       ]);
 
