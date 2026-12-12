@@ -846,6 +846,127 @@ describe("ProviderRuntimeIngestion", () => {
     expect(message?.streaming).toBe(false);
   });
 
+  it("takes a retracted assistant reply out of the thread and notes the fallback model", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    const base = {
+      provider: ProviderDriverKind.make("claudeAgent"),
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-refusal"),
+    } as const;
+
+    for (const [itemId, text] of [
+      ["item-refused", "I'd rather not"],
+      ["item-fallback", "Here you go"],
+    ] as const) {
+      harness.emit({
+        ...base,
+        type: "content.delta",
+        eventId: asEventId(`evt-${itemId}-delta`),
+        itemId: asItemId(itemId),
+        payload: { streamKind: "assistant_text", delta: text },
+      });
+      harness.emit({
+        ...base,
+        type: "item.completed",
+        eventId: asEventId(`evt-${itemId}-completed`),
+        itemId: asItemId(itemId),
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+    }
+    await waitForThread(harness.readModel, (entry) =>
+      entry.messages.some(
+        (message: ProviderRuntimeTestMessage) =>
+          message.id === "assistant:item-fallback" && !message.streaming,
+      ),
+    );
+
+    harness.emit({
+      ...base,
+      type: "content.retracted",
+      eventId: asEventId("evt-retracted"),
+      payload: { itemIds: [asItemId("item-refused")], reason: "model refusal fallback" },
+    });
+    harness.emit({
+      ...base,
+      type: "model.rerouted",
+      eventId: asEventId("evt-rerouted"),
+      payload: {
+        fromModel: "claude-opus-5-5",
+        toModel: "claude-sonnet-4-5",
+        reason: "refusal",
+      },
+    });
+
+    const thread = await waitForThread(
+      harness.readModel,
+      (entry) =>
+        !entry.messages.some(
+          (message: ProviderRuntimeTestMessage) => message.id === "assistant:item-refused",
+        ) &&
+        entry.activities.some(
+          (activity: ProviderRuntimeTestActivity) => activity.kind === "model.rerouted",
+        ),
+    );
+    expect(
+      thread.messages
+        .filter((message: ProviderRuntimeTestMessage) => message.role === "assistant")
+        .map((message: ProviderRuntimeTestMessage) => message.text),
+    ).toEqual(["Here you go"]);
+    const note = thread.activities.find(
+      (activity: ProviderRuntimeTestActivity) => activity.kind === "model.rerouted",
+    );
+    expect(note?.tone).toBe("info");
+    expect(note?.summary).toBe("Opus 5.5 declined; retried on Sonnet 4.5");
+  });
+
+  it("shows API retries as one quiet line that counts up", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    const base = {
+      provider: ProviderDriverKind.make("claudeAgent"),
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-retry"),
+    } as const;
+
+    for (const attempt of [1, 2]) {
+      harness.emit({
+        ...base,
+        type: "api.retrying",
+        eventId: asEventId(`evt-api-retry-${attempt}`),
+        payload: {
+          attempt,
+          maxRetries: 10,
+          retryDelayMs: 4000,
+          errorStatus: 529,
+          error: "overloaded",
+        },
+      });
+    }
+
+    const thread = await waitForThread(harness.readModel, (entry) =>
+      entry.activities.some(
+        (activity: ProviderRuntimeTestActivity) =>
+          activity.kind === "api.retrying" && activity.summary === "Retrying (2 of 10)",
+      ),
+    );
+    const retries = thread.activities.filter(
+      (activity: ProviderRuntimeTestActivity) => activity.kind === "api.retrying",
+    );
+    expect(retries).toHaveLength(1);
+    expect(retries[0]?.tone).toBe("info");
+    expect((retries[0]?.payload as { detail?: string } | undefined)?.detail).toBe(
+      "Servers overloaded; trying again in 4s",
+    );
+    expect(
+      thread.activities.some(
+        (activity: ProviderRuntimeTestActivity) => activity.kind === "runtime.warning",
+      ),
+    ).toBe(false);
+  });
+
   it("preserves completed tool metadata on projected tool activities", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

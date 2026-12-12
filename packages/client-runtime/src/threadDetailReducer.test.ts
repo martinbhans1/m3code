@@ -352,6 +352,50 @@ describe("applyThreadDetailEvent", () => {
     });
   });
 
+  describe("thread.message-retracted", () => {
+    const retractEvent = (messageId: string) =>
+      ({
+        ...baseEventFields,
+        sequence: 8,
+        occurredAt: "2026-04-01T06:02:00.000Z",
+        aggregateKind: "thread",
+        aggregateId: ThreadId.make("thread-1"),
+        type: "thread.message-retracted",
+        payload: {
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make(messageId),
+          turnId: TurnId.make("turn-1"),
+          retractedAt: "2026-04-01T06:02:00.000Z",
+        },
+      }) as const;
+    const threadWithReplies: OrchestrationThread = {
+      ...baseThread,
+      messages: ["refused", "fallback"].map((id) => ({
+        id: MessageId.make(`assistant:${id}`),
+        role: "assistant" as const,
+        text: id,
+        turnId: TurnId.make("turn-1"),
+        replyToMessageId: null,
+        streaming: false,
+        createdAt: "2026-04-01T06:00:00.000Z",
+        updatedAt: "2026-04-01T06:00:00.000Z",
+      })),
+    };
+
+    it("removes the retracted message", () => {
+      const result = applyThreadDetailEvent(threadWithReplies, retractEvent("assistant:refused"));
+      expect(result.kind).toBe("updated");
+      if (result.kind === "updated") {
+        expect(result.thread.messages.map((message) => message.text)).toEqual(["fallback"]);
+      }
+    });
+
+    it("is a no-op for a message it never had", () => {
+      const result = applyThreadDetailEvent(threadWithReplies, retractEvent("assistant:unknown"));
+      expect(result.kind).toBe("unchanged");
+    });
+  });
+
   describe("thread.session-set", () => {
     it("settles a running latestTurn when the session leaves the running status", () => {
       const threadWithRunningTurn: OrchestrationThread = {

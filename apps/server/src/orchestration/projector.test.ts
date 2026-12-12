@@ -599,6 +599,87 @@ describe("orchestration projector", () => {
     expect(message?.updatedAt).toBe(completeAt);
   });
 
+  it.effect("removes a retracted assistant message and keeps the rest", () =>
+    Effect.gen(function* () {
+      const createdAt = "2026-02-23T09:00:00.000Z";
+      const sentAt = "2026-02-23T09:00:01.000Z";
+      const retractedAt = "2026-02-23T09:00:02.000Z";
+      let model = yield* projectEvent(
+        createEmptyReadModel(createdAt),
+        makeEvent({
+          sequence: 1,
+          type: "thread.created",
+          aggregateKind: "thread",
+          aggregateId: "thread-1",
+          occurredAt: createdAt,
+          commandId: "cmd-create",
+          payload: {
+            threadId: "thread-1",
+            projectId: "project-1",
+            title: "demo",
+            modelSelection: {
+              provider: ProviderDriverKind.make("claudeAgent"),
+              model: "claude-opus-5-5",
+            },
+            runtimeMode: "full-access",
+            branch: null,
+            worktreePath: null,
+            createdAt,
+            updatedAt: createdAt,
+          },
+        }),
+      );
+      for (const [sequence, messageId, text] of [
+        [2, "assistant:item-refused", "I'd rather not"],
+        [3, "assistant:item-fallback", "Here you go"],
+      ] as const) {
+        model = yield* projectEvent(
+          model,
+          makeEvent({
+            sequence,
+            type: "thread.message-sent",
+            aggregateKind: "thread",
+            aggregateId: "thread-1",
+            occurredAt: sentAt,
+            commandId: `cmd-${sequence}`,
+            payload: {
+              threadId: "thread-1",
+              messageId,
+              role: "assistant",
+              text,
+              turnId: "turn-1",
+              streaming: false,
+              createdAt: sentAt,
+              updatedAt: sentAt,
+            },
+          }),
+        );
+      }
+
+      const afterRetract = yield* projectEvent(
+        model,
+        makeEvent({
+          sequence: 4,
+          type: "thread.message-retracted",
+          aggregateKind: "thread",
+          aggregateId: "thread-1",
+          occurredAt: retractedAt,
+          commandId: "cmd-retract",
+          payload: {
+            threadId: "thread-1",
+            messageId: "assistant:item-refused",
+            turnId: "turn-1",
+            retractedAt,
+          },
+        }),
+      );
+
+      expect(afterRetract.threads[0]?.messages.map((message) => message.text)).toEqual([
+        "Here you go",
+      ]);
+    }),
+  );
+
   it("prunes reverted turn messages from in-memory thread snapshot", async () => {
     const createdAt = "2026-02-23T10:00:00.000Z";
     const model = createEmptyReadModel(createdAt);

@@ -4814,6 +4814,261 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+  describe("refusal fallback and API retries", () => {
+    const SDK_SESSION = "sdk-session-refusal";
+    const streamEvent = (uuid: string, event: Record<string, unknown>) =>
+      ({
+        type: "stream_event",
+        session_id: SDK_SESSION,
+        uuid,
+        parent_tool_use_id: null,
+        event,
+      }) as unknown as SDKMessage;
+    const streamTextBlock = (prefix: string, text: string): Array<SDKMessage> => [
+      streamEvent(`${prefix}-start`, {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+      streamEvent(`${prefix}-delta`, {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text },
+      }),
+      streamEvent(`${prefix}-stop`, { type: "content_block_stop", index: 0 }),
+    ];
+    const messageStart = (uuid: string) =>
+      streamEvent(uuid, { type: "message_start", message: { usage: {} } });
+    const assistantMessage = (uuid: string, text: string, supersedes?: Array<string>) =>
+      ({
+        type: "assistant",
+        session_id: SDK_SESSION,
+        uuid,
+        parent_tool_use_id: null,
+        message: { id: `msg-${uuid}`, content: [{ type: "text", text }] },
+        ...(supersedes ? { supersedes } : {}),
+      }) as unknown as SDKMessage;
+    const refusalFallbackNotice = (retracted: Array<string>) =>
+      ({
+        type: "system",
+        subtype: "model_refusal_fallback",
+        trigger: "refusal",
+        direction: "retry",
+        original_model: "claude-opus-5-5",
+        fallback_model: "claude-sonnet-4-5",
+        request_id: null,
+        retracted_message_uuids: retracted,
+        content: "Opus declined; retried on Sonnet",
+        session_id: SDK_SESSION,
+        uuid: "refusal-notice",
+      }) as unknown as SDKMessage;
+    const successResult = {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      errors: [],
+      session_id: SDK_SESSION,
+      uuid: "result-refusal",
+    } as unknown as SDKMessage;
+
+    const assistantItemIdForText = (
+      events: ReadonlyArray<ProviderRuntimeEvent>,
+      text: string,
+    ): string | undefined => {
+      const delta = events.find(
+        (event) =>
+          event.type === "content.delta" &&
+          event.payload.streamKind === "assistant_text" &&
+          event.payload.delta === text,
+      );
+      return delta?.itemId === undefined ? undefined : String(delta.itemId);
+    };
+
+    it.effect("takes back the declined partial and notes the fallback model", () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const runtimeEventsFiber = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (event) => event.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+
+        const session = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: session.threadId, input: "hello", attachments: [] });
+
+        // The declining leg streams half a reply, then stops on a refusal.
+        harness.query.emit(messageStart("refused-request"));
+        for (const message of streamTextBlock("refused", "I'd rather not")) {
+          harness.query.emit(message);
+        }
+        harness.query.emit(assistantMessage("refused-uuid", "I'd rather not"));
+        harness.query.emit(
+          streamEvent("refused-delta", {
+            type: "message_delta",
+            delta: { stop_reason: "refusal" },
+            usage: { output_tokens: 4 },
+          }),
+        );
+
+        // The fallback leg answers, and supersedes the refused message.
+        harness.query.emit(messageStart("fallback-request"));
+        for (const message of streamTextBlock("fallback", "Here you go")) {
+          harness.query.emit(message);
+        }
+        harness.query.emit(assistantMessage("fallback-uuid", "Here you go", ["refused-uuid"]));
+        harness.query.emit(refusalFallbackNotice(["refused-uuid"]));
+        harness.query.emit(successResult);
+
+        const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+        const refusedItemId = assistantItemIdForText(runtimeEvents, "I'd rather not");
+        const fallbackItemId = assistantItemIdForText(runtimeEvents, "Here you go");
+        assert.isDefined(refusedItemId);
+        assert.isDefined(fallbackItemId);
+
+        // Retracted exactly once, naming only the refused item: the end-of-turn
+        // notice repeats the supersede and must not retract anything again.
+        const retractions = runtimeEvents.filter((event) => event.type === "content.retracted");
+        assert.equal(retractions.length, 1);
+        const retraction = retractions[0];
+        if (retraction?.type === "content.retracted") {
+          assert.deepEqual(retraction.payload.itemIds.map(String), [refusedItemId]);
+        }
+
+        const rerouted = runtimeEvents.find((event) => event.type === "model.rerouted");
+        assert.equal(rerouted?.type, "model.rerouted");
+        if (rerouted?.type === "model.rerouted") {
+          assert.deepEqual(rerouted.payload, {
+            fromModel: "claude-opus-5-5",
+            toModel: "claude-sonnet-4-5",
+            reason: "refusal",
+          });
+        }
+        assert.isUndefined(runtimeEvents.find((event) => event.type === "runtime.warning"));
+
+        // Nothing re-completes the refused item after it was taken back.
+        const retractionIndex = runtimeEvents.findIndex(
+          (event) => event.type === "content.retracted",
+        );
+        assert.isUndefined(
+          runtimeEvents
+            .slice(retractionIndex + 1)
+            .find((event) => String(event.itemId ?? "") === refusedItemId),
+        );
+
+        const activeSessions = yield* adapter.listSessions();
+        const resumeCursor = activeSessions[0]?.resumeCursor as
+          | { readonly resumeSessionAt?: string }
+          | undefined;
+        assert.equal(resumeCursor?.resumeSessionAt, "fallback-uuid");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+
+    it.effect("retracts by uuid alone and moves the resume point off the refused message", () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const runtimeEventsFiber = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (event) => event.type === "content.retracted",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+
+        const session = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: session.threadId, input: "hello", attachments: [] });
+
+        harness.query.emit(messageStart("earlier-request"));
+        for (const message of streamTextBlock("earlier", "Looking into it")) {
+          harness.query.emit(message);
+        }
+        harness.query.emit(assistantMessage("earlier-uuid", "Looking into it"));
+
+        // No refusal stop reason reaches us: only the notice's uuid names it.
+        harness.query.emit(messageStart("refused-request"));
+        for (const message of streamTextBlock("refused", "I won't")) {
+          harness.query.emit(message);
+        }
+        harness.query.emit(assistantMessage("refused-uuid", "I won't"));
+        harness.query.emit(refusalFallbackNotice(["refused-uuid", "unknown-uuid"]));
+
+        const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+        const retraction = runtimeEvents.at(-1);
+        assert.equal(retraction?.type, "content.retracted");
+        if (retraction?.type === "content.retracted") {
+          assert.deepEqual(retraction.payload.itemIds.map(String), [
+            assistantItemIdForText(runtimeEvents, "I won't"),
+          ]);
+        }
+
+        const activeSessions = yield* adapter.listSessions();
+        const resumeCursor = activeSessions[0]?.resumeCursor as
+          | { readonly resumeSessionAt?: string }
+          | undefined;
+        assert.equal(resumeCursor?.resumeSessionAt, "earlier-uuid");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+
+    it.effect("reports an API retry as a retry, not an unknown message", () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const runtimeEventsFiber = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (event) => event.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+
+        const session = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: session.threadId, input: "hello", attachments: [] });
+
+        harness.query.emit({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 2,
+          max_retries: 10,
+          retry_delay_ms: 4000,
+          error_status: 529,
+          error: "overloaded",
+          session_id: SDK_SESSION,
+          uuid: "api-retry-2",
+        } as unknown as SDKMessage);
+        harness.query.emit(successResult);
+
+        const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+        const retrying = runtimeEvents.find((event) => event.type === "api.retrying");
+        assert.equal(retrying?.type, "api.retrying");
+        if (retrying?.type === "api.retrying") {
+          assert.deepEqual(retrying.payload, {
+            attempt: 2,
+            maxRetries: 10,
+            retryDelayMs: 4000,
+            errorStatus: 529,
+            error: "overloaded",
+          });
+        }
+        assert.isUndefined(runtimeEvents.find((event) => event.type === "runtime.warning"));
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+  });
+
   describe("unresumable provider sessions", () => {
     const RESUMED_SESSION_ID = "ace4f745-cada-4244-9de7-fc0b44c9e845";
     const SEED_HISTORY =

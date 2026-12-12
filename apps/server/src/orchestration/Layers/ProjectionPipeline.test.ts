@@ -1737,6 +1737,101 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
     }),
   );
 
+  it.effect("deletes a retracted assistant message from the projection", () =>
+    Effect.gen(function* () {
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+      const eventStore = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-01-01T00:00:00.000Z";
+      const threadId = ThreadId.make("thread-retract");
+      const eventBase = (id: string) => ({
+        eventId: EventId.make(`evt-retract-${id}`),
+        aggregateKind: "thread" as const,
+        aggregateId: threadId,
+        occurredAt: now,
+        commandId: CommandId.make(`cmd-retract-${id}`),
+        causationEventId: null,
+        correlationId: CorrelationId.make(`cmd-retract-${id}`),
+        metadata: {},
+      });
+
+      yield* eventStore.append({
+        ...eventBase("project"),
+        type: "project.created",
+        aggregateKind: "project",
+        aggregateId: ProjectId.make("project-retract"),
+        payload: {
+          projectId: ProjectId.make("project-retract"),
+          title: "Project Retract",
+          workspaceRoot: "/tmp/project-retract",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* eventStore.append({
+        ...eventBase("thread"),
+        type: "thread.created",
+        payload: {
+          threadId,
+          projectId: ProjectId.make("project-retract"),
+          title: "Thread Retract",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      for (const [id, text] of [
+        ["refused", "I'd rather not"],
+        ["fallback", "Here you go"],
+      ] as const) {
+        yield* eventStore.append({
+          ...eventBase(`message-${id}`),
+          type: "thread.message-sent",
+          payload: {
+            threadId,
+            messageId: MessageId.make(`assistant:item-${id}`),
+            role: "assistant",
+            text,
+            turnId: null,
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* eventStore.append({
+        ...eventBase("retracted"),
+        type: "thread.message-retracted",
+        payload: {
+          threadId,
+          messageId: MessageId.make("assistant:item-refused"),
+          turnId: null,
+          retractedAt: now,
+        },
+      });
+
+      yield* projectionPipeline.bootstrap;
+
+      const messageRows = yield* sql<{ readonly text: string }>`
+        SELECT text
+        FROM projection_thread_messages
+        WHERE thread_id = 'thread-retract'
+      `;
+      assert.deepEqual(
+        messageRows.map((row) => row.text),
+        ["Here you go"],
+      );
+    }),
+  );
+
   it.effect("keeps accumulated assistant text when completion payload text is empty", () =>
     Effect.gen(function* () {
       const projectionPipeline = yield* OrchestrationProjectionPipeline;
