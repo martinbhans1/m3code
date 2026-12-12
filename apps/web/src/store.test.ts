@@ -811,6 +811,32 @@ describe("incremental orchestration updates", () => {
     ]);
   });
 
+  it("removes a retracted assistant message", () => {
+    const thread = makeThread({
+      messages: ["refused", "fallback"].map((id) => ({
+        id: MessageId.make(`assistant:${id}`),
+        role: "assistant" as const,
+        text: id,
+        turnId: TurnId.make("turn-1"),
+        createdAt: "2026-02-27T00:00:00.000Z",
+        completedAt: "2026-02-27T00:00:00.000Z",
+        streaming: false,
+      })),
+    });
+    const next = applyOrchestrationEvent(
+      makeState(thread),
+      makeEvent("thread.message-retracted", {
+        threadId: thread.id,
+        messageId: MessageId.make("assistant:refused"),
+        turnId: TurnId.make("turn-1"),
+        retractedAt: "2026-02-27T00:00:01.000Z",
+      }),
+      localEnvironmentId,
+    );
+
+    expect(threadsOf(next)[0]?.messages.map((message) => message.text)).toEqual(["fallback"]);
+  });
+
   it("updates only the affected thread for message events", () => {
     const thread1 = makeThread({
       id: ThreadId.make("thread-1"),
