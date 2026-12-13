@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -170,6 +171,17 @@ const makeAcpSessionRuntime = (
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
     const toolCallsRef = yield* Ref.make(new Map<string, AcpToolCallState>());
     const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
+    // Assistant item ids must stay unique across process restarts. The ACP
+    // session id survives a resume but this runtime's segment counter starts
+    // again at 0, so `segment:3` of a resumed session collided with `segment:3`
+    // of an earlier turn and the UI filed the new reply under the old message
+    // -- the reply simply never appeared.
+    const segmentIdSalt = (yield* Clock.currentTimeMillis).toString(36);
+    // ACP `session/load` replays the whole conversation as session/update
+    // notifications before it responds. The app already has that history, so
+    // the replay must not surface as fresh activity in the next turn (it showed
+    // up as dozens of old tool calls and old reply text).
+    const replayingHistoryRef = yield* Ref.make(false);
     const configOptionsRef = yield* Ref.make(sessionConfigOptionsFromSetup(undefined));
     const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
 
@@ -243,13 +255,20 @@ const makeAcpSessionRuntime = (
     const acp = yield* Effect.service(EffectAcpClient.AcpClient).pipe(Effect.provide(acpContext));
 
     yield* acp.handleSessionUpdate((notification) =>
-      handleSessionUpdate({
-        queue: eventQueue,
-        modeStateRef,
-        toolCallsRef,
-        assistantSegmentRef,
-        params: notification,
-      }),
+      Ref.get(replayingHistoryRef).pipe(
+        Effect.flatMap((replaying) =>
+          replaying
+            ? Effect.void
+            : handleSessionUpdate({
+                queue: eventQueue,
+                modeStateRef,
+                toolCallsRef,
+                assistantSegmentRef,
+                segmentIdSalt,
+                params: notification,
+              }),
+        ),
+      ),
     );
 
     const initializeClientCapabilities = {
@@ -412,11 +431,12 @@ const makeAcpSessionRuntime = (
           mcpServers: options.mcpServers ?? [],
           ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
         } satisfies EffectAcpSchema.LoadSessionRequest;
+        yield* Ref.set(replayingHistoryRef, true);
         const resumed = yield* runLoggedRequest(
           "session/load",
           loadPayload,
           acp.agent.loadSession(loadPayload),
-        ).pipe(Effect.exit);
+        ).pipe(Effect.exit, Effect.ensuring(Ref.set(replayingHistoryRef, false)));
         if (Exit.isSuccess(resumed)) {
           sessionId = options.resumeSessionId;
           sessionSetupResult = resumed.value;
@@ -610,12 +630,14 @@ const handleSessionUpdate = ({
   modeStateRef,
   toolCallsRef,
   assistantSegmentRef,
+  segmentIdSalt,
   params,
 }: {
   readonly queue: Queue.Queue<AcpParsedSessionEvent>;
   readonly modeStateRef: Ref.Ref<AcpSessionModeState | undefined>;
   readonly toolCallsRef: Ref.Ref<Map<string, AcpToolCallState>>;
   readonly assistantSegmentRef: Ref.Ref<AcpAssistantSegmentState>;
+  readonly segmentIdSalt: string;
   readonly params: EffectAcpSchema.SessionNotification;
 }): Effect.Effect<void> =>
   Effect.gen(function* () {
@@ -662,7 +684,7 @@ const handleSessionUpdate = ({
         const itemId = yield* ensureActiveAssistantSegment({
           queue,
           assistantSegmentRef,
-          sessionId: params.sessionId,
+          sessionId: `${params.sessionId}:${segmentIdSalt}`,
         });
         yield* Queue.offer(queue, {
           ...event,
