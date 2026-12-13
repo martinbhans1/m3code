@@ -163,6 +163,24 @@ function bindFirstRevealTrigger(
   }
 }
 
+// Only a thread route may open with the trusted renderer preload. Build
+// the window URL from the configured app origin, never the caller's URL.
+export function threadWindowRoute(applicationUrl: string, url: string): string | null {
+  const target = URL.parse(url);
+  const app = new URL(applicationUrl);
+  if (
+    !target ||
+    target.origin !== app.origin ||
+    target.pathname !== app.pathname ||
+    target.username ||
+    target.password ||
+    target.search ||
+    !/^#\/[\w.:%~-]+\/[\w.:%~-]+$/.test(target.hash)
+  )
+    return null;
+  return target.hash;
+}
+
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const assets = yield* DesktopAssets.DesktopAssets;
@@ -176,8 +194,10 @@ const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
 
+  const popouts = new Map<string, Promise<Electron.BrowserWindow>>();
   const createWindow = Effect.fn("desktop.window.createWindow")(function* (
     backendHttpUrl: URL,
+    threadRoute?: string,
   ): Effect.fn.Return<Electron.BrowserWindow, DesktopWindowError> {
     yield* previewManager.getBrowserSession();
     const applicationUrl = environment.isDevelopment
@@ -219,7 +239,7 @@ const make = Effect.gen(function* () {
       window.setAutoHideCursor(false);
     }
 
-    yield* previewManager.setMainWindow(window);
+    if (!threadRoute) yield* previewManager.setMainWindow(window);
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
         typeof params.partition !== "string" ||
@@ -282,7 +302,24 @@ const make = Effect.gen(function* () {
       void runPromise(electronMenu.popupTemplate({ window, template: menuTemplate }));
     });
 
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      if (frameName === "m3-thread") {
+        const route = threadWindowRoute(applicationUrl, url);
+        if (route && !threadRoute) {
+          const existing = popouts.get(route);
+          if (existing) {
+            void existing.then((child) => runPromise(electronWindow.reveal(child))).catch(() => {});
+          } else {
+            const opening = runPromise(createWindow(backendHttpUrl, route));
+            popouts.set(route, opening);
+            void opening.catch(() => {
+              popouts.delete(route);
+              void runPromise(logWindowWarning("Could not open conversation window", {}));
+            });
+          }
+        }
+        return { action: "deny" };
+      }
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
@@ -343,7 +380,12 @@ const make = Effect.gen(function* () {
       void runPromise(electronWindow.reveal(window));
     });
 
-    if (environment.isDevelopment) {
+    if (threadRoute) {
+      const target = new URL(applicationUrl);
+      target.searchParams.set("threadWindow", threadRoute.slice(2));
+      target.hash = threadRoute;
+      void window.loadURL(target.href);
+    } else if (environment.isDevelopment) {
       void window.loadURL(applicationUrl);
       window.webContents.openDevTools({ mode: "detach" });
     } else {
@@ -351,7 +393,8 @@ const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
-      void runPromise(electronWindow.clearMain(Option.some(window)));
+      if (threadRoute) popouts.delete(threadRoute);
+      else void runPromise(electronWindow.clearMain(Option.some(window)));
     });
 
     return window;

@@ -6,7 +6,15 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime";
-import { AppWindowIcon, CornerUpLeftIcon, MessageCircleQuestionIcon, PlusIcon } from "lucide-react";
+import { isElectron } from "../../env";
+import { threadWindow } from "../../threadWindow";
+import {
+  ExternalLinkIcon,
+  AppWindowIcon,
+  CornerUpLeftIcon,
+  MessageCircleQuestionIcon,
+  PlusIcon,
+} from "lucide-react";
 import { memo } from "react";
 import GitActionsControl from "../GitActionsControl";
 import { type DraftId } from "~/composerDraftStore";
@@ -265,6 +273,22 @@ export const ChatHeader = memo(function ChatHeader({
                 : `${pageCount} pages shown in this conversation`}
             </TooltipPopup>
           </Tooltip>
+        ) : null}
+        {isElectron && !threadWindow && !draftId && !isMobile ? (
+          <button
+            type="button"
+            aria-label="Open conversation in a separate window"
+            title="Open conversation in a separate window"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            onClick={() => {
+              const url = new URL(window.location.href);
+              url.search = "";
+              url.hash = `/${encodeURIComponent(activeThreadEnvironmentId)}/${encodeURIComponent(activeThreadId)}`;
+              window.open(url.href, "m3-thread");
+            }}
+          >
+            <ExternalLinkIcon className="size-3.5" />
+          </button>
         ) : null}
         {onOpenSideChat ? (
           <SideChatsMenu sideChats={sideChats} onOpenSideChat={onOpenSideChat} />

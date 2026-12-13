@@ -10,7 +10,7 @@ export type ComposerTriggerKind = "path" | "slash-command" | "skill";
  * to a provider — see `parseStandaloneComposerSlashCommand`. `side` asks the
  * rest of the message in a side chat; see `parseSideChatCommand`.
  */
-export type ComposerSlashCommand = "model" | "plan" | "default" | "usage" | "side";
+export type ComposerSlashCommand = "model" | "plan" | "default" | "usage" | "side" | "council";
 
 /** The subset of {@link ComposerSlashCommand} that changes interaction mode. */
 export type ComposerInteractionModeSlashCommand = Extract<ComposerSlashCommand, "plan" | "default">;

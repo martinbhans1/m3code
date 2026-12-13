@@ -9,6 +9,7 @@ export default defineConfig({
     environment: "node",
     exclude: [
       "**/.repos/**",
+      "**/.claude/worktrees/**",
       "**/node_modules/**",
       "**/dist/**",
       "**/dist-electron/**",
@@ -21,6 +22,7 @@ export default defineConfig({
     ignorePatterns: [
       ".reference",
       ".repos/**",
+      ".claude/worktrees/**",
       ".plans",
       ".alchemy",
       "dist",
@@ -50,6 +52,7 @@ export default defineConfig({
     ignorePatterns: [
       ".repos",
       ".repos/**",
+      ".claude/worktrees/**",
       "dist",
       "dist-electron",
       "node_modules",

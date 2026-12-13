@@ -18,6 +18,7 @@ import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstall
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { CustomSnoozeDialog } from "../components/ThreadSnooze";
 import { ProviderUpdateLaunchNotification } from "../components/ProviderUpdateLaunchNotification";
+import { threadWindow } from "../threadWindow";
 import { QueuedTurnDrainer } from "../components/QueuedTurnDrainer";
 import { ProviderUsageNotifications } from "../components/ProviderUsageNotifications";
 import { ThreadAttentionNotifications } from "../components/ThreadAttentionNotifications";
@@ -147,9 +148,11 @@ function RootRouteView() {
         {primaryEnvironmentAuthenticated ? <CustomSnoozeDialog /> : null}
         <HostedStaticEnvironmentBootstrap />
         {primaryEnvironmentAuthenticated ? <EventRouter /> : null}
-        {primaryEnvironmentAuthenticated ? <ProviderUpdateLaunchNotification /> : null}
-        {primaryEnvironmentAuthenticated ? <ProviderUsageNotifications /> : null}
-        {primaryEnvironmentAuthenticated ? <ThreadAttentionNotifications /> : null}
+        {primaryEnvironmentAuthenticated && !threadWindow ? (
+          <ProviderUpdateLaunchNotification />
+        ) : null}
+        {primaryEnvironmentAuthenticated && !threadWindow ? <ProviderUsageNotifications /> : null}
+        {primaryEnvironmentAuthenticated && !threadWindow ? <ThreadAttentionNotifications /> : null}
         {primaryEnvironmentAuthenticated ? <QueuedTurnDrainer /> : null}
         {primaryEnvironmentAuthenticated ? <WebSocketConnectionCoordinator /> : null}
         {primaryEnvironmentAuthenticated ? <SlowRpcAckToastCoordinator /> : null}

@@ -72,6 +72,12 @@ type ProviderIntentEvent = Extract<
 
 function toNonEmptyProviderInput(value: string | undefined): string | undefined {
   const normalized = value?.trim();
+  const council = normalized?.match(/^\/council(?:\s+([\s\S]+))?$/);
+  if (council) {
+    return `The user requested a model council. Use the M3 model_council tool once with a self-contained question and only the relevant context. Omit secrets. If specific models were requested, resolve them with delegation_models first. Ask for analysis only. Collect the returned thread IDs with delegation_status, repeating only for running participants. For blocked participants, point the user to the side chat. Compare the independent evidence, identify agreements and disagreements, then give a recommendation. Name the participating models and disclose failures. If these tools are unavailable, say so. Never simulate votes.
+
+Question: ${council[1] ?? "Review the current conversation and recommend the next step."}`;
+  }
   return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
@@ -486,33 +492,16 @@ const make = Effect.gen(function* () {
         requestedModelSelection,
       });
     }
-    // A chat that never got a reply has no provider memory to lose, so it may
-    // move to any account. Without this, a first turn that failed on a model
-    // the account rejects left the chat stuck on that provider for good.
-    const neverAnswered = !thread.messages.some((message) => message.role === "assistant");
     const crossesResumeState =
       currentInfo.driverKind !== desiredInfo.driverKind ||
       currentInfo.continuationIdentity.continuationKey !==
         desiredInfo.continuationIdentity.continuationKey;
-    if (
-      thread.session !== null &&
-      requestedModelSelection !== undefined &&
-      requestedModelSelection.instanceId !== currentInstanceId &&
-      !neverAnswered
-    ) {
-      if (currentInfo.driverKind !== desiredInfo.driverKind) {
-        return yield* new ProviderAdapterRequestError({
-          provider: preferredProvider,
-          method: "thread.turn.start",
-          detail: `Thread '${threadId}' is bound to driver '${currentInfo.driverKind}' and cannot switch to '${desiredInfo.driverKind}'.`,
-        });
-      }
-      // Same driver, different account (two Claude logins with separate
-      // config dirs): the new account cannot resume the old one's transcript,
-      // so the session below starts without a resume cursor and the agent's
-      // memory is rebuilt from the thread's own messages. The two accounts'
-      // stores stay separate. Refusing here stranded every answered thread
-      // when its account hit a usage limit and the turn was routed elsewhere.
+    if (crossesResumeState && activeSession?.status === "running") {
+      return yield* new ProviderAdapterRequestError({
+        provider: preferredProvider,
+        method: "thread.turn.start",
+        detail: "Wait for the running turn to finish before switching providers.",
+      });
     }
     const project = yield* resolveProject(thread.projectId);
     const effectiveCwd = resolveThreadWorkspaceCwd({
@@ -529,6 +518,12 @@ const make = Effect.gen(function* () {
     // extra read, and the digest is bounded regardless of thread length.
     const seedHistory = renderSeedHistoryForThread(thread.messages);
 
+    // Only Claude and Codex consume seedHistory themselves. Other adapters
+    // need it as part of the first prompt on a fresh session.
+    const freshPromptPrefix =
+      preferredProvider === "claudeAgent" || preferredProvider === "codex"
+        ? undefined
+        : seedHistory?.text;
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
@@ -600,7 +595,7 @@ const make = Effect.gen(function* () {
         !shouldRestartForModelChange &&
         !shouldRestartForModelSelectionChange
       ) {
-        return existingSessionThreadId;
+        return undefined;
       }
 
       const resumeCursor =
@@ -638,7 +633,7 @@ const make = Effect.gen(function* () {
         cwd: restartedSession.cwd,
       });
       yield* bindSessionToThread(restartedSession);
-      return restartedSession.threadId;
+      return resumeCursor === undefined ? freshPromptPrefix : undefined;
     }
 
     // Cold start: the thread has no *live* provider session, so the restart
@@ -694,7 +689,7 @@ const make = Effect.gen(function* () {
       coldStartResumeCursor !== undefined ? { resumeCursor: coldStartResumeCursor } : undefined,
     );
     yield* bindSessionToThread(startedSession);
-    return startedSession.threadId;
+    return coldStartResumeCursor === undefined ? freshPromptPrefix : undefined;
   });
 
   /**
@@ -750,7 +745,7 @@ const make = Effect.gen(function* () {
         new Error(`Thread '${input.threadId}' was not found in read model.`),
       );
     }
-    yield* ensureSessionForThread(
+    const history = yield* ensureSessionForThread(
       input.threadId,
       input.createdAt,
       input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {},
@@ -793,7 +788,9 @@ const make = Effect.gen(function* () {
 
     return {
       threadId: input.threadId,
-      ...(normalizedInput ? { input: normalizedInput } : {}),
+      ...(normalizedInput
+        ? { input: history ? `${history}\n\n${normalizedInput}` : normalizedInput }
+        : {}),
       ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
       ...(modelForTurn !== undefined ? { modelSelection: modelForTurn } : {}),
       ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),

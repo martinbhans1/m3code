@@ -1,3 +1,4 @@
+import { createBaseServerConfig } from "../testServerConfig";
 import "../../index.css";
 
 import {
@@ -5,7 +6,6 @@ import {
   type AuthAccessSnapshot,
   type AuthEnvironmentScope,
   AuthSessionId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type DesktopBridge,
   type DesktopUpdateChannel,
@@ -13,7 +13,6 @@ import {
   type LocalApi,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerConfig,
   type ServerProcessResourceHistoryResult,
   type ServerProvider,
   type SourceControlDiscoveryResult,
@@ -220,39 +219,6 @@ vi.mock("../../environments/runtime", () => {
     ) => selector({ byId: {} }),
   };
 });
-
-function createBaseServerConfig(): ServerConfig {
-  return {
-    environment: {
-      environmentId: EnvironmentId.make("environment-local"),
-      label: "Local environment",
-      platform: { os: "darwin" as const, arch: "arm64" as const },
-      serverVersion: "0.0.0-test",
-      capabilities: { repositoryIdentity: true },
-    },
-    auth: {
-      policy: "loopback-browser",
-      bootstrapMethods: ["one-time-token"],
-      sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-      sessionCookieName: "t3_session",
-    },
-    cwd: "/repo/project",
-    orchestratorWorkspaceRoot: "/state/orchestrator",
-    keybindingsConfigPath: "/repo/project/.t3code-keybindings.json",
-    keybindings: [],
-    issues: [],
-    providers: [],
-    availableEditors: ["cursor"],
-    observability: {
-      logsDirectoryPath: "/repo/project/.t3/logs",
-      localTracingEnabled: true,
-      otlpTracesUrl: "http://localhost:4318/v1/traces",
-      otlpTracesEnabled: true,
-      otlpMetricsEnabled: false,
-    },
-    settings: DEFAULT_SERVER_SETTINGS,
-  };
-}
 
 function createOutdatedProvider(
   driver: string,

@@ -18,6 +18,7 @@ import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { getRouter } from "./router";
 import { APP_DISPLAY_NAME } from "./branding";
 import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOverlay";
+import { threadWindow } from "./threadWindow";
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 
 // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
@@ -36,7 +37,7 @@ const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string
 const app = (
   <>
     <RouterProvider router={router} />
-    <ElectronBrowserHost />
+    {!threadWindow ? <ElectronBrowserHost /> : null}
   </>
 );
 

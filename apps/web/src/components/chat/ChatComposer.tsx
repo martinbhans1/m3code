@@ -76,6 +76,7 @@ import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import { usePromptStash } from "./PromptStash";
 import { searchSlashCommandItems } from "./composerSlashCommandSearch";
 import {
   getComposerProviderState,
@@ -645,7 +646,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onImplementPlanInNewThread,
     onRespondToApproval,
     onSelectActivePendingUserInputOption,
-    onAdvanceActivePendingUserInput,
     onPreviousActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
     onProviderModelSelect,
@@ -665,6 +665,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Store subscriptions (prompt / images / terminal contexts)
   // ------------------------------------------------------------------
+  const stash = usePromptStash(
+    composerDraftTarget,
+    JSON.stringify([_activeThreadEnvironmentId, activeThreadId ?? draftId]),
+    scheduleComposerFocus,
+  );
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const prompt = composerDraft.prompt;
   const composerImages = composerDraft.images;
@@ -1104,6 +1109,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           command: "default",
           label: "/default",
           description: "Switch this thread back to normal build mode",
+        },
+        {
+          id: "slash:council",
+          type: "slash-command",
+          command: "council",
+          label: "/council",
+          description: "Ask multiple models independently and compare their answers",
         },
         {
           id: "slash:usage",
@@ -1771,10 +1783,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.type === "side-chat" || (item.type === "slash-command" && item.command === "side")) {
+      if (
+        item.type === "side-chat" ||
+        (item.type === "slash-command" && (item.command === "side" || item.command === "council"))
+      ) {
         // A side chat link, or `/side ` for the question to follow it. Either
         // stays as text: the send decides what it means.
-        const replacement = item.type === "side-chat" ? `${item.link} ` : "/side ";
+        const replacement = item.type === "side-chat" ? `${item.link} ` : `/${item.command} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,
@@ -2293,6 +2308,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   return (
     <form
       ref={composerFormRef}
+      onKeyDownCapture={(event) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === "s" &&
+          !isComposerApprovalState &&
+          !activePendingUserInput
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) void stash.toggle();
+        }
+      }}
       onSubmit={submitComposer}
       className="mx-auto w-full min-w-0 max-w-208"
       data-chat-composer-form="true"
@@ -2312,6 +2341,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             out while an approval is pending, either of which would tear an
             open `/usage` dialog off the screen. The dialog portals anyway, so
             its position here costs no layout. */}
+        {stash.dialog}
         <ProviderUsageDialog
           open={isComposerUsageDialogOpen}
           onOpenChange={setIsComposerUsageDialogOpen}
@@ -2351,6 +2381,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             scheduleComposerCollapseCheck();
           }}
         >
+          {!isComposerCollapsedMobile &&
+            !hasComposerHeader &&
+            activeThread?.session?.providerInstanceId &&
+            activeThread.session.providerInstanceId !== selectedInstanceId && (
+              <div
+                role="status"
+                className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground"
+              >
+                Your next message will share recent conversation text with{" "}
+                {selectedProviderEntry?.displayName ?? selectedInstanceId}. Previous attachments and
+                tool output stay here.
+              </div>
+            )}
           {!isComposerCollapsedMobile &&
             (activePendingApproval ? (
               <div className="rounded-t-[19px] border-b border-border/65 bg-muted/20">

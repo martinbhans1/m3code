@@ -188,6 +188,23 @@ function makeTestLayer(input: {
 }
 
 describe("DesktopWindow", () => {
+  it("only opens thread routes on the app shell with the desktop preload", () => {
+    const app = "http://127.0.0.1:3773/";
+    assert.equal(
+      DesktopWindow.threadWindowRoute(app, app + "#/local/thread-1"),
+      "#/local/thread-1",
+    );
+    for (const url of [
+      "https://other.test/#/local/thread-1",
+      app + "assets/#/local/thread-1",
+      app + "?x=y#/local/t",
+      app + "#/local/t?x=y",
+      "invalid",
+    ]) {
+      assert.isNull(DesktopWindow.threadWindowRoute(app, url));
+    }
+  });
+
   it("recognizes only same-origin renderer navigations", () => {
     assert.isTrue(
       DesktopWindow.isSameOriginRendererNavigation({

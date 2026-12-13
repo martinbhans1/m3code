@@ -1,3 +1,4 @@
+import { windowStorageKey } from "./threadWindow";
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -55,7 +56,7 @@ const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 
-export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
+export const COMPOSER_DRAFT_STORAGE_KEY = windowStorageKey("t3code:composer-drafts:v1");
 const COMPOSER_DRAFT_STORAGE_VERSION = 8;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
@@ -328,7 +329,7 @@ interface ProjectDraftSession extends DraftSessionState {
  * Raw `ThreadId` is intentionally excluded so callers cannot drop environment
  * identity for real threads.
  */
-type ComposerThreadTarget = ScopedThreadRef | DraftId;
+export type ComposerThreadTarget = ScopedThreadRef | DraftId;
 
 /**
  * Persisted store for composer content plus draft-session metadata.
@@ -337,7 +338,30 @@ type ComposerThreadTarget = ScopedThreadRef | DraftId;
  * - draft sessions keyed by `DraftId`
  * - server thread composer state keyed by `ScopedThreadRef`
  */
+export type StashedPrompt = Pick<
+  ComposerThreadDraftState,
+  | "prompt"
+  | "images"
+  | "terminalContexts"
+  | "elementContexts"
+  | "previewAnnotations"
+  | "reviewComments"
+>;
+
+export function hasPromptContent(draft: StashedPrompt | null) {
+  return Boolean(
+    draft &&
+    (draft.prompt ||
+      draft.images.length ||
+      draft.terminalContexts.length ||
+      draft.elementContexts.length ||
+      draft.previewAnnotations.length ||
+      draft.reviewComments.length),
+  );
+}
+
 interface ComposerDraftStoreState {
+  restorePrompt: (target: ComposerThreadTarget, prompt: StashedPrompt) => boolean;
   draftsByThreadKey: Record<string, ComposerThreadDraftState>;
   draftThreadsByThreadKey: Record<string, DraftThreadState>;
   logicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string>;
@@ -3299,6 +3323,27 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           Promise.resolve().then(() => {
             verifyPersistedAttachments(threadKey, attachments, set);
           });
+        },
+        restorePrompt: (target, content) => {
+          const key = resolveComposerDraftKey(get(), target);
+          if (!key || hasPromptContent(get().getComposerDraft(target))) return false;
+          const draft = get().draftsByThreadKey[key] ?? createEmptyThreadDraft();
+          const images = content.images.map((image) => ({
+            ...image,
+            previewUrl: image.mimeType.startsWith("image/") ? URL.createObjectURL(image.file) : "",
+          }));
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [key]: {
+                ...draft,
+                ...content,
+                images,
+                nonPersistedImageIds: images.map((image) => image.id),
+              },
+            },
+          }));
+          return true;
         },
         clearComposerContent: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

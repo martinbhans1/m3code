@@ -13,11 +13,25 @@ import {
 } from "../../providerInstances";
 import type { ModelEsque } from "./providerIconUtils";
 import {
-  DEFAULT_CLIENT_SETTINGS,
+  type ModelFavorites,
   DEFAULT_UNIFIED_SETTINGS,
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import { __resetLocalApiForTests } from "../../localApi";
+
+import { createBaseServerConfig } from "../testServerConfig";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { setServerConfigSnapshot } from "../../rpc/serverState";
+
+function seedFavorites(favorites: ModelFavorites) {
+  const config = createBaseServerConfig();
+  setServerConfigSnapshot({ ...config, settings: { ...config.settings, favorites } });
+}
+
+vi.mock("../../environments/primary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../environments/primary")>()),
+  getPrimaryKnownEnvironment: () => ({ environmentId: "environment-local" }),
+}));
 
 // Mock the environments/runtime module to provide a mock primary environment connection
 vi.mock("../../environments/runtime", () => {
@@ -274,22 +288,24 @@ async function mountPicker(props: {
     props.model,
   );
   const screen = await render(
-    <ProviderModelPicker
-      activeInstanceId={activeInstanceId}
-      model={props.model}
-      lockedProvider={props.lockedProvider}
-      lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
-      instanceEntries={instanceEntries}
-      modelOptionsByInstance={modelOptionsByInstance}
-      triggerVariant={props.triggerVariant}
-      {...(props.getModelDisabledReason
-        ? { getModelDisabledReason: props.getModelDisabledReason }
-        : {})}
-      {...(props.multiSelect
-        ? { onToggleModel, selectedModels: props.multiSelect.selectedModels }
-        : {})}
-      onInstanceModelChange={onInstanceModelChange}
-    />,
+    <AppAtomRegistryProvider>
+      <ProviderModelPicker
+        activeInstanceId={activeInstanceId}
+        model={props.model}
+        lockedProvider={props.lockedProvider}
+        lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
+        instanceEntries={instanceEntries}
+        modelOptionsByInstance={modelOptionsByInstance}
+        triggerVariant={props.triggerVariant}
+        {...(props.getModelDisabledReason
+          ? { getModelDisabledReason: props.getModelDisabledReason }
+          : {})}
+        {...(props.multiSelect
+          ? { onToggleModel, selectedModels: props.multiSelect.selectedModels }
+          : {})}
+        onInstanceModelChange={onInstanceModelChange}
+      />
+    </AppAtomRegistryProvider>,
     { container: host },
   );
 
@@ -332,8 +348,8 @@ function getSidebarProviderOrder() {
 
 describe("ProviderModelPicker", () => {
   beforeEach(async () => {
-    // Reset test environment before each test
     await __resetLocalApiForTests();
+    seedFavorites([]);
   });
 
   afterEach(async () => {
@@ -474,16 +490,10 @@ describe("ProviderModelPicker", () => {
   });
 
   it("keeps the full provider rail in locked mode and only lists compatible models", async () => {
-    localStorage.setItem(
-      "t3code:client-settings:v1",
-      JSON.stringify({
-        ...DEFAULT_CLIENT_SETTINGS,
-        favorites: [
-          { provider: "codex", model: "gpt-5-codex" },
-          { provider: "claudeAgent", model: "claude-sonnet-4-6" },
-        ],
-      }),
-    );
+    seedFavorites([
+      { provider: CODEX_INSTANCE_ID, model: "gpt-5-codex" },
+      { provider: CLAUDE_INSTANCE_ID, model: "claude-sonnet-4-6" },
+    ]);
 
     const mounted = await mountPicker({
       activeInstanceId: CLAUDE_INSTANCE_ID,
@@ -518,7 +528,6 @@ describe("ProviderModelPicker", () => {
         ]);
       });
     } finally {
-      localStorage.removeItem("t3code:client-settings:v1");
       await mounted.cleanup();
     }
   });
@@ -1039,8 +1048,6 @@ describe("ProviderModelPicker", () => {
   });
 
   it("toggles favorite stars when clicked", async () => {
-    localStorage.removeItem("t3code:client-settings:v1");
-
     const mounted = await mountPicker({
       activeInstanceId: CLAUDE_INSTANCE_ID,
       model: "claude-opus-4-6",
@@ -1082,13 +1089,10 @@ describe("ProviderModelPicker", () => {
       });
     } finally {
       await mounted.cleanup();
-      localStorage.removeItem("t3code:client-settings:v1");
     }
   });
 
   it("does not duplicate favorited models across favorites and all models sections", async () => {
-    localStorage.removeItem("t3code:client-settings:v1");
-
     const mounted = await mountPicker({
       activeInstanceId: CLAUDE_INSTANCE_ID,
       model: "claude-opus-4-6",
@@ -1116,18 +1120,11 @@ describe("ProviderModelPicker", () => {
       });
     } finally {
       await mounted.cleanup();
-      localStorage.removeItem("t3code:client-settings:v1");
     }
   });
 
   it("shows favorited models first within the selected provider list", async () => {
-    localStorage.setItem(
-      "t3code:client-settings:v1",
-      JSON.stringify({
-        ...DEFAULT_CLIENT_SETTINGS,
-        favorites: [{ provider: "codex", model: "gpt-5.3-codex" }],
-      }),
-    );
+    seedFavorites([{ provider: CODEX_INSTANCE_ID, model: "gpt-5.3-codex" }]);
 
     const mounted = await mountPicker({
       model: "gpt-5-codex",
@@ -1143,21 +1140,14 @@ describe("ProviderModelPicker", () => {
       });
     } finally {
       await mounted.cleanup();
-      localStorage.removeItem("t3code:client-settings:v1");
     }
   });
 
   it("filters favorites to compatible models in locked mode", async () => {
-    localStorage.setItem(
-      "t3code:client-settings:v1",
-      JSON.stringify({
-        ...DEFAULT_CLIENT_SETTINGS,
-        favorites: [
-          { provider: "codex", model: "gpt-5.3-codex" },
-          { provider: "claudeAgent", model: "claude-sonnet-4-6" },
-        ],
-      }),
-    );
+    seedFavorites([
+      { provider: CODEX_INSTANCE_ID, model: "gpt-5.3-codex" },
+      { provider: CLAUDE_INSTANCE_ID, model: "claude-sonnet-4-6" },
+    ]);
 
     const mounted = await mountPicker({
       activeInstanceId: CLAUDE_INSTANCE_ID,
@@ -1175,7 +1165,6 @@ describe("ProviderModelPicker", () => {
       });
     } finally {
       await mounted.cleanup();
-      localStorage.removeItem("t3code:client-settings:v1");
     }
   });
 

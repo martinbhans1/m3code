@@ -399,6 +399,7 @@ function SkillsRefreshHarness(props: { initialValue: string; skills: ServerProvi
   const [state, setState] = useState({ value: props.initialValue, cursor: 0 });
   return (
     <ComposerPromptEditor
+      editorRef={useRef<ComposerPromptEditorHandle>(null)}
       value={state.value}
       cursor={state.cursor}
       terminalContexts={[]}

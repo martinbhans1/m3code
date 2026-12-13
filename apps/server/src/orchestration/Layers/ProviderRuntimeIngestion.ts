@@ -1517,6 +1517,16 @@ const make = Effect.gen(function* () {
       const thread = yield* resolveThreadShell(event.threadId);
       if (!thread) return;
 
+      // A stopped adapter can still have events queued after a handoff.
+      // Once both the selected model and session point to the replacement,
+      // the old adapter must not stop that session or append a late reply.
+      if (
+        event.providerInstanceId !== undefined &&
+        thread.session?.providerInstanceId === thread.modelSelection.instanceId &&
+        event.providerInstanceId !== thread.session.providerInstanceId
+      )
+        return;
+
       // Reasoning never reaches the event store; it only drives the transient
       // "latest thought" line, so it is handed off here and otherwise dropped.
       yield* liveThoughts.observe(event);

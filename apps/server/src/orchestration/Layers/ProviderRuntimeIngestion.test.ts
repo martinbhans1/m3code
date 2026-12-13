@@ -457,6 +457,38 @@ describe("ProviderRuntimeIngestion", () => {
     expect(thread.session?.lastError).toBe("turn failed");
   });
 
+  it("ignores an old provider exit after a handoff", async () => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const createdAt = "2026-01-01T00:00:00.000Z";
+    harness.emit({
+      type: "session.started",
+      threadId,
+      createdAt,
+      eventId: asEventId("evt-replacement"),
+      provider: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    });
+    await waitForThread(
+      harness.readModel,
+      (entry) => entry.session?.providerInstanceId === "codex",
+    );
+    harness.emit({
+      type: "session.exited",
+      threadId,
+      createdAt,
+      eventId: asEventId("evt-late-exit"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      payload: { reason: "Session stopped", exitKind: "graceful" },
+    });
+    await harness.drain();
+    expect((await harness.readModel()).threads[0]?.session).toMatchObject({
+      status: "ready",
+      providerInstanceId: "codex",
+    });
+  });
+
   it("applies provider session.state.changed transitions directly", async () => {
     const harness = await createHarness();
     const waitingAt = "2026-01-01T00:00:00.000Z";

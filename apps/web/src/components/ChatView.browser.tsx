@@ -7581,6 +7581,29 @@ describe("ChatView timeline estimator parity (full app)", () => {
     }
   });
 
+  it("stashes and restores a council question with Ctrl+S before sending", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-stash" as MessageId,
+        targetText: "stash test",
+      }),
+    });
+    try {
+      const editor = await waitForComposerEditor();
+      await page.getByTestId("composer-editor").fill("/coun");
+      (await waitForComposerMenuItem("slash:council")).click();
+      await vi.waitFor(() => expect(editor.textContent).toContain("/council"));
+      await page.getByTestId("composer-editor").fill("/council How should we test?");
+      await userEvent.keyboard("{Control>}s{/Control}");
+      await vi.waitFor(() => expect(editor.textContent?.trim()).toBe(""));
+      await userEvent.keyboard("{Control>}s{/Control}");
+      await vi.waitFor(() => expect(editor.textContent).toContain("/council How should we test?"));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("keeps the slash-command menu visible above the composer", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,

@@ -1,3 +1,4 @@
+import { windowStorageKey } from "./threadWindow";
 import type { ClientOrchestrationCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime";
 import { create } from "zustand";
@@ -14,7 +15,7 @@ export interface QueuedTurn {
   readonly error: string | null;
 }
 
-export const QUEUED_TURN_STORAGE_KEY = "t3code:queued-turns:v1";
+export const QUEUED_TURN_STORAGE_KEY = windowStorageKey("t3code:queued-turns:v1");
 
 /**
  * Budget for a single persisted turn.

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
+import { threadWindow } from "../threadWindow";
 import ThreadSidebar from "./Sidebar";
 import { StarfieldCanvas } from "./StarfieldCanvas";
 import { SidebarSwipeGesture } from "./SidebarSwipeGesture";
@@ -56,7 +57,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <SidebarProvider className="app-ambient-shell h-dvh! min-h-0!" defaultOpen>
+    <SidebarProvider className="app-ambient-shell h-dvh! min-h-0!" defaultOpen={!threadWindow}>
       <StarfieldCanvas />
       <SidebarSwipeGesture />
       <Sidebar

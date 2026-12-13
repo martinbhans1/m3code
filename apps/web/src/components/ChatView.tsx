@@ -1793,11 +1793,15 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread?.modelSelection.instanceId ??
     activeProject?.defaultModelSelection?.instanceId ??
     null;
-  const lockedProvider = deriveLockedProvider({
-    thread: activeThread,
-    selectedProvider: selectedProviderByThreadId,
-    threadProvider,
-  });
+  const phase = derivePhase(activeThread?.session ?? null);
+  const lockedProvider =
+    phase === "running" || phase === "connecting"
+      ? deriveLockedProvider({
+          thread: activeThread,
+          selectedProvider: selectedProviderByThreadId,
+          threadProvider,
+        })
+      : null;
   const primaryServerConfig = useServerConfig();
   const activeEnvRuntimeState = useSavedEnvironmentRuntimeStore((s) =>
     activeThread?.environmentId ? s.byId[activeThread.environmentId] : null,
@@ -1945,7 +1949,6 @@ function ChatViewContent(props: ChatViewProps) {
     selectedProviderByThreadId ?? threadProvider ?? ProviderDriverKind.make("codex"),
   );
   const selectedProvider: ProviderDriverKind = lockedProvider ?? unlockedSelectedProvider;
-  const phase = derivePhase(activeThread?.session ?? null);
   // Queued turns are drained by `QueuedTurnDrainer`, mounted once for the whole
   // app. It has to run for every conversation, not just the one on screen — a
   // message queued here must still go out after the user switches away.
@@ -4323,6 +4326,10 @@ function ChatViewContent(props: ChatViewProps) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
+      return;
+    }
+    if (trimmed === "/council") {
+      toastManager.add({ type: "info", title: "Add a question after /council" });
       return;
     }
     // `/side <question>` asks in a side chat beside this conversation; the
