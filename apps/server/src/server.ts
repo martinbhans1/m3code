@@ -56,6 +56,8 @@ import { ThreadDeletionReactorLive } from "./orchestration/Layers/ThreadDeletion
 import { TurnAutoResumeLive } from "./orchestration/Layers/TurnAutoResume.ts";
 import { IdleCompactionLive } from "./orchestration/Layers/IdleCompaction.ts";
 import { ThreadSnoozeWakerLive } from "./orchestration/Layers/ThreadSnoozeWaker.ts";
+import { scheduledTaskRoutes } from "./scheduledTasks/http.ts";
+import { ScheduledTasksLive } from "./scheduledTasks/worker.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { ProviderRegistryLive } from "./provider/Layers/ProviderRegistry.ts";
@@ -396,6 +398,7 @@ export const makeRoutesLayer = Layer.mergeAll(
       Layer.provide(environmentAuthenticatedAuthLayer),
     ),
     otlpTracesProxyRouteLayer,
+    scheduledTaskRoutes,
     assetRouteLayer,
     staticAndDevRouteLayer,
     websocketRpcRouteLayer,
@@ -542,6 +545,7 @@ export const makeServerLayer = Layer.unwrap(
       cloudDesiredLinkReconcileLayer,
       IdleCompactionLive,
       ThreadSnoozeWakerLive,
+      ScheduledTasksLive,
       // Outermost on purpose: finalizers run in reverse build order, so the
       // shutdown capture here runs before `ProviderService` stops the sessions
       // whose active turns it needs to read.

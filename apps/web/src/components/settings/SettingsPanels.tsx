@@ -122,6 +122,7 @@ import {
 import { ProjectFavicon } from "../ProjectFavicon";
 import { useServerObservability, useServerProviders } from "../../rpc/serverState";
 import { parseProviderUsageAlertThresholds } from "../../providerUsageAlerts.logic";
+import { ScheduledTasksPanel } from "./ScheduledTasksPanel";
 
 /**
  * Categories for the General page. Everything used to live in one list, which
@@ -133,6 +134,7 @@ const GENERAL_SETTINGS_TABS = [
   { id: "chat", label: "Chat" },
   { id: "notifications", label: "Notifications" },
   { id: "orchestrator", label: "Orchestrator" },
+  { id: "scheduled", label: "Scheduled tasks" },
   { id: "workspace", label: "Projects" },
   { id: "about", label: "About" },
 ] as const;
@@ -738,6 +740,13 @@ export function GeneralSettingsPanel() {
         onValueChange={setActiveTab}
       />
 
+      {activeTab === "scheduled" ? (
+        <ScheduledTasksPanel
+          defaultModel={defaultModelSelection}
+          instanceEntries={gitModelInstanceEntries}
+          modelOptionsByInstance={gitModelOptionsByInstance}
+        />
+      ) : null}
       {activeTab === "appearance" ? (
         <SettingsSection title="Appearance">
           <SettingsRow

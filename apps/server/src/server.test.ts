@@ -268,7 +268,7 @@ const browserOtlpTracingLayer = Layer.mergeAll(
 
 const makeAuthTestLayer = () =>
   EnvironmentAuth.layer.pipe(
-    Layer.provide(SqlitePersistenceMemory),
+    Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provide(ServerSecretStore.layer),
   );
 
@@ -3941,6 +3941,48 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         assert.equal(response.environment.environmentId, testEnvironmentDescriptor.environmentId);
         assert.equal(response.auth.policy, "desktop-managed-local");
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("protects scheduled tasks and only returns a webhook credential once", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest({
+        layers: {
+          projectionSnapshotQuery: {
+            getProjectShellById: () =>
+              Effect.succeed(Option.fromNullishOr(makeDefaultOrchestrationReadModel().projects[0])),
+          },
+        },
+      });
+      const endpoint = "/api/scheduled-tasks";
+      const hook = endpoint + "/trigger";
+      assert.equal((yield* HttpClient.get(endpoint)).status, 401);
+      const cookie = yield* getAuthenticatedSessionCookieHeader();
+      const definition = {
+        projectId: defaultProjectId,
+        title: "Review changes",
+        prompt: "Read the latest commit",
+        modelSelection: defaultModelSelection,
+        trigger: { kind: "webhook" },
+      };
+      const response = yield* HttpClient.post(endpoint, {
+        headers: { cookie },
+        body: HttpBody.jsonUnsafe({ action: "create", definition }),
+      });
+      assert.equal(response.status, 200);
+      const { token } = (yield* response.json) as { token: string };
+      assert.equal(token.length, 43);
+      assert.equal((yield* HttpClient.post(hook, { headers: { cookie } })).status, 401);
+      const headers = { authorization: "Bearer " + token };
+      assert.equal((yield* HttpClient.post(hook, { headers })).status, 202);
+      assert.equal((yield* HttpClient.post(hook, { headers })).status, 429);
+      const list = yield* HttpClient.get(endpoint, { headers: { cookie } });
+      const [task] = (yield* list.json) as Array<Record<string, unknown>>;
+      assert.isDefined(task);
+      assert.deepEqual(task.definition, definition);
+      assert.isNumber(task.nextAt);
+      assert.notProperty(task, "token");
+      assert.notProperty(task, "token_hash");
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("proxies browser OTLP trace exports through the server", () =>

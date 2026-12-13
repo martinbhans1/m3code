@@ -61,6 +61,7 @@ import Migration0045 from "./Migrations/045_ThreadGoalAndTags.ts";
 import Migration0046 from "./Migrations/046_ProjectionThreadsRunningSubagentCount.ts";
 import Migration0048 from "./Migrations/048_ProjectionThreadsSnooze.ts";
 import Migration0049 from "./Migrations/049_ProjectionThreadsSideChat.ts";
+import Migration0050 from "./Migrations/050_ScheduledTasks.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -121,6 +122,7 @@ export const migrationEntries = [
   [46, "ProjectionThreadsRunningSubagentCount", Migration0046],
   [48, "ProjectionThreadsSnooze", Migration0048],
   [49, "ProjectionThreadsSideChat", Migration0049],
+  [50, "ScheduledTasks", Migration0050],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
