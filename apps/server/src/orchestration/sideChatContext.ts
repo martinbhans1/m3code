@@ -23,6 +23,9 @@ import { renderHistoryDigest, type SeedHistoryMessage } from "../provider/sessio
 
 export const SIDE_CHAT_PARENT_CONTEXT_TAG = "main-conversation-context";
 export const SIDE_CHAT_REFERENCE_TAG = "side-chat";
+// Delegations use the side panel and its lifecycle, but receive only their
+// explicit brief. Never forward the entire parent transcript to a second model.
+export const DELEGATION_PREFIX = "delegation-";
 
 type DigestThread = Pick<OrchestrationThread, "title" | "messages">;
 
@@ -87,10 +90,11 @@ export function renderSideChatReference(sideChat: DigestThread): string | undefi
  * user sends again.
  */
 export function needsSideChatParentContext(
-  thread: Pick<OrchestrationThread, "sideChat" | "sourceThreadId" | "messages">,
+  thread: Pick<OrchestrationThread, "id" | "sideChat" | "sourceThreadId" | "messages">,
 ): boolean {
   return (
     thread.sideChat &&
+    !thread.id.startsWith(DELEGATION_PREFIX) &&
     thread.sourceThreadId !== null &&
     !thread.messages.some((message) => message.role === "assistant")
   );

@@ -73,6 +73,7 @@ describe("renderSideChatReference", () => {
 
 describe("needsSideChatParentContext", () => {
   const sideChat = {
+    id: ThreadId.make("side-1"),
     sideChat: true,
     sourceThreadId: ThreadId.make("parent"),
     messages: [message("s1", "user", "First question")],
@@ -90,6 +91,12 @@ describe("needsSideChatParentContext", () => {
 
   it("is never needed outside a side chat", () => {
     expect(needsSideChatParentContext({ ...sideChat, sideChat: false })).toBe(false);
+  });
+
+  it("keeps the parent transcript out of independent delegations", () => {
+    expect(needsSideChatParentContext({ ...sideChat, id: ThreadId.make("delegation-1") })).toBe(
+      false,
+    );
   });
 });
 

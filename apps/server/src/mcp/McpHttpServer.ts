@@ -13,6 +13,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
+import { DelegationToolkitHandlersLive } from "./toolkits/delegation/handlers.ts";
+import { DelegationToolkit } from "./toolkits/delegation/tools.ts";
 import { FollowupToolkitHandlersLive } from "./toolkits/followup/handlers.ts";
 import { FollowupToolkit } from "./toolkits/followup/tools.ts";
 import { HtmlRenderToolkitHandlersLive } from "./toolkits/html/handlers.ts";
@@ -216,6 +218,7 @@ const HtmlRenderToolkitRegistrationLive = McpServer.toolkit(HtmlRenderToolkit).p
 export const PreviewToolkitRegistrationLive = Layer.mergeAll(
   PreviewStandardToolkitRegistrationLive,
   PreviewSnapshotRegistrationLive,
+  McpServer.toolkit(DelegationToolkit).pipe(Layer.provide(DelegationToolkitHandlersLive)),
   FollowupToolkitRegistrationLive,
   HtmlRenderToolkitRegistrationLive,
 );

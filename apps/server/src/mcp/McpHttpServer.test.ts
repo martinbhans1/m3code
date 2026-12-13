@@ -213,9 +213,13 @@ it.effect(
         });
         expect(uncapable.status).toBe(403);
 
-        // The shared route carries the preview/follow-up tools and nothing else.
+        // Shared tools stay scoped to the calling thread and its own delegates.
         const sharedTools = yield* listToolNames(McpSessionRegistry.MCP_PATH, ORDINARY_TOKEN);
         expect(sharedTools).toContain("preview_status");
+        expect(sharedTools).toContain("delegate_task");
+        expect(sharedTools).toContain("model_council");
+        expect(sharedTools).toContain("delegation_status");
+        expect(sharedTools).toContain("delegation_models");
         expect(sharedTools).toContain("suggest_followup");
         // The in-thread half of the follow-up deck: a conversation can read back
         // and close its own chips without seeing anyone else's.
