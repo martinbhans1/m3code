@@ -744,6 +744,8 @@ const buildAppUnderTest = (options?: {
           readEvents: () => Stream.empty,
           dispatch: () => Effect.succeed({ sequence: 0 }),
           streamDomainEvents: Stream.empty,
+          resumeEpoch: "test-generation",
+          subscribeThreadEvents: () => Effect.succeed(Stream.empty),
           subscribeDomainEvents: Effect.succeed(Stream.empty),
           ...options?.layers?.orchestrationEngine,
         }),
@@ -769,6 +771,8 @@ const buildAppUnderTest = (options?: {
           getSnapshotSequence: () => Effect.succeed({ snapshotSequence: 0 }),
           getProjectShellById: () => Effect.succeed(Option.none()),
           getThreadShellById: () => Effect.succeed(Option.none()),
+          getShellDelta: () => Effect.succeed(null),
+          getThreadStreamSnapshot: () => Effect.die("unused"),
           getThreadDetailById: () => Effect.succeed(Option.none()),
           getCounts: () => Effect.succeed({ projectCount: 0, threadCount: 0 }),
           getActiveProjectByWorkspaceRoot: () => Effect.succeed(Option.none()),
@@ -5708,6 +5712,118 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assertTrue(result.failure.cause instanceof Error);
       assert.include(result.failure.cause.message, projectionError.message);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("only resumes a shell cursor from this server generation", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: { resumeEpoch: "current" },
+          projectionSnapshotQuery: {
+            getShellDelta: (afterSequence) =>
+              Effect.succeed({ kind: "resumed", snapshotSequence: afterSequence, events: [] }),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const [old, current] = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          Effect.all(
+            ["stale", "current"].map((resumeEpoch) =>
+              client[ORCHESTRATION_WS_METHODS.subscribeShell]({
+                afterSequence: 3,
+                resumeEpoch,
+              }).pipe(Stream.runCollect),
+            ),
+          ),
+        ),
+      );
+      assert.equal(old?.[0]?.kind, "snapshot");
+      assert.deepEqual(current, [{ kind: "resumed", snapshotSequence: 3, events: [] }]);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("measures tool delivery and preserves the last update before completion", () =>
+    Effect.gen(function* () {
+      const now = "2026-04-05T00:00:00.000Z";
+      const events = Array.from({ length: 401 }, (_, index): OrchestrationEvent => {
+        const eventId = EventId.make("evt-" + index);
+        return {
+          sequence: index + 1,
+          eventId,
+          aggregateKind: "thread",
+          aggregateId: defaultThreadId,
+          occurredAt: now,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "thread.activity-appended",
+          payload: {
+            threadId: defaultThreadId,
+            activity: {
+              id: eventId,
+              tone: "tool",
+              kind: index === 400 ? "tool.completed" : "tool.updated",
+              summary: "Read output",
+              payload: { data: { toolCallId: "tool-1", output: "x".repeat(1024) + index } },
+              turnId: null,
+              createdAt: now,
+            },
+          },
+        };
+      });
+      const source = Stream.fromIterable(events);
+      let reads = 0;
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: {
+            subscribeDomainEvents: Effect.succeed(source),
+            subscribeThreadEvents: () => Effect.succeed(source),
+          },
+          projectionSnapshotQuery: {
+            getThreadStreamSnapshot: () =>
+              Effect.succeed({
+                thread: Option.fromNullishOr(makeDefaultOrchestrationReadModel().threads[0]),
+                snapshotSequence: 0,
+              }),
+            getThreadShellById: () =>
+              Effect.sync(() => {
+                reads++;
+                return Option.some(makeDefaultOrchestrationThreadShell());
+              }),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const [shell, detail] = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          Effect.all([
+            client[ORCHESTRATION_WS_METHODS.subscribeShell]({}).pipe(Stream.runCollect),
+            client[ORCHESTRATION_WS_METHODS.subscribeThread]({ threadId: defaultThreadId }).pipe(
+              Stream.runCollect,
+            ),
+          ]),
+        ),
+      );
+      const delivered = detail.flatMap((item) =>
+        item.kind === "event" ? [item.event.sequence] : [],
+      );
+      assert.deepEqual(delivered, [400, 401]);
+      assert.equal(reads, 1);
+      assert.equal(shell.at(-1)?.kind, "thread-upserted");
+      if (process.env.M3_BENCH_DELIVERY === "1")
+        process.stdout.write(
+          "M3 delivery " +
+            jsonRequestBody({
+              reads,
+              shellUpdates: shell.length - 1,
+              detailUpdates: delivered.length,
+              jsonBytes: Buffer.byteLength(jsonRequestBody([...shell, ...detail])),
+            }) +
+            "\n",
+        );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
   );
 
   it.effect("delivers shell events committed while the shell snapshot loads", () =>

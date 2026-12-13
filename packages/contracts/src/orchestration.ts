@@ -702,10 +702,19 @@ export const OrchestrationShellStreamEvent = Schema.Union([
 ]);
 export type OrchestrationShellStreamEvent = typeof OrchestrationShellStreamEvent.Type;
 
+export const OrchestrationShellResume = Schema.Struct({
+  kind: Schema.Literal("resumed"),
+  snapshotSequence: NonNegativeInt,
+  events: Schema.Array(OrchestrationShellStreamEvent),
+});
+export type OrchestrationShellResume = typeof OrchestrationShellResume.Type;
+
 export const OrchestrationShellStreamItem = Schema.Union([
+  OrchestrationShellResume,
   Schema.Struct({
     kind: Schema.Literal("snapshot"),
     snapshot: OrchestrationShellSnapshot,
+    resumeEpoch: Schema.optional(Schema.String),
   }),
   OrchestrationShellStreamEvent,
 ]);
@@ -1940,7 +1949,10 @@ export const OrchestrationRpcSchemas = {
     output: OrchestrationThreadStreamItem,
   },
   subscribeShell: {
-    input: Schema.Struct({}),
+    input: Schema.Struct({
+      afterSequence: Schema.optional(NonNegativeInt),
+      resumeEpoch: Schema.optional(Schema.String),
+    }),
     output: OrchestrationShellStreamItem,
   },
   stopSubagent: {

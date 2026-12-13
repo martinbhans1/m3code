@@ -10,7 +10,7 @@
  *
  * @module OrchestrationEngineService
  */
-import type { OrchestrationCommand, OrchestrationEvent } from "@t3tools/contracts";
+import type { OrchestrationCommand, OrchestrationEvent, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -53,6 +53,9 @@ export interface OrchestrationEngineShape {
    */
   readonly streamDomainEvents: Stream.Stream<OrchestrationEvent>;
 
+  /** Changes whenever the engine is recreated. */
+  readonly resumeEpoch?: string;
+
   /**
    * Subscribe to domain events now, and consume them later.
    *
@@ -61,6 +64,9 @@ export interface OrchestrationEngineShape {
    * the returned stream is consumed. Use it to read a snapshot and then follow
    * it live without losing the events committed while the snapshot loads.
    */
+  readonly subscribeThreadEvents: (
+    threadId: ThreadId,
+  ) => Effect.Effect<Stream.Stream<OrchestrationEvent>, never, Scope.Scope>;
   readonly subscribeDomainEvents: Effect.Effect<
     Stream.Stream<OrchestrationEvent>,
     never,

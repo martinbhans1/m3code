@@ -251,6 +251,8 @@ describe("ProviderSessionReaper", () => {
                 ? Option.some(input.readModel.threads.find((thread) => thread.id === threadId)!)
                 : Option.none(),
             ),
+          getShellDelta: () => Effect.succeed(null),
+          getThreadStreamSnapshot: () => Effect.die("unused"),
           getThreadDetailById: () => Effect.die("unused"),
           getThreadMessagesTail: () => Effect.succeed([]),
           listThreadMessageOutline: () => Effect.succeed([]),

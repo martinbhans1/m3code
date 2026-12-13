@@ -463,6 +463,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           readEvents: () => Stream.empty,
           dispatch: () => Effect.succeed({ sequence: 1 }),
           streamDomainEvents: Stream.fromQueue(events),
+          subscribeThreadEvents: () => Effect.succeed(Stream.empty),
           subscribeDomainEvents: Effect.succeed(Stream.fromQueue(events)),
         } satisfies OrchestrationEngineShape;
 
@@ -660,6 +661,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
             readEvents: () => Stream.empty,
             dispatch: () => Effect.succeed({ sequence: 1 }),
             streamDomainEvents: Stream.fromQueue(events),
+            subscribeThreadEvents: () => Effect.succeed(Stream.empty),
             subscribeDomainEvents: Effect.succeed(Stream.fromQueue(events)),
           } satisfies OrchestrationEngineShape),
           Layer.succeed(ProjectionSnapshotQuery, {

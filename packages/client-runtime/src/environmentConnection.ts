@@ -192,6 +192,9 @@ export function createEnvironmentConnection(
       })
     : () => undefined;
 
+  // Keep the cursor scoped to this in-memory subscription. Consumers that
+  // invalidate their persisted snapshot on reconnect need a fresh full copy.
+  let cursor: { resumeEpoch: string; afterSequence: number } | undefined;
   const unsubShell = input.client.orchestration.subscribeShell(
     (item) => {
       if (disposed) {
@@ -199,14 +202,27 @@ export function createEnvironmentConnection(
       }
 
       if (item.kind === "snapshot") {
+        cursor = undefined;
         input.syncShellSnapshot(item.snapshot, environmentId);
+        if (item.resumeEpoch && !input.onShellResubscribe)
+          cursor = { resumeEpoch: item.resumeEpoch, afterSequence: item.snapshot.snapshotSequence };
         bootstrapGate.resolve();
         return;
       }
 
+      const previous = cursor;
+      cursor = undefined;
+      if (item.kind === "resumed") {
+        for (const event of item.events) input.applyShellEvent(event, environmentId);
+        if (previous) cursor = { ...previous, afterSequence: item.snapshotSequence };
+        bootstrapGate.resolve();
+        return;
+      }
       input.applyShellEvent(item, environmentId);
+      if (previous) cursor = { ...previous, afterSequence: item.sequence };
     },
     {
+      shellCursor: () => cursor ?? {},
       onResubscribe: () => {
         if (disposed) {
           return;

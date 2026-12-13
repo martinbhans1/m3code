@@ -119,6 +119,8 @@ import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import type { ProjectionRepositoryError } from "./persistence/Errors.ts";
+import { batchLiveUpdates } from "./orchestration/liveDelivery.ts";
 import * as RelayClient from "@t3tools/shared/relayClient";
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isWorkspacePathOutsideRootError = Schema.is(WorkspacePathOutsideRootError);
@@ -507,7 +509,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
 
       const toShellStreamEvent = (
         event: OrchestrationEvent,
-      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never, never> => {
+      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, ProjectionRepositoryError> => {
         switch (event.type) {
           case "project.created":
           case "project.meta-updated":
@@ -519,7 +521,6 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                   project: nextProject,
                 })),
               ),
-              Effect.orElseSucceed(() => Option.none()),
             );
           case "project.deleted":
             return Effect.succeed(
@@ -547,7 +548,6 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                   thread: nextThread,
                 })),
               ),
-              Effect.orElseSucceed(() => Option.none()),
             );
           default:
             if (event.aggregateKind !== "thread") {
@@ -563,7 +563,6 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                     thread: nextThread,
                   })),
                 ),
-                Effect.orElseSucceed(() => Option.none()),
               );
         }
       };
@@ -998,7 +997,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
             ),
             { "rpc.aggregate": "orchestration" },
           ),
-        [ORCHESTRATION_WS_METHODS.subscribeShell]: (_input) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input) =>
           observeRpcStreamEffect(
             ORCHESTRATION_WS_METHODS.subscribeShell,
             Effect.gen(function* () {
@@ -1007,34 +1006,56 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
               // otherwise fall between the snapshot and the live stream and
               // never reach the client.
               const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
-              const snapshot = yield* projectionSnapshotQuery.getShellSnapshot().pipe(
-                Effect.tapError((cause) =>
-                  Effect.logError("orchestration shell snapshot load failed", { cause }),
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationGetSnapshotError({
-                      message: "Failed to load orchestration shell snapshot",
-                      cause,
-                    }),
-                ),
-              );
-
-              const liveStream = domainEvents.pipe(
-                Stream.filter((event) => event.sequence > snapshot.snapshotSequence),
+              const resumeEpoch = orchestrationEngine.resumeEpoch;
+              const delta =
+                resumeEpoch &&
+                input.resumeEpoch === resumeEpoch &&
+                input.afterSequence !== undefined
+                  ? yield* projectionSnapshotQuery
+                      .getShellDelta(input.afterSequence)
+                      .pipe(Effect.orElseSucceed(() => null))
+                  : null;
+              const initial =
+                delta ??
+                (yield* projectionSnapshotQuery.getShellSnapshot().pipe(
+                  Effect.map((snapshot) => ({
+                    kind: "snapshot" as const,
+                    snapshot,
+                    ...(resumeEpoch ? { resumeEpoch } : {}),
+                  })),
+                  Effect.tapError((cause) =>
+                    Effect.logError("orchestration shell snapshot load failed", { cause }),
+                  ),
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestrationGetSnapshotError({
+                        message: "Failed to load orchestration shell snapshot",
+                        cause,
+                      }),
+                  ),
+                ));
+              const sequence =
+                initial.kind === "resumed"
+                  ? initial.snapshotSequence
+                  : initial.snapshot.snapshotSequence;
+              const liveStream = batchLiveUpdates(domainEvents, true).pipe(
+                Stream.filter((event) => event.sequence > sequence),
                 Stream.mapEffect(toShellStreamEvent),
                 Stream.flatMap((event) =>
                   Option.isSome(event) ? Stream.succeed(event.value) : Stream.empty,
                 ),
+                // Complete normally to make WsTransport resubscribe from its
+                // last delivered cursor. Skipping a failed read loses changes.
+                Stream.catch((cause) =>
+                  Stream.fromEffect(
+                    Effect.logWarning("Retrying navigation after projection failure", {
+                      cause,
+                    }).pipe(Effect.andThen(Effect.sleep("500 millis"))),
+                  ).pipe(Stream.drain),
+                ),
               );
 
-              return Stream.concat(
-                Stream.make({
-                  kind: "snapshot" as const,
-                  snapshot,
-                }),
-                liveStream,
-              );
+              return Stream.concat(Stream.make(initial), liveStream);
             }),
             { "rpc.aggregate": "orchestration" },
           ),
@@ -1062,33 +1083,21 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
               // Subscribe before reading the snapshot so events committed while
               // it loads are not lost; the sequence filter below drops the
               // ones the snapshot already includes.
-              const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
-              const [threadDetail, snapshotSequence] = yield* Effect.all([
-                projectionSnapshotQuery
-                  .getThreadDetailById(input.threadId, {
-                    includeArchived: true,
-                    activities: input.deferOlderTurnWork === true ? "recent-timeline" : "timeline",
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationGetSnapshotError({
-                          message: `Failed to load thread ${input.threadId}`,
-                          cause,
-                        }),
-                    ),
-                  ),
-                projectionSnapshotQuery.getSnapshotSequence().pipe(
-                  Effect.map(({ snapshotSequence }) => snapshotSequence),
+              const domainEvents = yield* orchestrationEngine.subscribeThreadEvents(input.threadId);
+              const { thread: threadDetail, snapshotSequence } = yield* projectionSnapshotQuery
+                .getThreadStreamSnapshot(
+                  input.threadId,
+                  input.deferOlderTurnWork === true ? "recent-timeline" : "timeline",
+                )
+                .pipe(
                   Effect.mapError(
                     (cause) =>
                       new OrchestrationGetSnapshotError({
-                        message: "Failed to load orchestration snapshot sequence",
+                        message: `Failed to load thread ${input.threadId}`,
                         cause,
                       }),
                   ),
-                ),
-              ]);
+                );
 
               if (Option.isNone(threadDetail)) {
                 return yield* new OrchestrationGetSnapshotError({
@@ -1097,7 +1106,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                 });
               }
 
-              const liveStream = domainEvents.pipe(
+              const liveStream = batchLiveUpdates(domainEvents, false).pipe(
                 Stream.filter(
                   (event) =>
                     event.sequence > snapshotSequence &&
@@ -1136,7 +1145,11 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                       snapshotItem,
                       Stream.make(toLiveThoughtItem(liveThought.current)),
                     ),
-                Stream.merge(liveStream, liveThought.changes.pipe(Stream.map(toLiveThoughtItem))),
+                // A full event queue ends the left stream. Let the client
+                // refresh even if the thought channel is still open.
+                Stream.merge(liveStream, liveThought.changes.pipe(Stream.map(toLiveThoughtItem)), {
+                  haltStrategy: "left",
+                }),
               );
             }),
             { "rpc.aggregate": "orchestration" },

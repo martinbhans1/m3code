@@ -23,6 +23,7 @@ type RpcMethod<TTag extends RpcTag> = WsRpcProtocolClient[TTag];
 type RpcInput<TTag extends RpcTag> = Parameters<RpcMethod<TTag>>[0];
 
 interface StreamSubscriptionOptions {
+  readonly shellCursor?: () => RpcInput<typeof ORCHESTRATION_WS_METHODS.subscribeShell>;
   readonly onResubscribe?: () => void;
 }
 
@@ -467,7 +468,8 @@ export function createWsRpcClient(
         ),
       subscribeShell: (listener, options) =>
         transport.subscribe(
-          (client) => client[ORCHESTRATION_WS_METHODS.subscribeShell]({}),
+          (client) =>
+            client[ORCHESTRATION_WS_METHODS.subscribeShell](options?.shellCursor?.() ?? {}),
           listener,
           subscriptionOptions(options, ORCHESTRATION_WS_METHODS.subscribeShell),
         ),

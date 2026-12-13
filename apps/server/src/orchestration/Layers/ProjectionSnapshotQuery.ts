@@ -7,6 +7,7 @@ import {
   OrchestrationCheckpointFile,
   OrchestrationProposedPlanId,
   OrchestrationReadModel,
+  type OrchestrationShellStreamEvent,
   OrchestrationShellSnapshot,
   OrchestrationThread,
   ProjectScript,
@@ -3026,7 +3027,78 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         Effect.map((rows) => rows.map(toThreadActivity)),
       );
 
+  // Query only identifiers, never tool output or message payloads. Only small,
+  // contiguous thread-only gaps can be repaired from current shell rows.
+  const getShellDelta: ProjectionSnapshotQueryShape["getShellDelta"] = (afterSequence) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const { snapshotSequence } = yield* getSnapshotSequence();
+          const gap = snapshotSequence - afterSequence;
+          if (gap < 0 || gap > 512) return null;
+          const events: OrchestrationShellStreamEvent[] = [];
+          if (gap > 0) {
+            const rows = yield* sql<{
+              sequence: number;
+              id: string;
+              kind: string;
+            }>`SELECT sequence, stream_id AS id, aggregate_kind AS kind
+          FROM orchestration_events WHERE sequence > ${afterSequence} AND sequence <= ${snapshotSequence} ORDER BY sequence`;
+            if (rows.length !== gap) return null;
+            const changed = new Map<string, number>();
+            for (const row of rows) {
+              if (row.kind !== "thread") return null;
+              changed.delete(row.id);
+              changed.set(row.id, row.sequence);
+              if (changed.size > 24) return null;
+            }
+            for (const [id, sequence] of changed) {
+              const threadId = ThreadId.make(id);
+              const shell = yield* getThreadShellById(threadId);
+              events.push(
+                Option.isSome(shell)
+                  ? { kind: "thread-upserted", sequence, thread: shell.value }
+                  : { kind: "thread-removed", sequence, threadId },
+              );
+            }
+          }
+          return { kind: "resumed" as const, snapshotSequence, events };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlError("ProjectionSnapshotQuery.getShellDelta")(error),
+        ),
+      );
+
+  const getThreadStreamSnapshot: ProjectionSnapshotQueryShape["getThreadStreamSnapshot"] = (
+    threadId,
+    activities,
+  ) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const thread = yield* getThreadDetailById(threadId, {
+            includeArchived: true,
+            activities,
+          });
+          const { snapshotSequence } = yield* getSnapshotSequence();
+          return { thread, snapshotSequence };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlError("ProjectionSnapshotQuery.getThreadStreamSnapshot")(error),
+        ),
+      );
+
   return {
+    getThreadStreamSnapshot,
+    getShellDelta,
     getCommandReadModel,
     getSnapshot,
     getShellSnapshot,

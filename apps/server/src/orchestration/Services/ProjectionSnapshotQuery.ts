@@ -13,6 +13,7 @@ import type {
   OrchestrationProject,
   OrchestrationProjectShell,
   OrchestrationReadModel,
+  OrchestrationShellResume,
   OrchestrationShellSnapshot,
   OrchestrationThread,
   OrchestrationThreadActivity,
@@ -111,6 +112,20 @@ export interface ProjectionSnapshotQueryShape {
    * projector cursor state.
    */
   readonly getSnapshot: () => Effect.Effect<OrchestrationReadModel, ProjectionRepositoryError>;
+
+  /** Return null when resuming would require a full navigation snapshot. */
+  readonly getShellDelta: (
+    afterSequence: number,
+  ) => Effect.Effect<OrchestrationShellResume | null, ProjectionRepositoryError>;
+
+  /** The detail and its cursor must describe the same database state. */
+  readonly getThreadStreamSnapshot: (
+    threadId: ThreadId,
+    activities: "timeline" | "recent-timeline",
+  ) => Effect.Effect<
+    { thread: Option.Option<OrchestrationThread>; snapshotSequence: number },
+    ProjectionRepositoryError
+  >;
 
   /**
    * Read the latest orchestration shell snapshot.

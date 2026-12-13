@@ -88,6 +88,8 @@ const OrchestratorStubServicesLive = Layer.mergeAll(
       getShellSnapshot: () => Effect.succeed(emptySnapshot),
       getArchivedShellSnapshot: () => Effect.succeed(emptySnapshot),
       getThreadShellById: () => Effect.succeed(Option.none()),
+      getShellDelta: () => Effect.succeed(null),
+      getThreadStreamSnapshot: () => Effect.die("unused"),
       getThreadDetailById: () => Effect.succeed(Option.none()),
       getProjectShellById: () => Effect.succeed(Option.none()),
     } as unknown as ProjectionSnapshotQuery["Service"]),

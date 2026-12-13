@@ -828,6 +828,8 @@ const TestServicesLive = Layer.mergeAll(
         }),
       getThreadShellById: (threadId: ThreadId) =>
         Effect.succeed(Option.fromNullishOr(shellsById.get(threadId))),
+      getShellDelta: () => Effect.succeed(null),
+      getThreadStreamSnapshot: () => Effect.die("unused"),
       getThreadDetailById: (threadId: ThreadId) =>
         Effect.succeed(
           threadId === idleThreadId

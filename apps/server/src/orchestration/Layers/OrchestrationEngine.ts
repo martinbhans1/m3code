@@ -5,6 +5,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { OrchestrationCommand } from "@t3tools/contracts";
+import { createThreadEventHub } from "../liveDelivery.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
@@ -89,6 +90,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   const commandQueue = yield* Queue.unbounded<CommandEnvelope>();
   const eventPubSub = yield* PubSub.unbounded<OrchestrationEvent>();
+  const threadEvents = createThreadEventHub();
+  const publish = (event: OrchestrationEvent) =>
+    Effect.suspend(() => {
+      threadEvents.publish(event);
+      return PubSub.publish(eventPubSub, event);
+    });
 
   const projectEventsOntoReadModel = (
     baseReadModel: OrchestrationReadModel,
@@ -155,7 +162,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       commandReadModel = yield* projectEventsOntoReadModel(commandReadModel, persistedEvents);
 
       for (const persistedEvent of persistedEvents) {
-        yield* PubSub.publish(eventPubSub, persistedEvent);
+        yield* publish(persistedEvent);
       }
     });
 
@@ -294,7 +301,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
         commandReadModel = committedCommand.nextCommandReadModel;
         for (const [index, event] of committedCommand.committedEvents.entries()) {
-          yield* PubSub.publish(eventPubSub, event);
+          yield* publish(event);
           if (index === 0) {
             yield* Metric.update(
               Metric.withAttributes(
@@ -409,6 +416,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     get streamDomainEvents(): OrchestrationEngineShape["streamDomainEvents"] {
       return Stream.fromPubSub(eventPubSub);
     },
+    resumeEpoch: yield* crypto.randomUUIDv4.pipe(Effect.orDie),
+    subscribeThreadEvents: threadEvents.subscribe,
     subscribeDomainEvents: PubSub.subscribe(eventPubSub).pipe(Effect.map(Stream.fromSubscription)),
   } satisfies OrchestrationEngineShape;
 });

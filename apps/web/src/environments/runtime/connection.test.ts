@@ -8,6 +8,7 @@ function createTestClient(config?: { readonly emitInitialSnapshot?: boolean }) {
   const lifecycleListeners = new Set<(event: any) => void>();
   const configListeners = new Set<(event: any) => void>();
   const shellListeners = new Set<(event: any) => void>();
+  let shellCursor: (() => unknown) | undefined;
   let shellResubscribe: (() => void) | undefined;
 
   const client = {
@@ -40,13 +41,18 @@ function createTestClient(config?: { readonly emitInitialSnapshot?: boolean }) {
       getTurnDiff: vi.fn(async () => undefined),
       getFullThreadDiff: vi.fn(async () => undefined),
       subscribeShell: vi.fn(
-        (listener: (event: any) => void, options?: { onResubscribe?: () => void }) => {
+        (
+          listener: (event: any) => void,
+          options?: { onResubscribe?: () => void; shellCursor?: () => unknown },
+        ) => {
           shellListeners.add(listener);
+          shellCursor = options?.shellCursor;
           shellResubscribe = options?.onResubscribe;
           if (config?.emitInitialSnapshot !== false) {
             queueMicrotask(() => {
               listener({
                 kind: "snapshot",
+                resumeEpoch: "server-a",
                 snapshot: {
                   snapshotSequence: 1,
                   projects: [],
@@ -124,6 +130,10 @@ function createTestClient(config?: { readonly emitInitialSnapshot?: boolean }) {
       for (const listener of configListeners) {
         listener(event);
       }
+    },
+    cursor: () => shellCursor?.(),
+    emitItem: (item: unknown) => {
+      for (const listener of shellListeners) listener(item);
     },
     emitShellSnapshot: (snapshotSequence: number) => {
       for (const listener of shellListeners) {
@@ -248,6 +258,49 @@ describe("createEnvironmentConnection", () => {
       settings: { a: 2 },
     });
 
+    await connection.dispose();
+  });
+
+  it("resumes from the last applied event and finishes even an empty reconnect", async () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const { client, cursor, emitItem } = createTestClient();
+    const applyShellEvent = vi.fn();
+    const syncShellSnapshot = vi.fn();
+
+    const connection = createEnvironmentConnection({
+      kind: "saved",
+      knownEnvironment: {
+        id: "env-1",
+        label: "Remote env",
+        source: "manual",
+        target: {
+          httpBaseUrl: "http://example.test",
+          wsBaseUrl: "ws://example.test",
+        },
+        environmentId,
+      },
+      client,
+      applyShellEvent,
+      syncShellSnapshot,
+    });
+
+    await connection.ensureBootstrapped();
+
+    expect(cursor()).toEqual({ resumeEpoch: "server-a", afterSequence: 1 });
+    const first = connection.reconnect();
+    await Promise.resolve();
+    const event = { kind: "thread-removed", threadId: "t-1", sequence: 4 };
+    emitItem({ kind: "resumed", snapshotSequence: 4, events: [event] });
+    await first;
+    expect(applyShellEvent).toHaveBeenCalledWith(event, environmentId);
+    expect(cursor()).toEqual({ resumeEpoch: "server-a", afterSequence: 4 });
+    emitItem({ ...event, sequence: 5 });
+    const second = connection.reconnect();
+    await Promise.resolve();
+    expect(cursor()).toEqual({ resumeEpoch: "server-a", afterSequence: 5 });
+    emitItem({ kind: "resumed", snapshotSequence: 5, events: [] });
+    await second;
+    expect(syncShellSnapshot).toHaveBeenCalledOnce();
     await connection.dispose();
   });
 

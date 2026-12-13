@@ -39,6 +39,8 @@ const makeProjectionSnapshotQueryLayer = (project: OrchestrationProject) =>
     getThreadCheckpointContext: () => Effect.die("unused"),
     getFullThreadDiffContext: () => Effect.die("unused"),
     getThreadShellById: () => Effect.die("unused"),
+    getShellDelta: () => Effect.succeed(null),
+    getThreadStreamSnapshot: () => Effect.die("unused"),
     getThreadDetailById: () => Effect.die("unused"),
     getThreadMessagesTail: () => Effect.succeed([]),
     listThreadMessageOutline: () => Effect.succeed([]),
