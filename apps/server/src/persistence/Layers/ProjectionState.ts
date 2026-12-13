@@ -21,20 +21,17 @@ const MinLastAppliedSequenceRowSchema = Schema.Struct({
 const makeProjectionStateRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const upsertProjectionStateRow = SqlSchema.void({
-    Request: ProjectionState,
-    execute: (row) =>
+  const upsertProjectionStateRows = SqlSchema.void({
+    Request: Schema.Array(ProjectionState).check(Schema.isNonEmpty()),
+    execute: (rows) =>
       sql`
-        INSERT INTO projection_state (
-          projector,
-          last_applied_sequence,
-          updated_at
-        )
-        VALUES (
-          ${row.projector},
-          ${row.lastAppliedSequence},
-          ${row.updatedAt}
-        )
+        INSERT INTO projection_state ${sql.insert(
+          rows.map((row) => ({
+            projector: row.projector,
+            last_applied_sequence: row.lastAppliedSequence,
+            updated_at: row.updatedAt,
+          })),
+        )}
         ON CONFLICT (projector)
         DO UPDATE SET
           last_applied_sequence = excluded.last_applied_sequence,
@@ -81,8 +78,8 @@ const makeProjectionStateRepository = Effect.gen(function* () {
       `,
   });
 
-  const upsert: ProjectionStateRepositoryShape["upsert"] = (row) =>
-    upsertProjectionStateRow(row).pipe(
+  const upsert: ProjectionStateRepositoryShape["upsert"] = (rows) =>
+    upsertProjectionStateRows(rows).pipe(
       Effect.mapError(toPersistenceSqlError("ProjectionStateRepository.upsert:query")),
     );
 

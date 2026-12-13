@@ -45,12 +45,15 @@ function toProjectionThreadMessage(
 const makeProjectionThreadMessageRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const upsertProjectionThreadMessageRow = SqlSchema.void({
-    Request: ProjectionThreadMessage,
-    execute: (row) => {
-      const nextAttachmentsJson =
-        row.attachments !== undefined ? JSON.stringify(row.attachments) : null;
-      return sql`
+  // A replayed event contributes only a fragment. Reverting a conversation,
+  // by contrast, restores complete rows, including rows still streaming.
+  const makeMessageWrite = (mode: "event" | "snapshot") =>
+    SqlSchema.void({
+      Request: ProjectionThreadMessage,
+      execute: (row) => {
+        const nextAttachmentsJson =
+          row.attachments !== undefined ? JSON.stringify(row.attachments) : null;
+        return sql`
         INSERT INTO projection_thread_messages (
           message_id,
           thread_id,
@@ -69,14 +72,7 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
           ${row.turnId},
           ${row.role},
           ${row.text},
-          COALESCE(
-            ${nextAttachmentsJson},
-            (
-              SELECT attachments_json
-              FROM projection_thread_messages
-              WHERE message_id = ${row.messageId}
-            )
-          ),
+          ${nextAttachmentsJson},
           ${row.replyToMessageId},
           ${row.isStreaming ? 1 : 0},
           ${row.createdAt},
@@ -87,18 +83,32 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
           thread_id = excluded.thread_id,
           turn_id = excluded.turn_id,
           role = excluded.role,
-          text = excluded.text,
+          text = ${
+            mode === "snapshot"
+              ? sql`excluded.text`
+              : sql`CASE
+            WHEN excluded.is_streaming = 1 THEN projection_thread_messages.text || excluded.text
+            WHEN excluded.text = '' THEN projection_thread_messages.text
+            ELSE excluded.text
+          END`
+          },
           attachments_json = COALESCE(
             excluded.attachments_json,
             projection_thread_messages.attachments_json
           ),
-          reply_to_message_id = excluded.reply_to_message_id,
+          reply_to_message_id = ${
+            mode === "snapshot"
+              ? sql`excluded.reply_to_message_id`
+              : sql`COALESCE(excluded.reply_to_message_id, projection_thread_messages.reply_to_message_id)`
+          },
           is_streaming = excluded.is_streaming,
-          created_at = excluded.created_at,
+          created_at = ${mode === "snapshot" ? sql`excluded.created_at` : sql`projection_thread_messages.created_at`},
           updated_at = excluded.updated_at
       `;
-    },
-  });
+      },
+    });
+  const upsertProjectionThreadMessageRow = makeMessageWrite("snapshot");
+  const applyMessageRow = makeMessageWrite("event");
 
   const getProjectionThreadMessageRow = SqlSchema.findOneOption({
     Request: GetProjectionThreadMessageInput,
@@ -184,6 +194,13 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
       Effect.mapError(toPersistenceSqlError("ProjectionThreadMessageRepository.upsert:query")),
     );
 
+  const applyMessage: ProjectionThreadMessageRepositoryShape["applyMessage"] = (row) =>
+    applyMessageRow(row).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("ProjectionThreadMessageRepository.applyMessage:query"),
+      ),
+    );
+
   const getByMessageId: ProjectionThreadMessageRepositoryShape["getByMessageId"] = (input) =>
     getProjectionThreadMessageRow(input).pipe(
       Effect.mapError(
@@ -227,6 +244,7 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
 
   return {
     upsert,
+    applyMessage,
     getByMessageId,
     listByThreadId,
     getLatestUserMessageCreatedAt,

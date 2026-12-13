@@ -553,6 +553,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
     const refreshThreadShellSummary = Effect.fn("refreshThreadShellSummary")(function* (
       threadId: ThreadId,
       scope: ShellSummaryScope,
+      updatedAt?: string,
     ) {
       const existingRow = yield* projectionThreadRepository.getById({
         threadId,
@@ -621,6 +622,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
 
       yield* projectionThreadRepository.upsert({
         ...existingRow.value,
+        updatedAt: updatedAt ?? current.updatedAt,
         doneAt,
         attention,
         latestUserMessageAt,
@@ -888,19 +890,11 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         case "thread.activity-appended":
         case "thread.approval-response-requested":
         case "thread.user-input-response-requested": {
-          const existingRow = yield* projectionThreadRepository.getById({
-            threadId: event.payload.threadId,
-          });
-          if (Option.isNone(existingRow)) {
-            return;
-          }
-          yield* projectionThreadRepository.upsert({
-            ...existingRow.value,
-            updatedAt: event.occurredAt,
-          });
+          // Persist the timestamp and refreshed summary in the same write.
           yield* refreshThreadShellSummary(
             event.payload.threadId,
             shellSummaryScopeForEvent(event),
+            event.occurredAt,
           );
           return;
         }
@@ -1016,41 +1010,22 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
     )(function* (event, attachmentSideEffects) {
       switch (event.type) {
         case "thread.message-sent": {
-          const existingMessage = yield* projectionThreadMessageRepository.getByMessageId({
-            messageId: event.payload.messageId,
-          });
-          const previousMessage = Option.getOrUndefined(existingMessage);
-          const nextText = Option.match(existingMessage, {
-            onNone: () => event.payload.text,
-            onSome: (message) => {
-              if (event.payload.streaming) {
-                return `${message.text}${event.payload.text}`;
-              }
-              if (event.payload.text.length === 0) {
-                return message.text;
-              }
-              return event.payload.text;
-            },
-          });
           const nextAttachments =
             event.payload.attachments !== undefined
               ? yield* materializeAttachmentsForProjection({
                   attachments: event.payload.attachments,
                 })
-              : previousMessage?.attachments;
-          yield* projectionThreadMessageRepository.upsert({
+              : undefined;
+          yield* projectionThreadMessageRepository.applyMessage({
             messageId: event.payload.messageId,
             threadId: event.payload.threadId,
             turnId: event.payload.turnId,
             role: event.payload.role,
-            text: nextText,
+            text: event.payload.text,
             ...(nextAttachments !== undefined ? { attachments: [...nextAttachments] } : {}),
-            // Assistant deltas re-upsert the same row without an anchor; keep
-            // whatever the opening user message recorded.
-            replyToMessageId:
-              event.payload.replyToMessageId ?? previousMessage?.replyToMessageId ?? null,
+            replyToMessageId: event.payload.replyToMessageId,
             isStreaming: event.payload.streaming,
-            createdAt: previousMessage?.createdAt ?? event.payload.createdAt,
+            createdAt: event.payload.createdAt,
             updatedAt: event.payload.updatedAt,
           });
           return;
@@ -1401,9 +1376,11 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           // assistant messages per turn (commentary between tool calls), and
           // the turn must stay unsettled until the provider reports turn end
           // (projected as thread.session-set leaving the "running" status).
-          const session = yield* projectionThreadSessionRepository.getByThreadId({
-            threadId: event.payload.threadId,
-          });
+          const session = event.payload.streaming
+            ? Option.none()
+            : yield* projectionThreadSessionRepository.getByThreadId({
+                threadId: event.payload.threadId,
+              });
           const turnStillRunning =
             Option.isSome(session) &&
             session.value.status === "running" &&
@@ -1414,6 +1391,16 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             turnId: event.payload.turnId,
           });
           if (Option.isSome(existingTurn)) {
+            // After the first delta, repeating the same pointer and timestamps
+            // changes nothing until another message or a completion arrives.
+            if (
+              !settlesTurn &&
+              existingTurn.value.assistantMessageId === event.payload.messageId &&
+              existingTurn.value.startedAt !== null &&
+              existingTurn.value.requestedAt !== null
+            ) {
+              return;
+            }
             yield* projectionTurnRepository.upsertByTurnId({
               ...existingTurn.value,
               assistantMessageId: event.payload.messageId,
@@ -1762,8 +1749,8 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
       },
     ];
 
-    const runProjectorForEvent = Effect.fn("runProjectorForEvent")(function* (
-      projector: ProjectorDefinition,
+    const runProjectorsForEvent = Effect.fn("runProjectorsForEvent")(function* (
+      group: ReadonlyArray<ProjectorDefinition>,
       event: OrchestrationEvent,
     ) {
       const attachmentSideEffects: AttachmentSideEffects = {
@@ -1772,21 +1759,29 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
       };
 
       yield* sql.withTransaction(
-        projector.apply(event, attachmentSideEffects).pipe(
-          Effect.flatMap(() =>
-            projectionStateRepository.upsert({
+        Effect.gen(function* () {
+          for (const projector of group) {
+            yield* projector.apply(event, attachmentSideEffects);
+          }
+          yield* projectionStateRepository.upsert(
+            group.map((projector) => ({
               projector: projector.name,
               lastAppliedSequence: event.sequence,
               updatedAt: event.occurredAt,
-            }),
-          ),
-        ),
+            })),
+          );
+        }),
       );
 
+      if (
+        attachmentSideEffects.deletedThreadIds.size === 0 &&
+        attachmentSideEffects.prunedThreadRelativePaths.size === 0
+      )
+        return;
       yield* runAttachmentSideEffects(attachmentSideEffects).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("failed to apply projected attachment side-effects", {
-            projector: projector.name,
+            projectors: group.map((projector) => projector.name),
             sequence: event.sequence,
             eventType: event.type,
             cause,
@@ -1806,15 +1801,22 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
               eventStore.readFromSequence(
                 Option.isSome(stateRow) ? stateRow.value.lastAppliedSequence : 0,
               ),
-              (event) => runProjectorForEvent(projector, event),
+              (event) => runProjectorsForEvent([projector], event),
             ),
           ),
         );
 
+    // A live message changes no attachment cleanup state. Keep the same
+    // projection order but commit all cursors in one savepoint per fragment.
+    // Bootstrap still replays each projector from its own persisted cursor.
     const projectEvent: OrchestrationProjectionPipelineShape["projectEvent"] = (event) =>
-      Effect.forEach(projectors, (projector) => runProjectorForEvent(projector, event), {
-        concurrency: 1,
-      }).pipe(
+      (event.type === "thread.message-sent"
+        ? runProjectorsForEvent(projectors, event)
+        : Effect.forEach(projectors, (projector) => runProjectorsForEvent([projector], event), {
+            concurrency: 1,
+            discard: true,
+          })
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ServerConfig, serverConfig),

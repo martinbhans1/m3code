@@ -12,6 +12,73 @@ const layer = it.layer(
 );
 
 layer("ProjectionThreadMessageRepository", (it) => {
+  it.effect(
+    "appends only deltas, preserves reply metadata and allows an authoritative final message",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* ProjectionThreadMessageRepository;
+        const threadId = ThreadId.make("stream");
+        const messageId = MessageId.make("stream-answer");
+        const replyToMessageId = MessageId.make("anchor");
+        const attachments = [
+          {
+            type: "image" as const,
+            id: "stream-image",
+            name: "img.png",
+            mimeType: "image/png",
+            sizeBytes: 6,
+          },
+        ];
+        const start = "2026-12-01T00:00:00.000Z";
+        const later = "2026-12-01T00:01:00.000Z";
+        const row = {
+          threadId,
+          messageId,
+          turnId: null,
+          role: "assistant" as const,
+          replyToMessageId: null,
+          isStreaming: true,
+          createdAt: later,
+          updatedAt: later,
+        };
+        yield* repository.applyMessage({
+          ...row,
+          replyToMessageId,
+          attachments,
+          text: "Hé",
+          createdAt: start,
+          updatedAt: start,
+        });
+        yield* repository.applyMessage({ ...row, text: "llo 👋" });
+        const accumulated = {
+          ...row,
+          replyToMessageId,
+          attachments,
+          createdAt: start,
+          text: "Héllo 👋",
+        };
+        assert.deepEqual(yield* repository.listByThreadId({ threadId }), [accumulated]);
+        yield* repository.applyMessage({ ...row, text: "", isStreaming: false });
+        assert.deepEqual(yield* repository.listByThreadId({ threadId }), [
+          { ...accumulated, isStreaming: false },
+        ]);
+        yield* repository.applyMessage({
+          ...row,
+          text: "Final",
+          isStreaming: false,
+          attachments: [],
+        });
+        assert.deepEqual(yield* repository.listByThreadId({ threadId }), [
+          { ...accumulated, isStreaming: false, text: "Final", attachments: [] },
+        ]);
+        // Restoring a full streaming row must not append its text a second time.
+        yield* repository.upsert({ ...row, text: "Restored" });
+        assert.deepEqual(yield* repository.listByThreadId({ threadId }), [
+          { ...row, text: "Restored", attachments: [] },
+        ]);
+      }),
+  );
+
   it.effect("preserves existing attachments when upsert omits attachments", () =>
     Effect.gen(function* () {
       const repository = yield* ProjectionThreadMessageRepository;

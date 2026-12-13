@@ -31,11 +31,13 @@ export type GetProjectionStateInput = typeof GetProjectionStateInput.Type;
  */
 export interface ProjectionStateRepositoryShape {
   /**
-   * Insert or replace a projection cursor row.
+   * Insert or replace the projection cursors that advanced together.
    *
    * Upserts by projector name.
    */
-  readonly upsert: (row: ProjectionState) => Effect.Effect<void, ProjectionRepositoryError>;
+  readonly upsert: (
+    rows: ReadonlyArray<ProjectionState>,
+  ) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /**
    * Read projection cursor state for a projector key.

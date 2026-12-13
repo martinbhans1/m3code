@@ -65,6 +65,15 @@ export interface ProjectionThreadMessageRepositoryShape {
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /**
+   * Apply a message event in place. Streaming text is a delta. An empty
+   * completion keeps the accumulated text. The first timestamp, previous
+   * attachments and reply anchor survive subsequent events that omit them.
+   */
+  readonly applyMessage: (
+    message: ProjectionThreadMessage,
+  ) => Effect.Effect<void, ProjectionRepositoryError>;
+
+  /**
    * Read a projected thread message by id.
    */
   readonly getByMessageId: (

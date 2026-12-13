@@ -52,6 +52,62 @@ const exists = (filePath: string) =>
 
 const BaseTestLayer = makeProjectionPipelinePrefixedTestLayer("t3-projection-pipeline-test-");
 
+it.effect(
+  "rolls back message and turn together if a cursor fails, then replays the delta once",
+  () =>
+    Effect.gen(function* () {
+      const pipeline = yield* OrchestrationProjectionPipeline;
+      const store = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("stream-rollback");
+      const now = "2026-01-01T00:00:00.000Z";
+      const append = (text: string) =>
+        store.append({
+          eventId: EventId.make("stream-" + text),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: now,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "thread.message-sent",
+          payload: {
+            threadId,
+            messageId: MessageId.make("stream-message"),
+            turnId: text === "Hello" ? null : TurnId.make("stream-turn"),
+            role: "assistant",
+            text,
+            streaming: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      const first = yield* append("Hello");
+      yield* pipeline.projectEvent(first);
+      const second = yield* append("world");
+      yield* sql`CREATE TEMP TRIGGER reject_cursor BEFORE INSERT ON projection_state
+      WHEN NEW.projector = 'projection.threads' BEGIN SELECT RAISE(ABORT, 'test rollback'); END`;
+      assert.isTrue(yield* Effect.isFailure(pipeline.projectEvent(second)));
+      yield* sql`DROP TRIGGER reject_cursor`;
+      const rows = sql<{ text: string }>`SELECT text FROM projection_thread_messages`;
+      const cursors = sql<{
+        sequence: number;
+      }>`SELECT last_applied_sequence AS sequence FROM projection_state`;
+      assert.deepEqual(yield* rows, [{ text: "Hello" }]);
+      const turns = sql<{ turnId: string }>`SELECT turn_id AS turnId FROM projection_turns`;
+      assert.deepEqual(yield* turns, []);
+      const before = yield* cursors;
+      assert.equal(before.length, Object.keys(ORCHESTRATION_PROJECTOR_NAMES).length);
+      assert.isTrue(before.every((row) => row.sequence === first.sequence));
+      yield* pipeline.bootstrap;
+      yield* pipeline.bootstrap;
+      assert.deepEqual(yield* rows, [{ text: "Helloworld" }]);
+      assert.deepEqual(yield* turns, [{ turnId: "stream-turn" }]);
+      assert.isTrue((yield* cursors).every((row) => row.sequence === second.sequence));
+    }).pipe(Effect.provide(BaseTestLayer)),
+);
+
 it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
   it.effect("bootstraps all projection states and writes projection rows", () =>
     Effect.gen(function* () {
