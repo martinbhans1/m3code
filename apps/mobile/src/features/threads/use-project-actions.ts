@@ -15,12 +15,13 @@ import {
 import { buildTemporaryWorktreeBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { uuidv4 } from "../../lib/uuid";
 
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { resolveStartingModel } from "../../lib/modelOptions";
 import { getEnvironmentClient } from "../../state/environment-session-registry";
 import { environmentRuntimeManager } from "../../state/use-environment-runtime";
 import { vcsRefManager } from "../../state/use-vcs-refs";
+import { useQueueTurn } from "../../state/use-mobile-outbox";
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
 import {
   setPendingConnectionError,
@@ -77,6 +78,7 @@ function deriveThreadTitleFromPrompt(value: string): string {
 export function useProjectActions() {
   const { serverConfigByEnvironmentId } = useRemoteCatalog();
   const refreshRemoteData = useRefreshRemoteData();
+  const queueTurn = useQueueTurn();
 
   const onCreateThreadWithOptions = useCallback(
     async (input: {
@@ -89,13 +91,8 @@ export function useProjectActions() {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
       readonly initialMessageText: string;
-      readonly initialAttachments: ReadonlyArray<DraftComposerImageAttachment>;
+      readonly initialAttachments: ReadonlyArray<DraftComposerAttachment>;
     }) => {
-      const client = getEnvironmentClient(input.project.environmentId);
-      if (!client) {
-        return null;
-      }
-
       const metadata = makeTurnCommandMetadata();
       const threadId = ThreadId.make(metadata.threadId);
       const createdAt = metadata.createdAt;
@@ -111,54 +108,61 @@ export function useProjectActions() {
 
       const isWorktree = input.envMode === "worktree";
 
-      await client.orchestration.dispatchCommand({
-        type: "thread.turn.start",
-        commandId: CommandId.make(metadata.commandId),
-        threadId,
-        message: {
-          messageId: MessageId.make(metadata.messageId),
-          role: "user",
-          text: initialMessageText,
-          attachments: input.initialAttachments,
-        },
-        modelSelection: input.modelSelection,
-        titleSeed: nextTitle,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        bootstrap: {
-          createThread: {
-            projectId: input.project.id,
-            title: nextTitle,
-            modelSelection: input.modelSelection,
-            runtimeMode: input.runtimeMode,
-            interactionMode: input.interactionMode,
-            branch: input.branch,
-            worktreePath: isWorktree ? null : input.worktreePath,
-            createdAt,
+      const sending = queueTurn(
+        input.project.environmentId,
+        {
+          type: "thread.turn.start",
+          commandId: CommandId.make(metadata.commandId),
+          threadId,
+          message: {
+            messageId: MessageId.make(metadata.messageId),
+            role: "user",
+            text: initialMessageText,
+            attachments: input.initialAttachments,
           },
-          ...(isWorktree
-            ? {
-                prepareWorktree: {
-                  projectCwd: input.project.workspaceRoot,
-                  baseBranch: input.branch!,
-                  branch: buildTemporaryWorktreeBranchName(uuidv4),
-                },
-                runSetupScript: true,
-              }
-            : {}),
+          modelSelection: input.modelSelection,
+          titleSeed: nextTitle,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          bootstrap: {
+            createThread: {
+              projectId: input.project.id,
+              title: nextTitle,
+              modelSelection: input.modelSelection,
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              branch: input.branch,
+              worktreePath: isWorktree ? null : input.worktreePath,
+              createdAt,
+            },
+            ...(isWorktree
+              ? {
+                  prepareWorktree: {
+                    projectCwd: input.project.workspaceRoot,
+                    baseBranch: input.branch!,
+                    branch: buildTemporaryWorktreeBranchName(uuidv4),
+                  },
+                  runSetupScript: true,
+                }
+              : {}),
+          },
+          createdAt,
         },
-        createdAt,
-      });
+        true,
+      );
+      if (!sending) return null;
+      const delivery = await sending;
 
       // Not awaited: the config stream keeps the phone current, and waiting
       // on a full config round trip here only delayed opening the new chat.
-      void refreshRemoteData([input.project.environmentId]);
+      if (delivery === "sent") void refreshRemoteData([input.project.environmentId]);
       return {
+        delivery,
         environmentId: input.project.environmentId,
         threadId,
       };
     },
-    [refreshRemoteData],
+    [queueTurn, refreshRemoteData],
   );
 
   const onCreateThread = useCallback(

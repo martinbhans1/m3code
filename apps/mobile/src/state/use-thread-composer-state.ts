@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
-import { EnvironmentScopedThreadShell, isTransportConnectionError } from "@t3tools/client-runtime";
 import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { deriveActiveWorkStartedAt } from "@t3tools/shared/orchestrationTiming";
-import { Atom } from "effect/unstable/reactivity";
 
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   convertPastedImagesToAttachments,
   pasteComposerClipboard,
-  pickComposerImages,
+  pickComposerAttachments,
 } from "../lib/composerImages";
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { buildThreadFeed, type QueuedThreadMessage } from "../lib/threadActivity";
+import { buildThreadFeed } from "../lib/threadActivity";
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   appendComposerDraftAttachments,
@@ -26,38 +24,16 @@ import {
   setComposerDraftText,
   useComposerDraft,
 } from "./use-composer-drafts";
-import { getEnvironmentClient } from "./environment-session-registry";
-import type { ConnectedEnvironmentSummary } from "../state/remote-runtime-types";
-import {
-  setPendingConnectionError,
-  useRemoteConnectionStatus,
-} from "../state/use-remote-environment-registry";
-import { useRemoteCatalog } from "../state/use-remote-catalog";
+import { useQueueTurn, useThreadOutbox } from "./use-mobile-outbox";
+import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { useSelectedThreadDetail } from "../state/use-thread-detail";
 import { useThreadSelection } from "../state/use-thread-selection";
-
-const dispatchingQueuedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:thread-composer:dispatching-message-id"),
-);
-
-/**
- * A send that lost its connection is retried, not dropped: the server dedupes
- * by command id, so a retry of one it did take just confirms it. The pause
- * keeps a socket that reports "ready" but fails every call from spinning.
- */
-const QUEUED_MESSAGE_RETRY_DELAY_MS = 3_000;
-const queuedMessageRetryNotBefore = new Map<MessageId, number>();
-
-const queuedMessagesByThreadKeyAtom = Atom.make<Record<string, ReadonlyArray<QueuedThreadMessage>>>(
-  {},
-).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-composer:queued-messages"));
 
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly text: string;
-  readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
 }): void {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   const existing = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.text ?? "";
@@ -84,132 +60,17 @@ export function useThreadDraftForThread(input: {
   };
 }
 
-function beginDispatchingQueuedMessage(queuedMessageId: MessageId): void {
-  appAtomRegistry.set(dispatchingQueuedMessageIdAtom, queuedMessageId);
-}
-
-function finishDispatchingQueuedMessage(queuedMessageId: MessageId): void {
-  const current = appAtomRegistry.get(dispatchingQueuedMessageIdAtom);
-  appAtomRegistry.set(dispatchingQueuedMessageIdAtom, current === queuedMessageId ? null : current);
-}
-
-function enqueueQueuedMessage(message: QueuedThreadMessage): void {
-  const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
-  const threadKey = scopedThreadKey(message.environmentId, message.threadId);
-  appAtomRegistry.set(queuedMessagesByThreadKeyAtom, {
-    ...current,
-    [threadKey]: [...(current[threadKey] ?? []), message],
-  });
-}
-
-function removeQueuedMessage(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  queuedMessageId: MessageId,
-): void {
-  const current = appAtomRegistry.get(queuedMessagesByThreadKeyAtom);
-  const threadKey = scopedThreadKey(environmentId, threadId);
-  const existing = current[threadKey];
-  if (!existing) {
-    return;
-  }
-
-  const nextQueue = existing.filter((entry) => entry.messageId !== queuedMessageId);
-  const next = { ...current };
-  if (nextQueue.length === 0) {
-    delete next[threadKey];
-  } else {
-    next[threadKey] = nextQueue;
-  }
-
-  appAtomRegistry.set(queuedMessagesByThreadKeyAtom, next);
-}
-
-function useQueueDrain(input: {
-  readonly dispatchingQueuedMessageId: MessageId | null;
-  readonly queuedMessagesByThreadKey: Record<string, ReadonlyArray<QueuedThreadMessage>>;
-  readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
-  readonly environments: ReadonlyArray<ConnectedEnvironmentSummary>;
-  readonly sendQueuedMessage: (message: QueuedThreadMessage) => Promise<void>;
-}) {
-  const {
-    dispatchingQueuedMessageId,
-    environments,
-    queuedMessagesByThreadKey,
-    sendQueuedMessage,
-    threads,
-  } = input;
-  const [retryTick, setRetryTick] = useState(0);
-
-  useEffect(() => {
-    if (dispatchingQueuedMessageId !== null) {
-      return;
-    }
-
-    let nextRetryAt: number | null = null;
-
-    for (const [threadKey, queuedMessages] of Object.entries(queuedMessagesByThreadKey)) {
-      const nextQueuedMessage = queuedMessages[0];
-      if (!nextQueuedMessage) {
-        continue;
-      }
-
-      const thread = threads.find(
-        (candidate) => scopedThreadKey(candidate.environmentId, candidate.id) === threadKey,
-      );
-      if (!thread) {
-        continue;
-      }
-
-      const environment = environments.find(
-        (candidate) => candidate.environmentId === nextQueuedMessage.environmentId,
-      );
-      if (!environment || environment.connectionState !== "ready") {
-        continue;
-      }
-
-      const threadStatus = thread.session?.status;
-      if (threadStatus === "running" || threadStatus === "starting") {
-        continue;
-      }
-
-      const retryNotBefore = queuedMessageRetryNotBefore.get(nextQueuedMessage.messageId);
-      if (retryNotBefore !== undefined && retryNotBefore > Date.now()) {
-        nextRetryAt = Math.min(nextRetryAt ?? retryNotBefore, retryNotBefore);
-        continue;
-      }
-
-      void sendQueuedMessage(nextQueuedMessage);
-      return;
-    }
-
-    if (nextRetryAt === null) {
-      return;
-    }
-    const timer = setTimeout(
-      () => setRetryTick((tick) => tick + 1),
-      Math.max(0, nextRetryAt - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [
-    retryTick,
-    dispatchingQueuedMessageId,
-    environments,
-    queuedMessagesByThreadKey,
-    sendQueuedMessage,
-    threads,
-  ]);
-}
-
 export function useThreadComposerState() {
-  const { connectedEnvironments } = useRemoteConnectionStatus();
-  const { threads } = useRemoteCatalog();
+  const queueTurn = useQueueTurn();
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThread = useSelectedThreadDetail();
   const composerDrafts = useAtomValue(composerDraftsAtom);
-  const dispatchingQueuedMessageId = useAtomValue(dispatchingQueuedMessageIdAtom);
-  const queuedMessagesByThreadKey = useAtomValue(queuedMessagesByThreadKeyAtom);
-
+  const {
+    acknowledge,
+    dispatchingQueuedMessageId,
+    selectedThreadQueuedMessages,
+    onSteerQueuedMessage,
+  } = useThreadOutbox(selectedThreadShell?.environmentId, selectedThreadShell?.id);
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
@@ -217,11 +78,6 @@ export function useThreadComposerState() {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
-  const selectedThreadQueuedMessages = useMemo(
-    () => (selectedThreadKey ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []) : []),
-    [queuedMessagesByThreadKey, selectedThreadKey],
-  );
-
   const selectedThreadFeed = useMemo(
     () =>
       selectedThread
@@ -268,154 +124,47 @@ export function useThreadComposerState() {
     !!selectedThread &&
     (selectedThread.session?.status === "running" || selectedThread.session?.status === "starting");
 
-  const sendQueuedMessage = useCallback(
-    async (queuedMessage: QueuedThreadMessage) => {
-      const client = getEnvironmentClient(queuedMessage.environmentId);
-      const thread = threads.find(
-        (candidate) =>
-          candidate.environmentId === queuedMessage.environmentId &&
-          candidate.id === queuedMessage.threadId,
-      );
-      if (!client || !thread) {
-        return;
-      }
-
-      beginDispatchingQueuedMessage(queuedMessage.messageId);
-      try {
-        await client.orchestration.dispatchCommand({
-          type: "thread.turn.start",
-          commandId: queuedMessage.commandId,
-          threadId: queuedMessage.threadId,
-          message: {
-            messageId: queuedMessage.messageId,
-            role: "user",
-            text: queuedMessage.text,
-            attachments: queuedMessage.attachments,
-          },
-          // A model, account or option change is only stored on the thread;
-          // the server applies it to the live session only when the turn
-          // itself carries the selection, so always send the current one.
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-          createdAt: queuedMessage.createdAt,
-        });
-
-        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
-        removeQueuedMessage(
-          queuedMessage.environmentId,
-          queuedMessage.threadId,
-          queuedMessage.messageId,
-        );
-      } catch (error) {
-        // Losing the connection mid-send is not a failed message: the server
-        // may already have it. Keep it queued and send it again; the server
-        // treats the repeat as the same message.
-        if (isTransportConnectionError(error)) {
-          queuedMessageRetryNotBefore.set(
-            queuedMessage.messageId,
-            Date.now() + QUEUED_MESSAGE_RETRY_DELAY_MS,
-          );
-          return;
-        }
-        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
-        removeQueuedMessage(
-          queuedMessage.environmentId,
-          queuedMessage.threadId,
-          queuedMessage.messageId,
-        );
-        setPendingConnectionError(
-          error instanceof Error ? error.message : "Failed to send message.",
-        );
-      } finally {
-        finishDispatchingQueuedMessage(queuedMessage.messageId);
-      }
-    },
-    [threads],
-  );
-
-  // A queued message the conversation already shows was delivered, whatever
-  // the send call reported. Clear it so it cannot linger as pending.
   useEffect(() => {
-    if (!selectedThread || selectedThreadQueuedMessages.length === 0) {
-      return;
+    if (selectedThread && selectedThreadQueuedMessages.length) {
+      acknowledge(new Set(selectedThread.messages.map((message) => message.id)));
     }
-    const deliveredIds = new Set<string>(selectedThread.messages.map((message) => message.id));
-    for (const queuedMessage of selectedThreadQueuedMessages) {
-      if (deliveredIds.has(queuedMessage.messageId)) {
-        queuedMessageRetryNotBefore.delete(queuedMessage.messageId);
-        removeQueuedMessage(
-          queuedMessage.environmentId,
-          queuedMessage.threadId,
-          queuedMessage.messageId,
-        );
-      }
-    }
-  }, [selectedThread, selectedThreadQueuedMessages]);
+  }, [acknowledge, selectedThread, selectedThreadQueuedMessages]);
 
-  useQueueDrain({
-    dispatchingQueuedMessageId,
-    queuedMessagesByThreadKey,
-    threads,
-    environments: connectedEnvironments,
-    sendQueuedMessage,
-  });
-
-  const enqueueDraft = useCallback((): QueuedThreadMessage | null => {
-    if (!selectedThreadShell) {
-      return null;
-    }
-
-    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draft = composerDrafts[threadKey];
-    const text = (draft?.text ?? "").trim();
-    const attachments = draft?.attachments ?? [];
-    if (text.length === 0 && attachments.length === 0) {
-      return null;
-    }
-
-    const metadata = makeQueuedMessageMetadata();
-    const message: QueuedThreadMessage = {
-      environmentId: selectedThreadShell.environmentId,
-      threadId: selectedThreadShell.id,
-      messageId: MessageId.make(metadata.messageId),
-      commandId: CommandId.make(metadata.commandId),
-      text,
-      attachments,
-      createdAt: metadata.createdAt,
-    };
-    enqueueQueuedMessage(message);
-    clearComposerDraft(threadKey);
-    return message;
-  }, [composerDrafts, selectedThreadShell]);
-
-  const onSendMessage = useCallback(() => {
-    enqueueDraft();
-  }, [enqueueDraft]);
-
-  // Steering sends straight into the running turn instead of waiting for it to
-  // finish — the same command a normal send uses, just not held in the queue.
-  const onSteerMessage = useCallback(() => {
-    const message = enqueueDraft();
-    if (message) {
-      void sendQueuedMessage(message);
-    }
-  }, [enqueueDraft, sendQueuedMessage]);
-
-  const onSteerQueuedMessage = useCallback(
-    (messageId: MessageId) => {
-      if (dispatchingQueuedMessageId === messageId) {
-        return;
-      }
-      const message = selectedThreadQueuedMessages.find(
-        (candidate) => candidate.messageId === messageId,
+  const enqueueDraft = useCallback(
+    (steer: boolean) => {
+      if (!selectedThreadShell) return;
+      const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+      const draft = appAtomRegistry.get(composerDraftsAtom)[threadKey];
+      const text = draft?.text.trim() ?? "";
+      const attachments = draft?.attachments ?? [];
+      if (!text && !attachments.length) return;
+      const metadata = makeQueuedMessageMetadata();
+      const queued = queueTurn(
+        selectedThreadShell.environmentId,
+        {
+          type: "thread.turn.start",
+          commandId: CommandId.make(metadata.commandId),
+          threadId: selectedThreadShell.id,
+          message: {
+            messageId: MessageId.make(metadata.messageId),
+            role: "user",
+            text,
+            attachments,
+          },
+          modelSelection: selectedThreadShell.modelSelection,
+          runtimeMode: selectedThreadShell.runtimeMode,
+          interactionMode: selectedThreadShell.interactionMode,
+          createdAt: metadata.createdAt,
+        },
+        steer,
       );
-      if (message) {
-        void sendQueuedMessage(message);
-      }
+      if (queued !== null) clearComposerDraft(threadKey);
     },
-    [dispatchingQueuedMessageId, selectedThreadQueuedMessages, sendQueuedMessage],
+    [queueTurn, selectedThreadShell],
   );
+
+  const onSendMessage = useCallback(() => enqueueDraft(false), [enqueueDraft]);
+  const onSteerMessage = useCallback(() => enqueueDraft(true), [enqueueDraft]);
 
   const onChangeDraftMessage = useCallback(
     (value: string) => {
@@ -435,11 +184,11 @@ export function useThreadComposerState() {
     }
 
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const result = await pickComposerImages({
+    const result = await pickComposerAttachments({
       existingCount: composerDrafts[threadKey]?.attachments.length ?? 0,
     });
-    if (result.images.length > 0) {
-      appendComposerDraftAttachments(threadKey, result.images);
+    if (result.attachments.length > 0) {
+      appendComposerDraftAttachments(threadKey, result.attachments);
     }
     if (result.error) {
       setPendingConnectionError(result.error);

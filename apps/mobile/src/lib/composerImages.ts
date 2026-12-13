@@ -1,14 +1,17 @@
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type UploadChatImageAttachment,
+  type UploadChatAttachment,
 } from "@t3tools/contracts";
 import { uuidv4 } from "./uuid";
 
-export interface DraftComposerImageAttachment extends UploadChatImageAttachment {
+export type DraftComposerAttachment = UploadChatAttachment & {
   readonly id: string;
   readonly previewUri: string;
-}
+};
+
+export type DraftComposerImageAttachment = Extract<DraftComposerAttachment, { type: "image" }>;
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
 
@@ -277,4 +280,66 @@ export async function convertPastedImagesToAttachments(input: {
   }
 
   return results;
+}
+
+// Read content now. System picker URIs can expire before the next launch.
+export async function pickComposerAttachments(input: { readonly existingCount: number }): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly error: string | null;
+}> {
+  const { Alert } = await import("react-native");
+  const empty = { attachments: [], error: null };
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  if (remaining <= 0) return { ...empty, error: "Remove an attachment before adding another." };
+  const source = await new Promise<"photos" | "files" | null>((resolve) =>
+    Alert.alert(
+      "Add attachment",
+      undefined,
+      [
+        { text: "Photos", onPress: () => resolve("photos") },
+        { text: "Files", onPress: () => resolve("files") },
+        { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) },
+    ),
+  );
+  if (!source) return empty;
+  try {
+    if (source === "photos") {
+      const { images, error } = await pickComposerImages(input);
+      return { attachments: images, error };
+    }
+    const { File } = await import("expo-file-system");
+    const picked = await File.pickFileAsync({ multipleFiles: true });
+    if (picked.canceled) return empty;
+    if (picked.result.length > remaining)
+      return { ...empty, error: `You can add up to ${remaining} more attachments.` };
+    const attachments: DraftComposerAttachment[] = [];
+    for (const file of picked.result) {
+      const mimeType = file.type || "application/octet-stream";
+      const image = mimeType.startsWith("image/");
+      const limit = image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      const error = `'${file.name}' exceeds the ${limit / (1024 * 1024)} MB limit.`;
+      if (file.size > limit) return { ...empty, error };
+      const base64 = await file.base64();
+      const sizeBytes = estimateBase64ByteSize(base64);
+      if (!sizeBytes) return { ...empty, error: "This file is empty." };
+      if (sizeBytes > limit) return { ...empty, error };
+      attachments.push({
+        id: uuidv4(),
+        type: image ? "image" : "file",
+        name: file.name || "attachment",
+        mimeType,
+        sizeBytes,
+        dataUrl: `data:${mimeType};base64,${base64}`,
+        previewUri: file.uri,
+      });
+    }
+    return { attachments, error: null };
+  } catch {
+    return {
+      ...empty,
+      error: "Could not read the attachment. Make sure it is available on this device.",
+    };
+  }
 }

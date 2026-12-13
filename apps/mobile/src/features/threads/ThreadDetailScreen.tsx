@@ -26,7 +26,7 @@ import { runOnJS } from "react-native-reanimated";
 import { AppText as Text } from "../../components/AppText";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { MobileLayoutVariant } from "../../lib/mobileLayout";
 import { resolveThreadFeedBottomInset } from "../../lib/threadFeedLayout";
 import type {
@@ -63,7 +63,7 @@ export interface ThreadDetailScreenProps {
   readonly respondingUserInputId: ApprovalRequestId | null;
   readonly pendingSecretRequests: ReadonlyArray<PendingSecretRequest>;
   readonly draftMessage: string;
-  readonly draftAttachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly draftAttachments: ReadonlyArray<DraftComposerAttachment>;
   readonly connectionStateLabel: "ready" | "connecting" | "reconnecting" | "disconnected" | "idle";
   readonly activeThreadBusy: boolean;
   readonly environmentId: EnvironmentId;
@@ -377,7 +377,9 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               layoutVariant={layoutVariant}
               composerExpanded={composerExpanded}
               skills={selectedProviderSkills}
-              onSteerQueuedMessage={props.onSteerQueuedMessage}
+              {...(props.connectionStateLabel === "ready"
+                ? { onSteerQueuedMessage: props.onSteerQueuedMessage }
+                : {})}
               onOpenSideChat={props.onOpenSideChat}
             />
           </View>

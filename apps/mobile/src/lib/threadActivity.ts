@@ -18,7 +18,7 @@ import type {
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { DEFERRED_TURN_WORK_ACTIVITY_KIND } from "@t3tools/shared/threadActivityWire";
 
-import type { DraftComposerImageAttachment } from "./composerImages";
+import type { DraftComposerAttachment } from "./composerImages";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
@@ -46,7 +46,7 @@ export interface QueuedThreadMessage {
   readonly messageId: MessageId;
   readonly commandId: CommandId;
   readonly text: string;
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<Pick<DraftComposerAttachment, "name" | "type">>;
   readonly createdAt: string;
 }
 

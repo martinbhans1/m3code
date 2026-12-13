@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
 import { Atom } from "effect/unstable/reactivity";
 
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { appAtomRegistry } from "./atom-registry";
 
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
@@ -12,7 +12,7 @@ const PERSIST_DEBOUNCE_MS = 200;
 
 export interface ComposerDraft {
   readonly text: string;
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
 }
 
 interface PersistedComposerDrafts {
@@ -65,14 +65,25 @@ async function loadPersistedComposerDrafts(): Promise<Record<string, ComposerDra
       return {};
     }
     return Object.fromEntries(
-      Object.entries(parsed.drafts).filter((entry): entry is [string, ComposerDraft] => {
-        const draft = entry[1];
-        return (
-          typeof draft?.text === "string" &&
-          Array.isArray(draft.attachments) &&
-          !isEmptyDraft(draft)
-        );
-      }),
+      Object.entries(parsed.drafts)
+        .filter((entry): entry is [string, ComposerDraft] => {
+          const draft = entry[1];
+          return (
+            typeof draft?.text === "string" &&
+            Array.isArray(draft.attachments) &&
+            !isEmptyDraft(draft)
+          );
+        })
+        .map(([key, draft]) => [
+          key,
+          {
+            ...draft,
+            attachments: draft.attachments.map((attachment) => ({
+              ...attachment,
+              previewUri: attachment.type === "image" ? attachment.dataUrl : attachment.previewUri,
+            })),
+          },
+        ]),
     );
   } catch {
     return {};
@@ -87,7 +98,18 @@ async function savePersistedComposerDrafts(drafts: Record<string, ComposerDraft>
     );
     const document: PersistedComposerDrafts = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
-      drafts: nonEmptyDrafts,
+      drafts: Object.fromEntries(
+        Object.entries(nonEmptyDrafts).map(([key, draft]) => [
+          key,
+          {
+            ...draft,
+            attachments: draft.attachments.map((attachment) => ({
+              ...attachment,
+              previewUri: "",
+            })),
+          },
+        ]),
+      ),
     };
     if (!file.exists) {
       file.create({ intermediates: true, overwrite: true });
@@ -166,7 +188,7 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 
 export function appendComposerDraftAttachments(
   draftKey: string,
-  attachments: ReadonlyArray<DraftComposerImageAttachment>,
+  attachments: ReadonlyArray<DraftComposerAttachment>,
 ): void {
   if (attachments.length === 0) {
     return;
@@ -185,7 +207,7 @@ export function appendComposerDraftAttachments(
 
 export function replaceComposerDraftAttachments(
   draftKey: string,
-  attachments: ReadonlyArray<DraftComposerImageAttachment>,
+  attachments: ReadonlyArray<DraftComposerAttachment>,
 ): void {
   updateComposerDrafts((current) => {
     const draft = {

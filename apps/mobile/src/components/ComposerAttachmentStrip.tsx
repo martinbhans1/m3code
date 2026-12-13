@@ -1,12 +1,13 @@
+import { AppText } from "./AppText";
 import { SymbolView } from "expo-symbols";
 import { Image, Pressable, ScrollView, View } from "react-native";
 import { useThemeColor } from "../lib/useThemeColor";
 
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 
 export interface ComposerAttachmentStripProps {
-  /** Attachment images to display. */
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  /** Attachments to display. */
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   /** Called when the user taps the remove button on an image. */
   readonly onRemove: (imageId: string) => void;
   /** Called when the user taps on an image thumbnail to preview it. */
@@ -20,7 +21,7 @@ export interface ComposerAttachmentStripProps {
 }
 
 /**
- * A horizontally-scrollable strip of image attachment thumbnails with remove
+ * A horizontally-scrollable strip of attachment thumbnails with remove
  * buttons.  Used by both the thread composer and the new-task draft screen.
  */
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
@@ -51,20 +52,39 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               paddingRight: removeButtonGutter,
             }}
           >
-            <Pressable
-              onPress={props.onPressImage ? () => props.onPressImage!(image.previewUri) : undefined}
-            >
-              <Image
-                source={{ uri: image.previewUri }}
+            {image.type === "file" ? (
+              <View
                 style={{
                   width: size,
                   height: size,
-                  borderRadius: radius,
                   backgroundColor: subtleBg,
+                  borderRadius: radius,
+                  justifyContent: "center",
+                  padding: 6,
                 }}
-                resizeMode="cover"
-              />
-            </Pressable>
+              >
+                <AppText numberOfLines={3} className="text-xs text-foreground">
+                  {image.name}
+                </AppText>
+              </View>
+            ) : (
+              <Pressable
+                onPress={
+                  props.onPressImage ? () => props.onPressImage!(image.previewUri) : undefined
+                }
+              >
+                <Image
+                  source={{ uri: image.previewUri }}
+                  style={{
+                    width: size,
+                    height: size,
+                    borderRadius: radius,
+                    backgroundColor: subtleBg,
+                  }}
+                  resizeMode="cover"
+                />
+              </Pressable>
+            )}
             <Pressable
               style={{
                 position: "absolute",

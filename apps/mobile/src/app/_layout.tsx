@@ -14,6 +14,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
+import { MobileOutbox } from "../state/use-mobile-outbox";
 import { LoadingScreen } from "../components/LoadingScreen";
 
 import {
@@ -134,6 +135,7 @@ export default function RootLayout() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>
+        <MobileOutbox />
         <GestureHandlerRootView style={{ flex: 1 }}>
           <KeyboardProvider statusBarTranslucent>
             <SafeAreaProvider>

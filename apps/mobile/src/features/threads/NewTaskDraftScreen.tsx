@@ -1,6 +1,6 @@
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { InteractionManager, View, useColorScheme } from "react-native";
+import { Alert, InteractionManager, View, useColorScheme } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useThemeColor } from "../../lib/useThemeColor";
@@ -18,7 +18,10 @@ import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStri
 import { ControlPillMenu } from "../../components/ControlPill";
 import { ProviderIcon } from "../../components/ProviderIcon";
 
-import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
+import {
+  convertPastedImagesToAttachments,
+  pickComposerAttachments,
+} from "../../lib/composerImages";
 import { modelOptionAccountBadge } from "../../lib/modelOptions";
 import { buildThreadRoutePath } from "../../lib/routes";
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
@@ -381,9 +384,10 @@ export function NewTaskDraftScreen(props: {
   }
 
   async function handlePickImages(): Promise<void> {
-    const result = await pickComposerImages({ existingCount: flow.attachments.length });
-    if (result.images.length > 0) {
-      flow.appendAttachments(result.images);
+    const result = await pickComposerAttachments({ existingCount: flow.attachments.length });
+    if (result.error) Alert.alert("Add attachment", result.error);
+    if (result.attachments.length > 0) {
+      flow.appendAttachments(result.attachments);
     }
   }
 
@@ -453,7 +457,13 @@ export function NewTaskDraftScreen(props: {
       if (createdThread) {
         flow.setPrompt("");
         flow.clearAttachments();
-        router.replace(buildThreadRoutePath(createdThread));
+        if (createdThread.delivery !== "sent") {
+          router.dismiss();
+          if (createdThread.delivery === "pending")
+            Alert.alert("Task queued", "Your task will appear in the project when it sends.");
+        } else {
+          router.replace(buildThreadRoutePath(createdThread));
+        }
       }
     } finally {
       flow.setSubmitting(false);

@@ -1,6 +1,7 @@
 import { isLiquidGlassSupported, LiquidGlassView } from "@callstack/liquid-glass";
 import {
   matchSideChatMentionItems,
+  parseSideChatCommand,
   SIDE_CHAT_SLASH_COMMAND,
   SIDE_CHAT_SLASH_COMMAND_DESCRIPTION,
 } from "@t3tools/client-runtime";
@@ -40,7 +41,7 @@ import {
 } from "../../components/ComposerToolbarTrigger";
 import { ControlPill, ControlPillMenu } from "../../components/ControlPill";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import {
   buildModelOptions,
   modelOptionAccountBadge,
@@ -76,7 +77,7 @@ export const COMPOSER_EXPANDED_CHROME = 174;
 
 export interface ThreadComposerProps {
   readonly draftMessage: string;
-  readonly draftAttachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly draftAttachments: ReadonlyArray<DraftComposerAttachment>;
   readonly placeholder: string;
   readonly bottomInset?: number;
   readonly connectionState: RemoteClientConnectionState;
@@ -172,7 +173,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
   const hasContent = props.draftMessage.trim().length > 0 || props.draftAttachments.length > 0;
   const isExpanded = isFocused;
-  const canSend = props.connectionState === "ready" && hasContent;
+  const offline = props.connectionState !== "ready";
+  const canSend = hasContent && (!offline || parseSideChatCommand(props.draftMessage) === null);
 
   const onPressImage = useCallback(
     (uri: string) => {
@@ -199,10 +201,15 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     onExpandedChange?.(false);
   }, [onExpandedChange]);
   const showStopAction =
-    props.selectedThread.session?.status === "running" ||
-    props.selectedThread.session?.status === "starting";
+    !offline &&
+    (props.selectedThread.session?.status === "running" ||
+      props.selectedThread.session?.status === "starting");
 
-  const sendLabel = props.activeThreadBusy || props.queueCount > 0 ? "Queue" : "Send";
+  const sendLabel = offline
+    ? "Queue for reconnect"
+    : props.activeThreadBusy || props.queueCount > 0
+      ? "Queue"
+      : "Send";
   const currentModelSelection = props.selectedThread.modelSelection;
   const currentRuntimeMode = props.selectedThread.runtimeMode;
   const currentInteractionMode = props.selectedThread.interactionMode ?? "default";
@@ -459,7 +466,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     onSteerMessage();
     inputRef.current?.blur();
   }, [onSteerMessage]);
-  const showSteerAction = props.activeThreadBusy && canSend;
+  const showSteerAction = !offline && props.activeThreadBusy && canSend;
   const handleCommandSelect = useCallback(
     (item: ComposerCommandItem) => {
       if (!composerTrigger) return;
@@ -759,7 +766,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               onChangeText={props.onChangeDraftMessage}
               onSelectionChange={handleSelectionChange}
               onPasteImages={(uris) => void props.onNativePasteImages(uris)}
-              placeholder={props.placeholder}
+              placeholder={offline ? "Offline. Queue a message for reconnect" : props.placeholder}
               onFocus={handleFocus}
               onBlur={handleBlur}
               scrollEnabled={isExpanded}
@@ -786,20 +793,31 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           </View>
           {!isExpanded && props.draftAttachments.length > 0 ? (
             <View style={{ flexDirection: "row", gap: 4, paddingLeft: 4 }}>
-              {props.draftAttachments.slice(0, 3).map((image) => (
-                <Pressable key={image.id} onPress={() => onPressImage(image.previewUri)}>
-                  <Image
-                    source={{ uri: image.previewUri }}
-                    className="bg-subtle"
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 8,
-                    }}
-                    resizeMode="cover"
-                  />
-                </Pressable>
-              ))}
+              {props.draftAttachments.slice(0, 3).map((image) =>
+                image.type === "file" ? (
+                  <Text
+                    key={image.id}
+                    numberOfLines={1}
+                    className="text-xs text-foreground-muted"
+                    style={{ maxWidth: 55 }}
+                  >
+                    {image.name}
+                  </Text>
+                ) : (
+                  <Pressable key={image.id} onPress={() => onPressImage(image.previewUri)}>
+                    <Image
+                      source={{ uri: image.previewUri }}
+                      className="bg-subtle"
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 8,
+                      }}
+                      resizeMode="cover"
+                    />
+                  </Pressable>
+                ),
+              )}
               {props.draftAttachments.length > 3 ? (
                 <View
                   className="bg-subtle-strong"
@@ -916,8 +934,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               paddingTop: 8,
             }}
           >
-            {props.queueCount} queued message{props.queueCount === 1 ? "" : "s"} will send
-            automatically.
+            {props.queueCount} queued message{props.queueCount === 1 ? "" : "s"} will send{" "}
+            {offline ? "when reconnected." : "automatically."}
           </Text>
         ) : null}
       </View>
