@@ -100,9 +100,11 @@ export interface WorkLogEntry {
   sourceActivityKind?: OrchestrationThreadActivity["kind"];
 }
 
+const collapseKey = Symbol("workLogCollapseKey");
+
 interface DerivedWorkLogEntry extends WorkLogEntry {
-  activityKind: OrchestrationThreadActivity["kind"];
-  collapseKey?: string;
+  sourceActivityKind: OrchestrationThreadActivity["kind"];
+  [collapseKey]?: string;
   toolCallId?: string;
 }
 
@@ -429,7 +431,7 @@ export function derivePendingApprovals(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingApproval[] {
   const openByRequestId = new Map<ApprovalRequestId, PendingApproval>();
-  const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  const ordered = orderActivities(activities);
 
   for (const activity of ordered) {
     const payload =
@@ -534,7 +536,7 @@ export function derivePendingUserInputs(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingUserInput[] {
   const openByRequestId = new Map<ApprovalRequestId, PendingUserInput>();
-  const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  const ordered = orderActivities(activities);
 
   for (const activity of ordered) {
     const payload =
@@ -584,7 +586,7 @@ export function deriveActivePlanState(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
 ): ActivePlanState | null {
-  const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  const ordered = orderActivities(activities);
   const allPlanActivities = ordered.filter((activity) => activity.kind === "turn.plan.updated");
   // Prefer plan from the current turn; fall back to the most recent plan from any turn
   // so that TodoWrite tasks persist across follow-up messages.
@@ -735,7 +737,7 @@ export function takeHtmlRendersToOpenInPanel(
 export function deriveHandoffs(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): HandoffState[] {
-  const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  const ordered = orderActivities(activities);
   const byDirection = new Map<string, HandoffState>();
   for (const activity of ordered) {
     if (activity.kind !== "thread.handoff") {
@@ -839,11 +841,37 @@ export function hasActionableProposedPlan(
   return proposedPlan !== null && proposedPlan.implementedAt === null;
 }
 
-export function deriveWorkLogEntries(
-  activities: ReadonlyArray<OrchestrationThreadActivity>,
+interface WorkLogCacheEntry {
+  readonly activity: OrchestrationThreadActivity;
+  readonly entry: DerivedWorkLogEntry;
+  readonly mergedWith?: DerivedWorkLogEntry;
+  readonly merged?: DerivedWorkLogEntry;
+}
+
+// Keep only this panel's last snapshot. The store preserves unchanged activities
+// by reference and replaces updates even when they keep the same event ID.
+export function createWorkLogSelector() {
+  let previous: WorkLogCacheEntry[] = [];
+  return (activities: readonly OrchestrationThreadActivity[]) => {
+    const next: WorkLogCacheEntry[] = [];
+    const rows = projectWorkLog(activities, previous, next);
+    previous = next;
+    return rows;
+  };
+}
+
+export function deriveWorkLogEntries(activities: readonly OrchestrationThreadActivity[]) {
+  return projectWorkLog(activities);
+}
+
+function projectWorkLog(
+  activities: readonly OrchestrationThreadActivity[],
+  previous: readonly WorkLogCacheEntry[] = [],
+  next?: WorkLogCacheEntry[],
 ): WorkLogEntry[] {
-  const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  const ordered = orderActivities(activities);
   const entries: DerivedWorkLogEntry[] = [];
+  let cursor = 0;
   const subagentTaskIds = new Set<string>();
   for (const activity of ordered) {
     if (activity.kind !== "task.started") continue;
@@ -866,19 +894,46 @@ export function deriveWorkLogEntries(
     if (activity.kind === SECRET_REQUEST_REQUESTED_ACTIVITY_KIND) continue;
     if (activity.summary === "Checkpoint captured") continue;
     if (isPlanBoundaryToolActivity(activity)) continue;
-    const entry = toDerivedWorkLogEntry(activity);
+    // The history cap can shift the start of the list. Re-align once at
+    // the first visible activity, falling back to fresh rows on a mismatch.
+    if (cursor === 0 && previous.length && previous[0]?.activity !== activity) {
+      cursor = Math.max(
+        0,
+        previous.findIndex((item) => item.activity === activity),
+      );
+    }
+    const candidate = previous[cursor++];
+    const cached = candidate?.activity === activity ? candidate : undefined;
+    const entry = cached?.entry ?? toDerivedWorkLogEntry(activity);
+    const prior = entries.at(-1);
+    if (prior && shouldCollapseToolLifecycleEntries(prior, entry)) {
+      if (cached?.mergedWith === prior && cached.merged) {
+        entries[entries.length - 1] = cached.merged;
+        next?.push(cached);
+      } else {
+        const merged = mergeDerivedWorkLogEntries(prior, entry);
+        entries[entries.length - 1] = merged;
+        // Avoid retaining growing intermediate copies in long update chains.
+        next?.push(
+          activity.kind === "tool.completed"
+            ? { activity, entry, mergedWith: prior, merged }
+            : { activity, entry },
+        );
+      }
+      continue;
+    }
+    next?.push(cached && !cached.merged ? cached : { activity, entry });
     if (activity.kind === "task.completed") {
       const taskId = (activity.payload as { taskId?: unknown } | null)?.taskId;
       if (typeof taskId === "string" && subagentTaskIds.has(taskId)) {
-        entry.subagentTaskId = taskId;
+        // This depends on which start events are loaded, not just this completion.
+        entries.push({ ...entry, subagentTaskId: taskId });
+        continue;
       }
     }
     entries.push(entry);
   }
-  return collapseDerivedWorkLogEntries(entries).map((entry) => {
-    const { activityKind, collapseKey: _collapseKey, ...rest } = entry;
-    return Object.assign(rest, { sourceActivityKind: activityKind });
-  });
+  return entries;
 }
 
 function isPlanBoundaryToolActivity(activity: OrchestrationThreadActivity): boolean {
@@ -953,7 +1008,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
         : activity.tone === "approval"
           ? "info"
           : activity.tone,
-    activityKind: activity.kind,
+    sourceActivityKind: activity.kind,
   };
   const itemType = extractWorkLogItemType(payload);
   const requestKind = extractWorkLogRequestKind(payload);
@@ -999,42 +1054,20 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (toolLifecycleStatus) {
     entry.toolLifecycleStatus = toolLifecycleStatus;
   }
-  const collapseKey = deriveToolLifecycleCollapseKey(entry);
-  if (collapseKey) {
-    entry.collapseKey = collapseKey;
-  }
+  const key = deriveToolLifecycleCollapseKey(entry);
+  if (key) entry[collapseKey] = key;
   return entry;
-}
-
-function collapseDerivedWorkLogEntries(
-  entries: ReadonlyArray<DerivedWorkLogEntry>,
-): DerivedWorkLogEntry[] {
-  const collapsed: DerivedWorkLogEntry[] = [];
-  for (const entry of entries) {
-    const previous = collapsed.at(-1);
-    if (previous && shouldCollapseToolLifecycleEntries(previous, entry)) {
-      collapsed[collapsed.length - 1] = mergeDerivedWorkLogEntries(previous, entry);
-      continue;
-    }
-    collapsed.push(entry);
-  }
-  return collapsed;
 }
 
 function shouldCollapseToolLifecycleEntries(
   previous: DerivedWorkLogEntry,
   next: DerivedWorkLogEntry,
 ): boolean {
-  if (previous.activityKind !== "tool.updated" && previous.activityKind !== "tool.completed") {
+  if (previous.sourceActivityKind !== "tool.updated") return false;
+  if (next.sourceActivityKind !== "tool.updated" && next.sourceActivityKind !== "tool.completed") {
     return false;
   }
-  if (next.activityKind !== "tool.updated" && next.activityKind !== "tool.completed") {
-    return false;
-  }
-  if (previous.activityKind === "tool.completed") {
-    return false;
-  }
-  if (previous.collapseKey !== undefined && previous.collapseKey === next.collapseKey) {
+  if (previous[collapseKey] !== undefined && previous[collapseKey] === next[collapseKey]) {
     return true;
   }
   return (
@@ -1057,7 +1090,7 @@ function mergeDerivedWorkLogEntries(
   const toolTitle = next.toolTitle ?? previous.toolTitle;
   const itemType = next.itemType ?? previous.itemType;
   const requestKind = next.requestKind ?? previous.requestKind;
-  const collapseKey = next.collapseKey ?? previous.collapseKey;
+  const key = next[collapseKey] ?? previous[collapseKey];
   const toolCallId = next.toolCallId ?? previous.toolCallId;
   const toolLifecycleStatus = next.toolLifecycleStatus ?? previous.toolLifecycleStatus;
   const toolData = next.toolData ?? previous.toolData;
@@ -1072,7 +1105,7 @@ function mergeDerivedWorkLogEntries(
     ...(toolTitle ? { toolTitle } : {}),
     ...(itemType ? { itemType } : {}),
     ...(requestKind ? { requestKind } : {}),
-    ...(collapseKey ? { collapseKey } : {}),
+    ...(key ? { [collapseKey]: key } : {}),
     ...(toolCallId ? { toolCallId } : {}),
     ...(toolLifecycleStatus !== undefined ? { toolLifecycleStatus } : {}),
     ...(toolData !== undefined ? { toolData } : {}),
@@ -1092,7 +1125,10 @@ function mergeChangedFiles(
 }
 
 function deriveToolLifecycleCollapseKey(entry: DerivedWorkLogEntry): string | undefined {
-  if (entry.activityKind !== "tool.updated" && entry.activityKind !== "tool.completed") {
+  if (
+    entry.sourceActivityKind !== "tool.updated" &&
+    entry.sourceActivityKind !== "tool.completed"
+  ) {
     return undefined;
   }
   if (entry.toolCallId) {
@@ -1541,6 +1577,17 @@ function extractChangedFiles(payload: Record<string, unknown> | null): string[] 
   return changedFiles;
 }
 
+// The streaming store normally keeps activities in order. Older snapshots
+// and deferred turn loads can arrive out of order, so check before sorting.
+function orderActivities(activities: readonly OrchestrationThreadActivity[]) {
+  for (let i = 1; i < activities.length; i++) {
+    if (compareActivitiesByOrder(activities[i - 1]!, activities[i]!) > 0) {
+      return activities.toSorted(compareActivitiesByOrder);
+    }
+  }
+  return activities;
+}
+
 function compareActivitiesByOrder(
   left: OrchestrationThreadActivity,
   right: OrchestrationThreadActivity,
@@ -1582,10 +1629,38 @@ function compareActivityLifecycleRank(kind: string): number {
   return 1;
 }
 
+// A text chunk replaces the streaming message but leaves the work list
+// unchanged. Reuse its timeline wrappers until the next activity snapshot.
+type TimelineWorkRow = Extract<TimelineEntry, { kind: "work" }>;
+const timelineWorkRows = new WeakMap<readonly WorkLogEntry[], TimelineWorkRow[]>();
+
+function wrapWorkEntries(workEntries: readonly WorkLogEntry[]) {
+  const cached = timelineWorkRows.get(workEntries);
+  if (
+    cached &&
+    cached.length === workEntries.length &&
+    cached.every(
+      (row, index) =>
+        row.entry === workEntries[index] &&
+        row.id === row.entry.id &&
+        row.createdAt === row.entry.createdAt,
+    )
+  )
+    return cached;
+  const rows: TimelineWorkRow[] = workEntries.map((entry) => ({
+    id: entry.id,
+    kind: "work",
+    createdAt: entry.createdAt,
+    entry,
+  }));
+  timelineWorkRows.set(workEntries, rows);
+  return rows;
+}
+
 export function deriveTimelineEntries(
   messages: ChatMessage[],
   proposedPlans: ProposedPlan[],
-  workEntries: WorkLogEntry[],
+  workEntries: readonly WorkLogEntry[],
   handoffs: HandoffState[] = [],
   htmlRenders: HtmlRenderState[] = [],
 ): TimelineEntry[] {
@@ -1601,12 +1676,7 @@ export function deriveTimelineEntries(
     createdAt: proposedPlan.createdAt,
     proposedPlan,
   }));
-  const workRows: TimelineEntry[] = workEntries.map((entry) => ({
-    id: entry.id,
-    kind: "work",
-    createdAt: entry.createdAt,
-    entry,
-  }));
+  const workRows = wrapWorkEntries(workEntries);
   const handoffRows: TimelineEntry[] = handoffs.map((handoff) => ({
     id: handoff.id,
     kind: "handoff",
@@ -1619,13 +1689,9 @@ export function deriveTimelineEntries(
     createdAt: htmlRender.createdAt,
     htmlRender,
   }));
-  return [
-    ...messageRows,
-    ...proposedPlanRows,
-    ...workRows,
-    ...handoffRows,
-    ...htmlRenderRows,
-  ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return messageRows
+    .concat(proposedPlanRows, workRows, handoffRows, htmlRenderRows)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function inferCheckpointTurnCountByTurnId(

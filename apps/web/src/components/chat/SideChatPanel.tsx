@@ -32,7 +32,7 @@ import {
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveTimelineEntries,
-  deriveWorkLogEntries,
+  createWorkLogSelector,
   isLatestTurnSettled,
 } from "~/session-logic";
 import { useStore } from "~/store";
@@ -94,9 +94,10 @@ export function SideChatPanel(props: SideChatPanelProps) {
   // The first message is in flight until the side chat shows up from the server.
   const [startedAt, setStartedAt] = useState<string | null>(null);
 
+  const deriveWorkLogEntries = useMemo(createWorkLogSelector, []);
   const workLogEntries = useMemo(
     () => deriveWorkLogEntries(sideChat?.activities ?? []),
-    [sideChat?.activities],
+    [deriveWorkLogEntries, sideChat?.activities],
   );
   const timelineEntries = useMemo(
     () =>

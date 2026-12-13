@@ -66,7 +66,7 @@ import {
   type FollowupState,
   findSidebarProposedPlan,
   findLatestProposedPlan,
-  deriveWorkLogEntries,
+  createWorkLogSelector,
   hasActionableProposedPlan,
   isLatestTurnSettled,
 } from "../session-logic";
@@ -1985,7 +1985,11 @@ function ChatViewContent(props: ChatViewProps) {
     [activeThreadRef],
   );
   const threadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
-  const workLogEntries = useMemo(() => deriveWorkLogEntries(threadActivities), [threadActivities]);
+  const deriveWorkLogEntries = useMemo(createWorkLogSelector, []);
+  const workLogEntries = useMemo(
+    () => deriveWorkLogEntries(threadActivities),
+    [deriveWorkLogEntries, threadActivities],
+  );
   const backgroundSessionStatus = activeThread?.session?.orchestrationStatus ?? null;
   const latestUserMessageAt =
     activeThread?.messages.findLast(

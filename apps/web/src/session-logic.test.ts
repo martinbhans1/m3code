@@ -21,6 +21,7 @@ import {
   derivePendingUserInputs,
   deriveTimelineEntries,
   deriveWorkLogEntries,
+  createWorkLogSelector,
   findLatestProposedPlan,
   findSidebarProposedPlan,
   hasActionableProposedPlan,
@@ -731,6 +732,102 @@ describe("workEntryIndicatesToolFailure", () => {
         detail: "File not found in conversation",
       }),
     ).toBe(false);
+  });
+});
+
+describe("createWorkLogSelector", () => {
+  it("reuses a completed row and a merged command across appends and out-of-order loads", () => {
+    const select = createWorkLogSelector();
+    const first = makeActivity({ kind: "tool.completed", sequence: 1 });
+    const update = makeActivity({
+      kind: "tool.updated",
+      sequence: 2,
+      payload: { data: { toolCallId: "run", item: { command: ["git", "status"] } } },
+    });
+    const done = makeActivity({
+      kind: "tool.completed",
+      sequence: 3,
+      payload: { data: { toolCallId: "run" } },
+    });
+    const later = makeActivity({ kind: "tool.completed", sequence: 4 });
+    const initial = select([first, update, done]);
+    const reversed = Object.freeze([later, done, update, first]);
+    const result = select(reversed);
+    expect(result).toHaveLength(3);
+    expect(result[0]).toBe(initial[0]);
+    expect(result[1]).toBe(initial[1]);
+    expect(result[1]?.command).toBe("git status");
+    expect(result[1]?.sourceActivityKind).toBe("tool.completed");
+    expect(result[2]?.id).toBe(later.id);
+    expect(select([update, done, later])[0]).toBe(initial[1]);
+    expect(select([done, later])[0]?.command).toBeUndefined();
+    expect(initial[1]?.command).toBe("git status");
+  });
+
+  it("invalidates a merged command when the server replaces its update under the same ID", () => {
+    const select = createWorkLogSelector();
+    const update = makeActivity({
+      kind: "tool.updated",
+      sequence: 1,
+      payload: { data: { toolCallId: "call", command: "git status" } },
+    });
+    const done = makeActivity({
+      kind: "tool.completed",
+      sequence: 2,
+      payload: { data: { toolCallId: "call" } },
+    });
+    const initial = select([update, done]);
+    const replacement = {
+      ...update,
+      payload: { data: { toolCallId: "call", command: "git diff" } },
+    };
+    const result = select([replacement, done]);
+    expect(result).toHaveLength(1);
+    expect(result[0]?.command).toBe("git diff");
+    expect(initial[0]?.command).toBe("git status");
+    expect(select([replacement, { ...done, summary: "Changed" }])[0]?.label).toBe("Changed");
+  });
+
+  it("reuses timeline wrappers while text streams and invalidates replaced entries", () => {
+    const select = createWorkLogSelector();
+    const row = makeActivity({ kind: "tool.completed" });
+    const work = select([row]);
+    const initial = deriveTimelineEntries([], [], work);
+    const streamed = deriveTimelineEntries(
+      [
+        {
+          id: MessageId.make("reply"),
+          role: "assistant",
+          streaming: true,
+          text: "Thinking",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [],
+      work,
+    );
+    expect(streamed[0]).toBe(initial[0]);
+    expect(streamed[1]?.kind).toBe("message");
+    work[0] = { ...work[0]!, label: "Updated" };
+    const replaced = deriveTimelineEntries([], [], work);
+    expect(replaced[0]).not.toBe(initial[0]);
+    expect(replaced[0]).toMatchObject({ entry: { label: "Updated" } });
+  });
+
+  it("recomputes subagent links when the matching start is loaded and later dropped", () => {
+    const select = createWorkLogSelector();
+    const start = makeActivity({
+      kind: "task.started",
+      sequence: 1,
+      payload: { taskId: "a", taskType: "local_agent" },
+    });
+    const done = makeActivity({ kind: "task.completed", sequence: 2, payload: { taskId: "a" } });
+    const initial = select([done]);
+    const linked = select([start, done]);
+    expect(linked[0]?.subagentTaskId).toBe("a");
+    expect(initial[0]?.subagentTaskId).toBeUndefined();
+    expect(select([done])[0]?.subagentTaskId).toBeUndefined();
+    expect(linked[0]?.subagentTaskId).toBe("a");
   });
 });
 
