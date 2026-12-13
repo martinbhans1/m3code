@@ -1855,6 +1855,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         })
       : undefined);
 
+  if (nativeEventLogger && !options?.nativeEventLogger) {
+    yield* Effect.addFinalizer(() => nativeEventLogger.close());
+  }
+
   const createQuery =
     options?.createQuery ??
     ((input: {

@@ -87,6 +87,18 @@ export interface PreviewTabState {
   updatedAt: string;
 }
 
+function sameNavigation(left: PreviewNavStatus, right: PreviewNavStatus): boolean {
+  if (left.kind === "Idle" || right.kind === "Idle") return left.kind === right.kind;
+  if (left.kind !== right.kind || left.url !== right.url || left.title !== right.title)
+    return false;
+  return (
+    left.kind !== "LoadFailed" ||
+    (right.kind === "LoadFailed" &&
+      left.code === right.code &&
+      left.description === right.description)
+  );
+}
+
 /** Discrete zoom levels mirroring Chrome's preset list. */
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
@@ -417,6 +429,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       const current = tabs.get(tabId);
       if (!current) return [Option.none<PreviewTabState>(), tabs] as const;
       const state: PreviewTabState = { ...current, ...patch, updatedAt };
+      // Electron often emits several notifications for the same navigation.
+      // Preserve the last real change timestamp and skip the map copy and IPC.
+      if (
+        current.webContentsId === state.webContentsId &&
+        current.canGoBack === state.canGoBack &&
+        current.canGoForward === state.canGoForward &&
+        current.zoomFactor === state.zoomFactor &&
+        current.controller === state.controller &&
+        sameNavigation(current.navStatus, state.navStatus)
+      )
+        return [Option.none<PreviewTabState>(), tabs] as const;
       return [
         Option.some(state),
         replaceMap(tabs, (copy) => {

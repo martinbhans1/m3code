@@ -20,7 +20,7 @@
  *     `Layer.succeed(ProviderEventLoggers, { native, canonical })` instead of
  *     juggling per-Layer option threading.
  *
- * Both fields are optional. `makeEventNdjsonLogger` returns `undefined` when
+ * Both fields are optional. `makeEventLogStore` returns `undefined` when
  * the target directory cannot be created; we forward that as `undefined`
  * rather than failing the boot Layer, matching the previous best-effort
  * behavior of `server.ts`.
@@ -32,7 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ServerConfig } from "../../config.ts";
-import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
+import { type EventNdjsonLogger, makeEventLogStore } from "./EventNdjsonLogger.ts";
 
 export interface ProviderEventLoggersShape {
   readonly native: EventNdjsonLogger | undefined;
@@ -71,15 +71,12 @@ export const ProviderEventLoggersLive = Layer.effect(
   ProviderEventLoggers,
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig;
-    const native = yield* makeEventNdjsonLogger(providerEventLogPath, {
-      stream: "native",
-    });
-    const canonical = yield* makeEventNdjsonLogger(providerEventLogPath, {
-      stream: "canonical",
-    });
+    const store = yield* makeEventLogStore(providerEventLogPath);
+    if (!store) return NoOpProviderEventLoggers;
+    yield* Effect.addFinalizer(() => store.close());
     return {
-      native,
-      canonical,
+      native: store.logger("native"),
+      canonical: store.logger("canonical"),
     } satisfies ProviderEventLoggersShape;
   }),
 );

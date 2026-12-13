@@ -1,22 +1,10 @@
 import type { ProviderDriverKind, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as EffectAcpProtocol from "effect-acp/protocol";
 
 import type { EventNdjsonLogger } from "../Layers/EventNdjsonLogger.ts";
 import type { AcpSessionRequestLogEvent, AcpSessionRuntimeOptions } from "./AcpSessionRuntime.ts";
-
-function formatRequestLogPayload(event: AcpSessionRequestLogEvent) {
-  return {
-    method: event.method,
-    status: event.status,
-    request: event.payload,
-    ...(event.result !== undefined ? { result: event.result } : {}),
-    ...(event.cause !== undefined ? { cause: Cause.pretty(event.cause) } : {}),
-  };
-}
 
 export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory")(function* () {
   const crypto = yield* Crypto.Crypto;
@@ -25,10 +13,10 @@ export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory"
     readonly provider: ProviderDriverKind;
     readonly threadId: ThreadId;
   }): Pick<AcpSessionRuntimeOptions, "requestLogger" | "protocolLogging"> => {
-    const writeNativeAcpLog = (logInput: {
-      readonly kind: "request" | "protocol";
-      readonly payload: unknown;
-    }) =>
+    // Native notifications already describe the conversation. Capturing raw
+    // and decoded ACP frames again duplicates every chunk and risks recording
+    // credentials from initialization payloads. Keep request lifecycle metadata.
+    const requestLogger = (event: AcpSessionRequestLogEvent) =>
       Effect.gen(function* () {
         if (!input.nativeEventLogger) return;
         const observedAt = DateTime.formatIso(yield* DateTime.now);
@@ -37,11 +25,11 @@ export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory"
             observedAt,
             event: {
               id: yield* crypto.randomUUIDv4,
-              kind: logInput.kind,
+              kind: "request",
               provider: input.provider,
               createdAt: observedAt,
               threadId: input.threadId,
-              payload: logInput.payload,
+              payload: { method: event.method, status: event.status },
             },
           },
           input.threadId,
@@ -56,25 +44,6 @@ export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory"
         ),
       );
 
-    return {
-      requestLogger: (event: AcpSessionRequestLogEvent) =>
-        writeNativeAcpLog({
-          kind: "request",
-          payload: formatRequestLogPayload(event),
-        }),
-      ...(input.nativeEventLogger
-        ? {
-            protocolLogging: {
-              logIncoming: true,
-              logOutgoing: true,
-              logger: (event: EffectAcpProtocol.AcpProtocolLogEvent) =>
-                writeNativeAcpLog({
-                  kind: "protocol",
-                  payload: event,
-                }),
-            } satisfies NonNullable<AcpSessionRuntimeOptions["protocolLogging"]>,
-          }
-        : {}),
-    };
+    return input.nativeEventLogger ? { requestLogger } : {};
   };
 });

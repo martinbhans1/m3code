@@ -3,11 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { ThreadId } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ThreadId, ProviderDriverKind } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 
-import { makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
+import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
+import { makeEventLogStore, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 function parseLogLine(line: string) {
   const match = /^\[([^\]]+)\] ([A-Z]+): (.+)$/.exec(line);
@@ -29,6 +32,106 @@ function parseLogLine(line: string) {
 }
 
 describe("EventNdjsonLogger", () => {
+  it.effect("filters streaming diagnostics across adapters without dropping lifecycle events", () =>
+    Effect.gen(function* () {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-log-"));
+      const file = path.join(dir, "thread.log");
+      const id = ThreadId.make("thread");
+      const store = yield* makeEventLogStore(file);
+      assert.isDefined(store);
+      if (!store) return;
+      try {
+        const native = store.logger("native");
+        const canonical = store.logger("canonical");
+        for (const event of [
+          { method: "item/agentMessage/delta" },
+          { event: { method: "claude/stream_event/content_block_delta/text_delta" } },
+          { event: { type: "message.part.delta" } },
+          {
+            event: {
+              type: "message.part.updated",
+              payload: { properties: { part: { type: "reasoning" } } },
+            },
+          },
+          {
+            event: {
+              method: "session/update",
+              payload: { update: { sessionUpdate: "agent_thought_chunk" } },
+            },
+          },
+        ])
+          yield* native.write(event, id);
+        yield* canonical.write({ type: "content.delta" }, id);
+        yield* canonical.write({ type: "tool.progress" }, id);
+        yield* TestClock.adjust(500);
+        assert.isFalse(fs.existsSync(file));
+
+        yield* native.write({ event: { method: "turn/completed" } }, id);
+        yield* canonical.write({ type: "turn.completed" }, id);
+        yield* TestClock.adjust(200);
+        const first = fs.readFileSync(file, "utf8").trim().split("\n").map(parseLogLine);
+        assert.deepEqual(
+          first.map((entry) => entry.stream),
+          ["NTIVE", "CANON"],
+        );
+        yield* TestClock.adjust(2000);
+        yield* native.write(
+          {
+            event: {
+              method: "session/update",
+              payload: { update: { sessionUpdate: "tool_call" } },
+            },
+          },
+          id,
+        );
+        yield* TestClock.adjust(200);
+        assert.include(fs.readFileSync(file, "utf8"), "tool_call");
+        yield* canonical.write({ type: "error" }, id);
+        yield* store.close();
+        yield* canonical.write({ type: "after_shutdown" }, id);
+        yield* TestClock.adjust(500);
+        const output = fs.readFileSync(file, "utf8");
+        assert.include(output, "error");
+        assert.notInclude(output, "after_shutdown");
+        assert.equal(output.trim().split("\n").length, 4);
+      } finally {
+        yield* store.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("keeps ACP request statuses without copying protocol frames or credentials", () =>
+    Effect.gen(function* () {
+      const create = yield* makeAcpNativeLoggerFactory();
+      const events: unknown[] = [];
+      const logger = create({
+        provider: ProviderDriverKind.make("antigravity"),
+        threadId: ThreadId.make("thread"),
+        nativeEventLogger: {
+          filePath: "memory",
+          write: (event) =>
+            Effect.sync(() => {
+              events.push(event);
+            }),
+          close: () => Effect.void,
+        },
+      });
+      assert.isUndefined(logger.protocolLogging);
+      assert.isDefined(logger.requestLogger);
+      if (!logger.requestLogger) return;
+      yield* logger.requestLogger({
+        method: "session/new",
+        payload: { token: "never-log" },
+        status: "succeeded",
+        result: { sessionId: "secret" },
+      });
+      assert.equal(events.length, 1);
+      const entry = events[0] as { event: { payload: unknown } };
+      assert.deepEqual(entry.event.payload, { method: "session/new", status: "succeeded" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("writes effect-style lines to thread-scoped files", () =>
     Effect.gen(function* () {
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-provider-log-"));

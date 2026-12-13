@@ -189,6 +189,55 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.live("counts state notifications from repeated native webview events", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        let title = "Example";
+        let canGoBack = false;
+        fromId.mockReturnValue({
+          id: 42,
+          isDestroyed: () => false,
+          getType: () => "webview",
+          getURL: () => "https://example.com",
+          getTitle: () => title,
+          isLoading: () => false,
+          on: (event: string, listener: (...args: unknown[]) => void) =>
+            listeners.set(event, listener),
+          off: vi.fn(),
+          ipc: { on: vi.fn(), off: vi.fn() },
+          send: webviewSend,
+          navigationHistory: { canGoBack: () => canGoBack, canGoForward: () => false },
+          setWindowOpenHandler: vi.fn(),
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            sendCommand: vi.fn(async () => undefined),
+            on: vi.fn(),
+            off: vi.fn(),
+          },
+        } as never);
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        const updates: PreviewManager.PreviewTabState[] = [];
+        yield* manager.subscribeStateChanges((_id, state) => updates.push(state));
+        for (let i = 0; i < 100; i++) {
+          if (i === 10) title = "New title";
+          if (i === 20) canGoBack = true;
+          listeners.get("page-title-updated")?.();
+          yield* Effect.yieldNow;
+        }
+        if (process.env.M3_BENCH_PROVIDER === "1")
+          yield* Effect.logInfo("100 native events, " + updates.length + " notifications");
+        expect(updates).toHaveLength(2);
+        expect(updates.at(-1)).toMatchObject({
+          navStatus: { title: "New title" },
+          canGoBack: true,
+        });
+      }),
+    ),
+  );
+
   effectIt.effect("keeps element picking active during subframe navigation", () =>
     withManager((manager) =>
       Effect.gen(function* () {
