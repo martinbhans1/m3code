@@ -1657,6 +1657,19 @@ function wrapWorkEntries(workEntries: readonly WorkLogEntry[]) {
   return rows;
 }
 
+// Codex emits this browser UI signal as a standalone assistant message.
+const browserCompletionPrefix = '::browser-complete{title="';
+function isBrowserCompletion(message: ChatMessage): boolean {
+  if (message.role !== "assistant" || message.attachments?.length) return false;
+  const text = message.text.trimStart();
+  if (!text.startsWith("::")) return false;
+  if (message.streaming && browserCompletionPrefix.startsWith(text)) return true;
+  return (
+    text.startsWith(browserCompletionPrefix) &&
+    (message.streaming || /^::browser-complete\{title="(?:[^"\\\r\n]|\\.)*"\}\s*$/.test(text))
+  );
+}
+
 export function deriveTimelineEntries(
   messages: ChatMessage[],
   proposedPlans: ProposedPlan[],
@@ -1664,12 +1677,16 @@ export function deriveTimelineEntries(
   handoffs: HandoffState[] = [],
   htmlRenders: HtmlRenderState[] = [],
 ): TimelineEntry[] {
-  const messageRows: TimelineEntry[] = messages.map((message) => ({
-    id: message.id,
-    kind: "message",
-    createdAt: message.createdAt,
-    message,
-  }));
+  const messageRows: TimelineEntry[] = [];
+  for (const message of messages) {
+    if (isBrowserCompletion(message)) continue;
+    messageRows.push({
+      id: message.id,
+      kind: "message",
+      createdAt: message.createdAt,
+      message,
+    });
+  }
   const proposedPlanRows: TimelineEntry[] = proposedPlans.map((proposedPlan) => ({
     id: proposedPlan.id,
     kind: "proposed-plan",

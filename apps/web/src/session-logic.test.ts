@@ -1667,6 +1667,37 @@ describe("deriveWorkLogEntries", () => {
 });
 
 describe("deriveTimelineEntries", () => {
+  it("hides standalone browser signals during streaming and replay but keeps examples", () => {
+    const signal = '::browser-complete{title="Confirmed saved Teams setting"}';
+    const assistant = {
+      id: MessageId.make("signal"),
+      role: "assistant" as const,
+      text: signal,
+      createdAt: "2026-02-23T00:00:01.000Z",
+      streaming: false,
+    };
+    for (let end = 2; end <= signal.length; end++) {
+      expect(
+        deriveTimelineEntries(
+          [{ ...assistant, text: signal.slice(0, end), streaming: true }],
+          [],
+          [],
+        ),
+      ).toEqual([]);
+    }
+    const entries = deriveTimelineEntries(
+      [
+        assistant,
+        { ...assistant, id: MessageId.make("user"), role: "user" },
+        { ...assistant, id: MessageId.make("example"), text: "Example\n" + signal },
+        { ...assistant, id: MessageId.make("reply"), text: signal + "\nSaved." },
+      ],
+      [],
+      [],
+    );
+    expect(entries.map((entry) => entry.id)).toEqual(["user", "example", "reply"]);
+  });
+
   it("includes proposed plans alongside messages and work entries in chronological order", () => {
     const entries = deriveTimelineEntries(
       [
