@@ -404,10 +404,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const detectRepository: VcsDriver.VcsDriverShape["detectRepository"] = Effect.fn(
     "detectRepository",
   )(function* (cwd) {
-    if (!(yield* isInsideWorkTree(cwd))) {
+    const result = yield* gitCommand(
+      vcsProcess,
+      "GitVcsDriver.detectRepository",
+      cwd,
+      ["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-common-dir"],
+      { allowNonZeroExit: true, timeoutMs: 5_000 },
+    );
+    if (result.exitCode !== 0) return null;
+    const lines = result.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+    const [inside, rootPath, metadataPath] = lines;
+    if (inside !== "true") {
       return null;
     }
-
+    if (lines.length === 3 && rootPath && metadataPath && !result.stdoutTruncated) {
+      return {
+        kind: "git" as const,
+        rootPath,
+        metadataPath,
+        freshness: yield* nowFreshness(),
+      };
+    }
+    // A newline in either path makes the combined output ambiguous.
     const root = yield* gitCommand(vcsProcess, "GitVcsDriver.detectRepository.root", cwd, [
       "rev-parse",
       "--show-toplevel",

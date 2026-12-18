@@ -103,6 +103,32 @@ it.layer(TestLayer)("GitVcsDriver core integration", (it) => {
   });
 
   describe("repository status", () => {
+    it.effect(
+      "counts only the changed index and working tree sides and retains untracked paths",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["checkout", "--detach"]);
+          const detached = yield* driver.statusDetailsRemote(cwd);
+          assert.isNull(detached.branch);
+          assert.isNull(detached.upstreamRef);
+          assert.isFalse((yield* driver.statusDetailsLocal(cwd)).hasWorkingTreeChanges);
+          yield* writeTextFile(cwd, "new.txt", "untracked\n");
+          const untracked = yield* driver.statusDetailsLocal(cwd);
+          assert.deepStrictEqual(untracked.workingTree.files, [
+            { path: "new.txt", insertions: 0, deletions: 0 },
+          ]);
+          yield* writeTextFile(cwd, "README.md", "# test\nsecond\n");
+          assert.equal((yield* driver.statusDetailsLocal(cwd)).workingTree.insertions, 1);
+          yield* git(cwd, ["add", "README.md"]);
+          assert.equal((yield* driver.statusDetailsLocal(cwd)).workingTree.insertions, 1);
+          yield* writeTextFile(cwd, "README.md", "# test\nsecond\nthird\n");
+          assert.equal((yield* driver.statusDetailsLocal(cwd)).workingTree.insertions, 2);
+        }),
+    );
+
     it.effect("reports non-repository directories without failing", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

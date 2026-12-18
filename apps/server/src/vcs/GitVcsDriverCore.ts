@@ -1165,30 +1165,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (cwd: string) {
+    // Read both names after any fetch. Only the upstream ref is needed to
+    // calculate divergence, so there is no second remote-name lookup.
     const branchResult = yield* executeGit(
       "GitVcsDriver.statusDetailsRemote.branch",
       cwd,
-      ["rev-parse", "--abbrev-ref", "HEAD"],
+      ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "HEAD", "@{upstream}"],
       { allowNonZeroExit: true },
     ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)));
 
     if (branchResult === null) {
       return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
     }
-    if (branchResult.exitCode !== 0) {
-      const stderr = branchResult.stderr.trim();
-      return yield* createGitCommandError(
-        "GitVcsDriver.statusDetailsRemote.branch",
-        cwd,
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        stderr || "git branch lookup failed",
-      );
-    }
-
-    const branchValue = branchResult.stdout.trim();
+    // Detached HEAD or a branch without an upstream fails the combined
+    // query. Resolve just HEAD in that case and preserve errors for unborn refs.
+    const [headValue = "", upstreamValue] = branchResult.stdout.trim().split(/\r?\n/);
+    const branchValue =
+      branchResult.exitCode === 0
+        ? headValue
+        : (yield* runGitStdout("GitVcsDriver.statusDetailsRemote.branch", cwd, [
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+          ])).trim();
     const branch = branchValue.length > 0 && branchValue !== "HEAD" ? branchValue : null;
-    const upstream = yield* resolveCurrentUpstream(cwd);
-    const upstreamRef = upstream?.upstreamRef ?? null;
+    const upstreamRef =
+      branchResult.exitCode === 0 && upstreamValue
+        ? (parseUpstreamRefByFirstSeparator(upstreamValue)?.upstreamRef ?? null)
+        : null;
     let aheadCount = 0;
     let behindCount = 0;
 
@@ -1296,32 +1300,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
 
-    const [unstagedNumstatStdout, stagedNumstatStdout, defaultRefResult, hasPrimaryRemote] =
-      yield* Effect.all(
-        [
-          runGitStdout("GitVcsDriver.statusDetails.unstagedNumstat", cwd, ["diff", "--numstat"]),
-          runGitStdout("GitVcsDriver.statusDetails.stagedNumstat", cwd, [
-            "diff",
-            "--cached",
-            "--numstat",
-          ]),
-          executeGit(
-            "GitVcsDriver.statusDetails.defaultRef",
-            cwd,
-            ["symbolic-ref", "refs/remotes/origin/HEAD"],
-            {
-              allowNonZeroExit: true,
-            },
-          ),
-          originRemoteExists(cwd).pipe(Effect.orElseSucceed(() => false)),
-        ],
-        { concurrency: "unbounded" },
-      );
     const statusStdout = statusResult.stdout;
-    const defaultBranch =
-      defaultRefResult.exitCode === 0
-        ? defaultRefResult.stdout.trim().replace(/^refs\/remotes\/origin\//, "")
-        : null;
+    let staged = statusResult.stdoutTruncated;
+    let unstaged = statusResult.stdoutTruncated;
 
     let refName: string | null = null;
     let upstreamRef: string | null = null;
@@ -1351,11 +1332,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (line.trim().length > 0 && !line.startsWith("#")) {
         hasWorkingTreeChanges = true;
+        // Porcelain v2's XY flags distinguish index changes from working tree
+        // changes. Neither diff includes untracked paths. Conflicts, unknown
+        // records and truncated output keep both checks.
+        if (line.startsWith("1 ") || line.startsWith("2 ")) {
+          staged ||= line[2] !== ".";
+          unstaged ||= line[3] !== ".";
+        } else if (!line.startsWith("? ")) {
+          staged = unstaged = true;
+        }
         const pathValue = parsePorcelainPath(line);
         if (pathValue) changedFilesWithoutNumstat.add(pathValue);
       }
     }
 
+    const [unstagedNumstatStdout, stagedNumstatStdout, defaultBranch, hasPrimaryRemote] =
+      yield* Effect.all(
+        [
+          unstaged
+            ? runGitStdout("GitVcsDriver.statusDetails.unstagedNumstat", cwd, ["diff", "--numstat"])
+            : Effect.succeed(""),
+          staged
+            ? runGitStdout("GitVcsDriver.statusDetails.stagedNumstat", cwd, [
+                "diff",
+                "--cached",
+                "--numstat",
+              ])
+            : Effect.succeed(""),
+          resolveDefaultBranchName(cwd, "origin"),
+          originRemoteExists(cwd).pipe(Effect.orElseSucceed(() => false)),
+        ],
+        { concurrency: "unbounded" },
+      );
     const fallbackAheadCount =
       !upstreamRef && refName
         ? yield* computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))

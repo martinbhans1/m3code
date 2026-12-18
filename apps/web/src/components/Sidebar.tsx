@@ -440,9 +440,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ),
   );
   const gitCwd = thread.worktreePath ?? threadProjectCwd ?? props.projectCwd;
+  const showChangeRequestStatus = useSettings<boolean>(
+    (settings) => settings.showThreadChangeRequestStatus,
+  );
   const gitStatus = useVcsStatus({
     environmentId: thread.environmentId,
-    cwd: thread.branch != null ? gitCwd : null,
+    cwd: showChangeRequestStatus && thread.branch != null ? gitCwd : null,
   });
   const isHighlighted = isActive || isSelected;
   const isThreadRunning =
@@ -453,9 +456,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       lastVisitedAt,
     },
   });
-  const showChangeRequestStatus = useSettings<boolean>(
-    (settings) => settings.showThreadChangeRequestStatus,
-  );
   const pr = resolveThreadPr(thread.branch, gitStatus.data);
   const prStatus = showChangeRequestStatus
     ? prStatusIndicator(pr, gitStatus.data?.sourceControlProvider)
