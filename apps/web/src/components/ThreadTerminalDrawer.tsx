@@ -305,7 +305,7 @@ export function TerminalViewport({
 }: TerminalViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
+  const scheduleFitRef = useRef<(() => void) | null>(null);
   const environmentId = threadRef.environmentId;
   const hasHandledExitRef = useRef(false);
   const selectionPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -351,7 +351,6 @@ export function TerminalViewport({
     fitTerminalSafely(fitAddon);
 
     terminalRef.current = terminal;
-    fitAddonRef.current = fitAddon;
 
     const clearSelectionAction = () => {
       selectionActionRequestIdRef.current += 1;
@@ -614,6 +613,17 @@ export function TerminalViewport({
       attributeFilter: ["class", "style"],
     });
 
+    // Deliver a burst to xterm together. Bound buffered data even when
+    // background timers are throttled. Control events are ordering barriers.
+    let lastSize: { cols: number; rows: number } | undefined;
+    let output = "";
+    let outputTimer: number | undefined;
+    const flushOutput = () => {
+      if (outputTimer !== undefined) window.clearTimeout(outputTimer);
+      outputTimer = undefined;
+      if (output && !disposed) terminal.write(output);
+      output = "";
+    };
     const applyAttachEvent = (event: TerminalAttachStreamEvent) => {
       const activeTerminal = terminalRef.current;
       if (!activeTerminal) {
@@ -624,20 +634,19 @@ export function TerminalViewport({
         return;
       }
 
-      if (event.type === "snapshot") {
-        hasHandledExitRef.current = false;
-        clearSelectionAction();
-        writeTerminalSnapshot(activeTerminal, event.snapshot);
-        return;
-      }
-
       if (event.type === "output") {
-        activeTerminal.write(event.data);
-        clearSelectionAction();
+        if (!output) clearSelectionAction();
+        output += event.data;
+        if (output.length >= 64 * 1024) flushOutput();
+        else if (outputTimer === undefined) outputTimer = window.setTimeout(flushOutput, 0);
         return;
       }
 
-      if (event.type === "restarted") {
+      flushOutput();
+      if (event.type === "snapshot" || event.type === "restarted") {
+        // A reattached PTY can have changed dimensions while disconnected.
+        lastSize = undefined;
+        scheduleFitRef.current?.();
         hasHandledExitRef.current = false;
         clearSelectionAction();
         writeTerminalSnapshot(activeTerminal, event.snapshot);
@@ -685,9 +694,7 @@ export function TerminalViewport({
     let unsubscribeAttach: (() => void) | null = null;
     const attachTerminal = () => {
       const activeTerminal = terminalRef.current;
-      const activeFitAddon = fitAddonRef.current;
-      if (!activeTerminal || !activeFitAddon) return;
-      fitTerminalSafely(activeFitAddon);
+      if (!activeTerminal) return;
       unsubscribeAttach = attachTerminalSession({
         environmentId,
         client: api,
@@ -715,53 +722,28 @@ export function TerminalViewport({
       });
     };
 
-    const fitTimer = window.setTimeout(() => {
-      const activeTerminal = terminalRef.current;
-      const activeFitAddon = fitAddonRef.current;
-      if (!activeTerminal || !activeFitAddon) return;
-      const wasAtBottom =
-        activeTerminal.buffer.active.viewportY >= activeTerminal.buffer.active.baseY;
-      fitTerminalSafely(activeFitAddon);
-      if (wasAtBottom) {
-        activeTerminal.scrollToBottom();
-      }
-      void api.terminal
-        .resize({
-          threadId,
-          terminalId,
-          cols: activeTerminal.cols,
-          rows: activeTerminal.rows,
-        })
-        .catch(() => undefined);
-    }, 30);
+    let resizeFrame: number | undefined;
+    const scheduleFit = () => {
+      if (resizeFrame !== undefined || disposed) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        if (disposed || !mount.getClientRects().length) return;
+        const wasAtBottom = terminal.buffer.active.viewportY >= terminal.buffer.active.baseY;
+        if (!fitTerminalSafely(fitAddon)) return;
+        if (lastSize?.cols === terminal.cols && lastSize.rows === terminal.rows) return;
+        if (wasAtBottom) terminal.scrollToBottom();
+        const size = { cols: terminal.cols, rows: terminal.rows };
+        lastSize = size;
+        void api.terminal.resize({ threadId, terminalId, ...size }).catch(() => {
+          if (lastSize === size) lastSize = undefined;
+        });
+      });
+    };
+    scheduleFitRef.current = scheduleFit;
+    const fitTimer = window.setTimeout(scheduleFit, 30);
     attachTerminal();
-    let resizeFrame = 0;
     const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            if (resizeFrame !== 0) return;
-            resizeFrame = window.requestAnimationFrame(() => {
-              resizeFrame = 0;
-              const activeTerminal = terminalRef.current;
-              const activeFitAddon = fitAddonRef.current;
-              if (!activeTerminal || !activeFitAddon) return;
-              const wasAtBottom =
-                activeTerminal.buffer.active.viewportY >= activeTerminal.buffer.active.baseY;
-              fitTerminalSafely(activeFitAddon);
-              if (wasAtBottom) {
-                activeTerminal.scrollToBottom();
-              }
-              void api.terminal
-                .resize({
-                  threadId,
-                  terminalId,
-                  cols: activeTerminal.cols,
-                  rows: activeTerminal.rows,
-                })
-                .catch(() => undefined);
-            });
-          });
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleFit);
     resizeObserver?.observe(mount);
 
     return () => {
@@ -769,7 +751,8 @@ export function TerminalViewport({
       unsubscribeAttach?.();
       unsubscribeAttach = null;
       window.clearTimeout(fitTimer);
-      if (resizeFrame !== 0) {
+      if (outputTimer !== undefined) window.clearTimeout(outputTimer);
+      if (resizeFrame !== undefined) {
         window.cancelAnimationFrame(resizeFrame);
       }
       resizeObserver?.disconnect();
@@ -783,7 +766,7 @@ export function TerminalViewport({
       mount.removeEventListener("pointerdown", handlePointerDown);
       themeObserver.disconnect();
       terminalRef.current = null;
-      fitAddonRef.current = null;
+      scheduleFitRef.current = null;
       terminal.dispose();
     };
     // autoFocus is intentionally omitted;
@@ -804,28 +787,7 @@ export function TerminalViewport({
   }, [autoFocus, focusRequestId]);
 
   useEffect(() => {
-    const api = readEnvironmentApi(environmentId);
-    const terminal = terminalRef.current;
-    const fitAddon = fitAddonRef.current;
-    if (!api || !terminal || !fitAddon) return;
-    const wasAtBottom = terminal.buffer.active.viewportY >= terminal.buffer.active.baseY;
-    const frame = window.requestAnimationFrame(() => {
-      fitTerminalSafely(fitAddon);
-      if (wasAtBottom) {
-        terminal.scrollToBottom();
-      }
-      void api.terminal
-        .resize({
-          threadId,
-          terminalId,
-          cols: terminal.cols,
-          rows: terminal.rows,
-        })
-        .catch(() => undefined);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-    };
+    scheduleFitRef.current?.();
   }, [drawerHeight, environmentId, resizeEpoch, terminalId, threadId]);
   return (
     <div

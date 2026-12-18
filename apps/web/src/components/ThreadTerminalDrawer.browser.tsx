@@ -7,6 +7,7 @@ import { render } from "vitest-browser-react";
 
 const {
   terminalConstructorSpy,
+  terminalWriteSpy,
   terminalDisposeSpy,
   fitAddonFitSpy,
   fitAddonLoadSpy,
@@ -15,6 +16,7 @@ const {
   readLocalApiMock,
 } = vi.hoisted(() => ({
   terminalConstructorSpy: vi.fn(),
+  terminalWriteSpy: vi.fn(),
   terminalDisposeSpy: vi.fn(),
   fitAddonFitSpy: vi.fn(),
   fitAddonLoadSpy: vi.fn(),
@@ -72,7 +74,7 @@ vi.mock("@xterm/xterm", () => ({
 
     open() {}
 
-    write() {}
+    write = terminalWriteSpy;
 
     clear() {}
 
@@ -253,6 +255,66 @@ describe("TerminalViewport", () => {
     terminalDisposeSpy.mockClear();
     fitAddonFitSpy.mockClear();
     fitAddonLoadSpy.mockClear();
+  });
+
+  it("profiles terminal output bursts and repeated fits", async () => {
+    const env = createEnvironmentApi();
+    environmentApiById.set("environment-a", env);
+    const mounted = await mountTerminalViewport({
+      threadRef: scopeThreadRef("environment-a" as never, THREAD_ID),
+    });
+    try {
+      await vi.waitFor(() => expect(env.terminal.attach).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(env.terminal.resize).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      const listener = env.terminal.attach.mock.calls[0]![1];
+      terminalWriteSpy.mockClear();
+      const chunks = Array.from({ length: 1000 }, (_, i) => "line " + i + "\r\n");
+      for (const data of chunks)
+        listener({ threadId: THREAD_ID, terminalId: "term-1", type: "output", data });
+      await vi.waitFor(() =>
+        expect(terminalWriteSpy.mock.calls.map(([text]) => text).join("")).toBe(chunks.join("")),
+      );
+      expect(terminalWriteSpy).toHaveBeenCalledTimes(1);
+      expect(env.terminal.resize).toHaveBeenCalledTimes(1);
+      console.log(
+        "terminal-burst",
+        terminalWriteSpy.mock.calls.length,
+        "writes",
+        env.terminal.resize.mock.calls.length,
+        "resizes",
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("flushes before control events and bounds bursts without reordering output", async () => {
+    const env = createEnvironmentApi();
+    environmentApiById.set("environment-a", env);
+    const mounted = await mountTerminalViewport({
+      threadRef: scopeThreadRef("environment-a" as never, THREAD_ID),
+    });
+    try {
+      await vi.waitFor(() => expect(env.terminal.attach).toHaveBeenCalledTimes(1));
+      const listener = env.terminal.attach.mock.calls[0]![1];
+      terminalWriteSpy.mockClear();
+      const stream = { threadId: THREAD_ID, terminalId: "term-1" };
+      listener({ ...stream, type: "output", data: "partial" });
+      listener({ ...stream, type: "cleared" });
+      expect(terminalWriteSpy.mock.calls.map(([text]) => text)).toEqual(["partial", "\u001bc"]);
+      const bulk = "x".repeat(65536);
+      listener({ ...stream, type: "output", data: bulk });
+      expect(terminalWriteSpy).toHaveBeenLastCalledWith(bulk);
+      listener({ ...stream, type: "output", data: "queued" });
+      listener({ ...stream, type: "error", message: "failed" });
+      expect(terminalWriteSpy.mock.calls.slice(-2).map(([text]) => text)).toEqual([
+        "queued",
+        "\r\n[terminal] failed\r\n",
+      ]);
+    } finally {
+      await mounted.cleanup();
+    }
   });
 
   it("does not create a terminal when APIs are unavailable", async () => {

@@ -25,6 +25,7 @@ import React, {
   useCallback,
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1483,7 +1484,12 @@ const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS_AND_MATH: RemarkPlugins = [
   remarkPreserveCodeMeta,
 ];
 
-function ChatMarkdown({
+const NO_MARKDOWN_FILE_LINKS = new Map<
+  string,
+  NonNullable<ReturnType<typeof resolveMarkdownFileLinkMeta>>
+>();
+
+function MarkdownBody({
   text,
   cwd,
   threadRef,
@@ -1510,7 +1516,7 @@ function ChatMarkdown({
         metaByHref.set(normalizedHref, meta);
       }
     }
-    return metaByHref;
+    return metaByHref.size ? metaByHref : NO_MARKDOWN_FILE_LINKS;
   }, [cwd, text]);
   const fileLinkParentSuffixByPath = useMemo(() => {
     const filePaths = [...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath);
@@ -1556,6 +1562,9 @@ function ChatMarkdown({
     event.clipboardData.setData("text/plain", payload.text);
     event.clipboardData.setData("text/html", payload.html);
   }, []);
+  // Task offsets are only needed for interactive checkboxes. Keep renderer
+  // identities stable when ordinary paragraphs stream in so prior DOM survives.
+  const taskListText = onTaskListChange ? text : "";
   const markdownComponents = useMemo<Components>(
     () => ({
       p({ node: _node, children, ...props }) {
@@ -1564,7 +1573,9 @@ function ChatMarkdown({
       li({ node, children, ...props }) {
         const listItemStart = node?.position?.start.offset;
         const markerOffset =
-          typeof listItemStart === "number" ? findTaskListMarkerOffset(text, listItemStart) : null;
+          taskListText && typeof listItemStart === "number"
+            ? findTaskListMarkerOffset(taskListText, listItemStart)
+            : null;
         return (
           <li {...props} data-task-marker-offset={markerOffset ?? undefined}>
             {renderSkillInlineMarkdownChildren(children, skills)}
@@ -1784,7 +1795,7 @@ function ChatMarkdown({
       threadRef,
       resolvedTheme,
       skills,
-      text,
+      taskListText,
     ],
   );
 
@@ -1816,4 +1827,39 @@ function ChatMarkdown({
   );
 }
 
-export default memo(ChatMarkdown);
+const RenderedMarkdown = memo(MarkdownBody);
+
+// The stream supplies complete snapshots. Parse at most once per animation
+// frame and catch up on visibility changes, without buffering individual tokens.
+// Settled messages bypass scheduling entirely, including while hidden.
+function StreamingMarkdown(props: ChatMarkdownProps) {
+  const [painted, setPainted] = useState(props.text);
+  const latest = useRef(props.text);
+  const pending = painted !== props.text;
+  useLayoutEffect(() => {
+    latest.current = props.text;
+  }, [props.text]);
+  useLayoutEffect(() => {
+    if (!pending) return;
+    let frame: number | undefined;
+    const schedule = () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      if (document.visibilityState === "hidden") return;
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined;
+        setPainted(latest.current);
+      });
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [pending, painted]);
+  return <RenderedMarkdown {...props} text={painted} />;
+}
+
+export default memo(function ChatMarkdown(props: ChatMarkdownProps) {
+  return props.isStreaming ? <StreamingMarkdown {...props} /> : <RenderedMarkdown {...props} />;
+});

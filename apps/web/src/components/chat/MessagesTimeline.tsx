@@ -1318,6 +1318,7 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     <>
       <div className="relative min-w-0 px-1 py-0.5">
         <ChatMarkdown
+          key={row.message.id}
           text={messageText}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -1528,9 +1529,19 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
         textRef.current.textContent = formatWorkingTimerNow(createdAt);
       }
     };
-    updateText();
-    const id = setInterval(updateText, 1000);
-    return () => clearInterval(id);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const syncVisibility = () => {
+      clearInterval(timer);
+      if (document.visibilityState === "hidden") return;
+      updateText();
+      timer = setInterval(updateText, 1000);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
   }, [createdAt]);
 
   return (

@@ -1,5 +1,7 @@
 import "../index.css";
 
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { page } from "vite-plus/test/browser";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { render } from "vitest-browser-react";
@@ -72,6 +74,84 @@ const threadRef = {
 };
 
 describe("ChatMarkdown", () => {
+  it("profiles streamed Markdown updates in a visible and hidden window", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let visibility = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    const body = Array.from(
+      { length: 60 },
+      (_, i) => "Paragraph " + i + " with **emphasis** and a `command`.",
+    ).join("\n\n");
+    let text = body;
+    function update(streaming: boolean) {
+      flushSync(() =>
+        root.render(<ChatMarkdown text={text} cwd="/repo" isStreaming={streaming} />),
+      );
+    }
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    try {
+      update(true);
+      await frame();
+      for (const state of ["visible", "hidden"]) {
+        visibility = state;
+        document.dispatchEvent(new Event("visibilitychange"));
+        const originalParagraph = host.querySelector("p");
+        const before = host.textContent;
+        let removed = 0;
+        let committedAt = 0;
+        const observer = new MutationObserver((records) => {
+          for (const record of records) removed += record.removedNodes.length;
+          if (!committedAt && host.textContent?.endsWith(state + "23"))
+            committedAt = performance.now();
+        });
+        observer.observe(host, { childList: true, characterData: true, subtree: true });
+        const start = performance.now();
+        for (let i = 0; i < 24; i++) {
+          text += " " + state + i;
+          update(true);
+        }
+        if (state === "visible") {
+          await vi.waitFor(() => expect(committedAt).toBeGreaterThan(0));
+          console.log(
+            "markdown-burst visible through final DOM commit",
+            (committedAt - start).toFixed(1),
+            "ms",
+            removed,
+            "removed nodes",
+          );
+          expect(host.querySelector("p") === originalParagraph).toBe(true);
+        } else {
+          await frame();
+          console.log("markdown-burst hidden", removed, "removed nodes");
+          expect(host.textContent === before).toBe(true);
+          visibility = "visible";
+          document.dispatchEvent(new Event("visibilitychange"));
+          await vi.waitFor(() => expect(host.textContent).toContain("hidden23"));
+        }
+        observer.disconnect();
+        expect(removed).toBe(0);
+      }
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+      text += " pending";
+      update(true);
+      text += " final";
+      update(false);
+      expect(host.textContent).toContain("pending final");
+    } finally {
+      root.unmount();
+      host.remove();
+      if (original) Object.defineProperty(document, "visibilityState", original);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
+  });
+
   afterEach(() => {
     openInPreferredEditorMock.mockClear();
     openFileInPreviewMock.mockClear();
