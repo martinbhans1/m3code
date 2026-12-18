@@ -1,19 +1,21 @@
+import { createHash } from "node:crypto";
 import {
   CommandId,
   MessageId,
   ThreadId,
   type ModelSelection,
   type OrchestrationThreadShell,
-  type ServerProvider,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
-import { listOrchestratorModelChoices, listRunnableModels } from "@t3tools/shared/modelResolution";
+import { delegationChoices, delegationModelKey as key } from "@t3tools/shared/modelResolution";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { GitWorkflowService } from "../../../git/GitWorkflowService.ts";
+import { registerDelegations, observeDelegations } from "../../../orchestration/delegationWake.ts";
+import { makeSessionLifecycleLock } from "../../../provider/sessionLifecycleLock.ts";
 import { OrchestrationEngineService } from "../../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { DELEGATION_PREFIX } from "../../../orchestration/sideChatContext.ts";
@@ -25,42 +27,7 @@ import { describeThreadState } from "../followup/records.ts";
 import { DelegationError, DelegationToolkit } from "./tools.ts";
 
 const failure = (message: string) => new DelegationError({ message });
-const key = (choice: ModelSelection) => choice.instanceId + "/" + choice.model;
-
-export function delegationChoices(
-  providers: readonly ServerProvider[],
-  settings: Pick<
-    ServerSettings,
-    "favorites" | "orchestratorModelSource" | "orchestratorModelChoices"
-  >,
-) {
-  const runnable = listRunnableModels(providers);
-  if (!runnable.length) return [];
-  const toSelection = (item: (typeof runnable)[number]) => ({
-    instanceId: item.instanceId,
-    model: item.slug,
-  });
-  const preferred = listOrchestratorModelChoices({
-    source: settings.orchestratorModelSource,
-    favorites: settings.favorites,
-    customChoices: settings.orchestratorModelChoices,
-    runnable,
-    toSelection,
-  });
-  // Keep a configured allow-list strict. Otherwise stars determine preference
-  // and explicit selections can target any connected, enabled provider.
-  const candidates =
-    settings.orchestratorModelSource === "custom"
-      ? preferred
-      : [...preferred, ...runnable.map(toSelection)];
-  const seen = new Set<string>();
-  return candidates.flatMap((selection) => {
-    const driver = providers.find((p) => p.instanceId === selection.instanceId)?.driver;
-    if (!driver || seen.has(key(selection))) return [];
-    seen.add(key(selection));
-    return [{ driver, selection }];
-  });
-}
+export { delegationChoices };
 
 type Choices = ReturnType<typeof delegationChoices>;
 
@@ -87,7 +54,16 @@ const catalog = Effect.fn("delegation.catalog")(function* () {
   const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
     Effect.mapError(() => failure("Could not read the model settings.")),
   );
-  return { settings, choices: delegationChoices(yield* registry.getProviders, settings) };
+  const all = delegationChoices(yield* registry.getProviders, settings, { includeBlocked: true });
+  return {
+    settings,
+    choices: all.filter((c) => !c.quotaBlock),
+    blocked: all.flatMap(({ selection, quotaBlock }) =>
+      quotaBlock
+        ? [{ model: key(selection), window: quotaBlock.label, resetsAt: quotaBlock.resetsAt }]
+        : [],
+    ),
+  };
 });
 
 const readShell = Effect.fn("delegation.readShell")(function* (id: ThreadId) {
@@ -98,17 +74,99 @@ const readShell = Effect.fn("delegation.readShell")(function* (id: ThreadId) {
   );
 });
 
+const withRequestLock = makeSessionLifecycleLock();
+
+const isolate = Effect.fn("delegation.isolate")(function* (
+  parent: OrchestrationThreadShell,
+  uuid: string,
+) {
+  const query = yield* ProjectionSnapshotQuery;
+  const git = yield* GitWorkflowService;
+  const project = yield* query
+    .getProjectShellById(parent.projectId)
+    .pipe(Effect.mapError(() => failure("Could not load the parent project.")));
+  if (Option.isNone(project)) return yield* failure("Parent project unavailable.");
+  const cwd = parent.worktreePath ?? project.value.workspaceRoot;
+  const result = yield* git
+    .createWorktree({
+      cwd,
+      refName: "HEAD",
+      newRefName: "delegate/" + uuid.replaceAll("-", "").slice(0, 16),
+      path: null,
+    })
+    .pipe(
+      Effect.mapError((cause) =>
+        failure("Could not create an isolated Git worktree. " + cause.message),
+      ),
+    );
+  return { branch: result.worktree.refName, worktreePath: result.worktree.path };
+});
+
 const startDelegate = Effect.fn("delegation.start")(function* (
   parent: OrchestrationThreadShell,
   modelSelection: ModelSelection,
   brief: string,
   council: boolean,
+  isolated: boolean,
+  requestKey?: string,
 ) {
   const crypto = yield* Crypto.Crypto;
   const engine = yield* OrchestrationEngineService;
   const startup = yield* ServerRuntimeStartup;
-  const uuid = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
+  const uuid = requestKey ?? (yield* crypto.randomUUIDv4.pipe(Effect.orDie));
   const threadId = ThreadId.make(DELEGATION_PREFIX + uuid);
+  const instructions = council
+    ? "Independently assess the question below. Give your recommendation, evidence, risks and uncertainties. This is advice only. Do not change files or external state."
+    : "Complete only this delegated task in " +
+      (isolated
+        ? "your isolated Git worktree. Do not merge or switch branches."
+        : "the shared workspace. Preserve concurrent work.") +
+      " Report your result, verification and remaining issues.";
+  const text =
+    instructions + " Do not delegate further. Answer concisely in this side chat.\n\n" + brief;
+  if (requestKey) {
+    const previous = yield* readShell(threadId);
+    if (previous) {
+      if (
+        !previous.sideChat ||
+        previous.sourceThreadId !== parent.id ||
+        key(previous.modelSelection) !== key(modelSelection)
+      ) {
+        return yield* failure("Request ID already used for another task or model.");
+      }
+      const query = yield* ProjectionSnapshotQuery;
+      const [first] = yield* query
+        .listThreadMessageWindow(threadId, { offset: 0, limit: 1 })
+        .pipe(Effect.mapError(() => failure("Could not verify the original delegation.")));
+      if (first?.id !== uuid || first.text !== text)
+        return yield* failure("Request ID already used for a different or incomplete delegation.");
+      return {
+        threadId,
+        model: key(modelSelection),
+        branch: previous.branch,
+        worktreePath: previous.worktreePath,
+        reused: true,
+      };
+    }
+  }
+  const workspace = isolated
+    ? yield* isolate(parent, uuid)
+    : {
+        // Only the parent owns naming a new worktree on its first turn.
+        branch: parent.branch && isTemporaryWorktreeBranch(parent.branch) ? null : parent.branch,
+        worktreePath: parent.worktreePath,
+      };
+  const failed = (reason: string) =>
+    failure(
+      reason +
+        (isolated
+          ? " Worktree retained at " +
+            workspace.worktreePath +
+            " on branch " +
+            workspace.branch +
+            "."
+          : ""),
+    );
   const createdAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
   const session = {
     threadId,
@@ -125,9 +183,7 @@ const startDelegate = Effect.fn("delegation.start")(function* (
         commandId: CommandId.make(threadId + ":create"),
         projectId: parent.projectId,
         sideChatOf: parent.id,
-        // Only the parent owns naming a new worktree on its first turn.
-        branch: parent.branch && isTemporaryWorktreeBranch(parent.branch) ? null : parent.branch,
-        worktreePath: parent.worktreePath,
+        ...workspace,
         title:
           (council ? "Council" : "Delegate") +
           " · " +
@@ -136,10 +192,7 @@ const startDelegate = Effect.fn("delegation.start")(function* (
           brief.replace(/\s+/g, " ").slice(0, 64),
       }),
     )
-    .pipe(Effect.mapError(() => failure("Could not create the side chat.")));
-  const instructions = council
-    ? "Independently assess the question below. Give your recommendation, evidence, risks and uncertainties. This is advice only. Do not change files or external state."
-    : "Complete only this delegated task in the shared workspace. Preserve concurrent work. Report your result, verification and remaining issues.";
+    .pipe(Effect.mapError(() => failed("Could not create the side chat.")));
   yield* startup
     .enqueueCommand(
       engine.dispatch({
@@ -150,10 +203,7 @@ const startDelegate = Effect.fn("delegation.start")(function* (
           messageId: MessageId.make(uuid),
           role: "user",
           attachments: [],
-          text:
-            instructions +
-            " Do not delegate further. Answer concisely in this side chat.\n\n" +
-            brief,
+          text,
         },
       }),
     )
@@ -168,15 +218,17 @@ const startDelegate = Effect.fn("delegation.start")(function* (
           })
           .pipe(Effect.ignoreCause({ log: true })),
       ),
-      Effect.mapError(() => failure("Could not start this model.")),
+      Effect.mapError(() => failed("Could not start this model.")),
     );
-  return { threadId, model: key(modelSelection) };
+  return { threadId, model: key(modelSelection), ...workspace };
 });
 
 const launch = Effect.fn("delegation.launch")(function* (
   brief: string,
   requested: readonly string[] | undefined,
   council: boolean,
+  isolated = false,
+  requestId?: string,
 ) {
   const caller = yield* McpInvocationContext;
   if (!brief.trim()) return yield* failure("Provide a self-contained brief.");
@@ -189,7 +241,9 @@ const launch = Effect.fn("delegation.launch")(function* (
   ) {
     return yield* failure("Delegate only from a regular project conversation.");
   }
-  const { settings, choices } = yield* catalog();
+  if (requestId !== undefined && !requestId.trim())
+    return yield* failure("Provide a non-empty request ID.");
+  const { settings, choices, blocked } = yield* catalog();
   if (parent.projectId === settings.orchestratorProjectId) {
     return yield* failure("Use create_thread from the orchestrator.");
   }
@@ -204,6 +258,13 @@ const launch = Effect.fn("delegation.launch")(function* (
           (c) =>
             c.driver.toLowerCase() === name || (name === "gemini" && c.driver === "antigravity"),
         );
+      if (
+        !match &&
+        blocked.some(
+          (c) => c.model.toLowerCase() === name || c.model.toLowerCase().endsWith("/" + name),
+        )
+      )
+        return yield* failure("Model quota exhausted. Check delegation_models for reset times.");
       if (!match)
         return yield* failure(
           "Unavailable model. Use delegation_models to choose an available model.",
@@ -220,18 +281,30 @@ const launch = Effect.fn("delegation.launch")(function* (
     return yield* failure(
       "A council needs at least two available models. Check delegation_models and your model settings.",
     );
+  const requestKey = requestId
+    ? createHash("sha256")
+        .update(parent.id.length + ":" + parent.id + requestId.trim())
+        .digest("hex")
+    : undefined;
   const delegates = yield* Effect.forEach(
     models,
-    (model) =>
-      startDelegate(parent, model, brief.trim(), council).pipe(
+    (model) => {
+      const start = startDelegate(parent, model, brief.trim(), council, isolated, requestKey);
+      return (requestKey ? withRequestLock(requestKey, start) : start).pipe(
         Effect.catch((error) => Effect.succeed({ model: key(model), error: error.message })),
-      ),
+      );
+    },
     { concurrency: 4 },
+  );
+  yield* registerDelegations(
+    parent.id,
+    delegates.flatMap((d) => ("threadId" in d ? [d.threadId] : [])),
+    council,
   );
   return {
     delegates,
     next:
-      "Call delegation_status with the returned threadIds until finished. Report failed or blocked models. " +
+      "Completion will be reported automatically. Use delegation_status for the returned threadIds as needed. Report failed or blocked models. " +
       (council
         ? "Compare each independent answer, identify disagreements and give a reasoned recommendation. Never claim consensus from fewer than two answers."
         : "Verify the result before reporting it to the user."),
@@ -296,7 +369,10 @@ const status = Effect.fn("delegation.status")(function* (ids: readonly ThreadId[
   const distinct = [...new Set(ids)];
   for (let tick = 0; ; tick++) {
     const delegates = yield* Effect.forEach(distinct, (id) => resultFor(threadId, id));
-    if (tick >= 5 || delegates.some((entry) => entry.state !== "running")) return { delegates };
+    if (tick >= 5 || delegates.some((entry) => entry.state !== "running")) {
+      yield* observeDelegations(threadId, delegates);
+      return { delegates };
+    }
     yield* Effect.sleep("2 seconds");
   }
 });
@@ -304,13 +380,17 @@ const status = Effect.fn("delegation.status")(function* (ids: readonly ThreadId[
 export const DelegationToolkitHandlersLive = DelegationToolkit.toLayer({
   delegation_models: ({ search }) =>
     catalog().pipe(
-      Effect.map(({ choices }) => ({
+      Effect.map(({ choices, blocked }) => ({
+        blocked: blocked.filter(({ model }) =>
+          model.toLowerCase().includes(search?.trim().toLowerCase() ?? ""),
+        ),
         models: choices
           .map((c) => key(c.selection))
           .filter((name) => name.toLowerCase().includes(search?.trim().toLowerCase() ?? "")),
       })),
     ),
-  delegate_task: (input) => launch(input.task, [input.model], false),
+  delegate_task: (input) =>
+    launch(input.task, [input.model], false, input.envMode === "worktree", input.requestId),
   model_council: (input) => launch(input.question, input.models, true),
   delegation_status: (input) => status(input.threadIds),
 });

@@ -10,11 +10,13 @@ import {
   type OrchestrationThreadShell,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { delegationQuotaBlock } from "@t3tools/shared/modelResolution";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/unstable/ai";
 
+import { GitWorkflowService } from "../../../git/GitWorkflowService.ts";
 import { OrchestrationEngineService } from "../../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderRegistry } from "../../../provider/Services/ProviderRegistry.ts";
@@ -67,7 +69,9 @@ it("favors distinct providers and preferred accounts, respecting custom restrict
   expect(defaultPanel(limited)).toEqual([{ instanceId: "work", model: "mini" }]);
 });
 
-const fixture = () => {
+const fixture = (available = providers, gitFails = false) => {
+  const worktrees: unknown[] = [];
+  const prompts = new Map<ThreadId, string>();
   const commands: OrchestrationCommand[] = [];
   const read: ThreadId[] = [];
   const shells = new Map<ThreadId, OrchestrationThreadShell>([
@@ -85,13 +89,22 @@ const fixture = () => {
     ],
   ]);
   const services = Layer.mergeAll(
+    Layer.succeed(GitWorkflowService, {
+      createWorktree: (input: { newRefName: string }) => {
+        worktrees.push(input);
+        return gitFails
+          ? Effect.fail({ _tag: "GitCommandError", message: "git failed" })
+          : Effect.succeed({ worktree: { refName: input.newRefName, path: "/work/isolated" } });
+      },
+    } as unknown as GitWorkflowService["Service"]),
     Layer.succeed(ProjectionSnapshotQuery, {
+      getProjectShellById: () => Effect.succeed(Option.some({ workspaceRoot: "/work/main" })),
       getThreadShellById: (id: ThreadId) => Effect.succeed(Option.fromNullishOr(shells.get(id))),
       listThreadMessageWindow: (id: ThreadId) =>
         Effect.sync(() => {
           read.push(id);
           return [
-            { role: "user", id: id.replace("delegation-", "") },
+            { role: "user", id: id.replace("delegation-", ""), text: prompts.get(id) },
             { role: "assistant", text: "analysis" },
             { role: "assistant", text: "answer" },
             { role: "user", text: "private" },
@@ -103,11 +116,15 @@ const fixture = () => {
       dispatch: (command: OrchestrationCommand) =>
         Effect.sync(() => {
           commands.push(command);
+          if (command.type === "thread.turn.start")
+            prompts.set(command.threadId, command.message.text);
           if (command.type === "thread.create") {
             shells.set(command.threadId, {
               id: command.threadId,
               projectId,
               sideChat: true,
+              branch: command.branch,
+              worktreePath: command.worktreePath,
               sourceThreadId: command.sideChatOf,
               modelSelection: command.modelSelection,
               latestTurn: { state: "completed" },
@@ -120,7 +137,7 @@ const fixture = () => {
       enqueueCommand: <A, E>(effect: Effect.Effect<A, E>) => effect,
     } as unknown as ServerRuntimeStartup["Service"]),
     Layer.succeed(ProviderRegistry, {
-      getProviders: Effect.succeed(providers),
+      getProviders: Effect.succeed(available),
     } as unknown as ProviderRegistry["Service"]),
     Layer.succeed(ServerSettingsService, {
       getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
@@ -148,7 +165,7 @@ const fixture = () => {
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     });
-  return { commands, read, layer, call };
+  return { commands, read, layer, call, worktrees };
 };
 
 it.effect(
@@ -192,7 +209,9 @@ it.effect(
         (yield* call("delegate_task", { model: "google/gemini-pro", task: "Nested" }, threadIds[0]))
           .isError,
       ).toBe(true);
-      expect(commands).toHaveLength(4);
+      expect(
+        commands.filter((c) => c.type === "thread.activity.append").map((c) => c.activity.kind),
+      ).toEqual(["delegation.started", "delegation.observed", "delegation.observed"]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
@@ -210,7 +229,7 @@ it.effect(
       expect(commands).toHaveLength(0);
       const result = yield* call("delegate_task", { model: "gemini", task: "Check constraints" });
       expect(result.isError).toBe(false);
-      expect(commands).toHaveLength(2);
+      expect(commands).toHaveLength(3);
       expect(commands[1]).toMatchObject({
         type: "thread.turn.start",
         modelSelection: { instanceId: "google", model: "gemini-pro" },
@@ -218,3 +237,94 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
+
+const exhausted = {
+  ...provider("claude", "claudeAgent", ["opus", "sonnet"]),
+  usage: {
+    available: true,
+    planLabel: null,
+    source: "probe" as const,
+    capturedAt: "2026-12-01T00:00:00.000Z",
+    windows: [
+      {
+        id: "seven_day_opus",
+        label: "Weekly (Opus)",
+        percent: 100,
+        resetsAt: "2099-01-01T00:00:00.000Z",
+      },
+    ],
+  },
+};
+it("only filters active exhausted windows matching the model", () => {
+  expect(delegationQuotaBlock(exhausted, "sonnet")).toBeUndefined();
+  expect(
+    delegationQuotaBlock(exhausted, "opus", Date.parse("2099-01-01T00:00:00.000Z")),
+  ).toBeUndefined();
+  expect(
+    delegationChoices([exhausted], DEFAULT_SERVER_SETTINGS).map((c) => c.selection.model),
+  ).toEqual(["sonnet"]);
+});
+it.effect("reports quota exclusions and rejects a blocked explicit council before dispatch", () => {
+  const { commands, layer, call } = fixture([...providers, exhausted]);
+  return Effect.gen(function* () {
+    expect(
+      (yield* call("delegation_models", { search: "claude" })).structuredContent,
+    ).toMatchObject({
+      models: ["claude/sonnet"],
+      blocked: [{ model: "claude/opus", window: "Weekly (Opus)" }],
+    });
+    expect(
+      (yield* call("model_council", { models: ["gpt", "claude/opus"], question: "Hi" })).isError,
+    ).toBe(true);
+    expect(commands).toHaveLength(0);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("isolates from the parent HEAD and deduplicates simultaneous retries", () => {
+  const { commands, layer, call, worktrees } = fixture();
+  return Effect.gen(function* () {
+    const args = { envMode: "worktree", model: "gemini", task: "Check", requestId: "job-1" };
+    const results = yield* Effect.all([call("delegate_task", args), call("delegate_task", args)], {
+      concurrency: 2,
+    });
+    for (const result of results)
+      expect(result.structuredContent).toMatchObject({
+        delegates: [
+          {
+            threadId: expect.stringMatching(/^delegation-/),
+            branch: expect.stringMatching(/^delegate\//),
+            worktreePath: "/work/isolated",
+          },
+        ],
+      });
+    expect(worktrees).toEqual([
+      {
+        cwd: "/work/feature",
+        refName: "HEAD",
+        path: null,
+        newRefName: expect.stringMatching(/^delegate\//),
+      },
+    ]);
+    expect(commands.filter((c) => c.type === "thread.create")).toMatchObject([
+      { worktreePath: "/work/isolated" },
+    ]);
+    expect(
+      (yield* call("delegate_task", { ...args, task: "Other" })).structuredContent,
+    ).toMatchObject({ delegates: [{ error: expect.stringContaining("Request ID") }] });
+    expect(commands.filter((c) => c.type === "thread.turn.start")).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+it.effect("does not fall back to the parent on worktree failure", () => {
+  const { commands, layer, call } = fixture(providers, true);
+  return Effect.gen(function* () {
+    const result = yield* call("delegate_task", {
+      envMode: "worktree",
+      model: "gemini",
+      task: "Check",
+    });
+    expect(result.structuredContent).toMatchObject({
+      delegates: [{ error: expect.stringContaining("git failed") }],
+    });
+    expect(commands).toHaveLength(0);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});

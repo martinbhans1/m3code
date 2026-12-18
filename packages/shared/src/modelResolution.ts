@@ -18,7 +18,12 @@
  * `modelSelection` keeps it — that is a deliberate choice and nothing here
  * reconsiders it.
  */
-import type { ModelSelection, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  ServerProvider,
+  ServerSettings,
+} from "@t3tools/contracts";
 import { isProviderAvailable } from "@t3tools/contracts";
 
 /** A model an enabled provider instance is currently offering. */
@@ -336,4 +341,76 @@ export function describeModelFallback(resolution: ModelResolution): string | nul
   const displaced = resolution.skipped[0];
   if (!displaced) return null;
   return `${displaced.selection.model} is not available on the connected accounts, so this conversation started on ${resolution.selection.model} instead.`;
+}
+
+/** Only known, exhausted plan windows should prevent a new delegation. */
+export function delegationQuotaBlock(provider: ServerProvider, model: string, nowMs = Date.now()) {
+  const usage = provider.usage;
+  if (!usage?.available) return undefined;
+  return usage.windows.find((window) => {
+    if (window.percent !== 100) return false;
+    // Missing reset data must not lock a provider out for the rest of this process.
+    if (
+      window.resetsAt
+        ? Date.parse(window.resetsAt) <= nowMs
+        : nowMs - Date.parse(usage.capturedAt) >= 300_000
+    )
+      return false;
+    switch (window.id) {
+      case "seven_day_opus":
+        return model.toLowerCase().includes("opus");
+      case "seven_day_sonnet":
+        return model.toLowerCase().includes("sonnet");
+      case "primary":
+      case "secondary":
+      case "five_hour":
+      case "seven_day":
+        return true;
+      default:
+        return false;
+    }
+  });
+}
+
+export const delegationModelKey = (choice: ModelSelection) =>
+  choice.instanceId + "/" + choice.model;
+
+export function delegationChoices(
+  providers: readonly ServerProvider[],
+  settings: Pick<
+    ServerSettings,
+    "favorites" | "orchestratorModelSource" | "orchestratorModelChoices"
+  >,
+  options: { includeBlocked?: boolean; nowMs?: number } = {},
+) {
+  const runnable = listRunnableModels(providers);
+  if (!runnable.length) return [];
+  const toSelection = (item: (typeof runnable)[number]) => ({
+    instanceId: item.instanceId,
+    model: item.slug,
+  });
+  const preferred = listOrchestratorModelChoices({
+    source: settings.orchestratorModelSource,
+    favorites: settings.favorites,
+    customChoices: settings.orchestratorModelChoices,
+    runnable,
+    toSelection,
+  });
+  // Keep a configured allow-list strict. Otherwise stars determine preference
+  // and explicit selections can target any connected, enabled provider.
+  const candidates =
+    settings.orchestratorModelSource === "custom"
+      ? preferred
+      : [...preferred, ...runnable.map(toSelection)];
+  const seen = new Set<string>();
+  return candidates.flatMap((selection) => {
+    const provider = providers.find((p) => p.instanceId === selection.instanceId);
+    if (!provider) return [];
+    const { driver } = provider;
+    const quotaBlock = delegationQuotaBlock(provider, selection.model, options.nowMs);
+    if (quotaBlock && !options.includeBlocked) return [];
+    if (!driver || seen.has(delegationModelKey(selection))) return [];
+    seen.add(delegationModelKey(selection));
+    return [{ driver, selection, quotaBlock }];
+  });
 }
