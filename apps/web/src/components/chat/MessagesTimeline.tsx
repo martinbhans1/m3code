@@ -72,6 +72,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
+import { ChatImage } from "./ChatImage";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderCard } from "./HtmlRenderFrame";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -393,19 +394,21 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useStableRows(rawRows);
+  // An activity update can replace navigation callbacks. Keep the reference
+  // passed to Markdown stable or its renderers remount every visible screenshot.
+  const threadRef = useMemo(() => parseScopedThreadKey(routeThreadKey), [routeThreadKey]);
   // Older turns arrive without their steps. One only has a row here once it is
   // opened, so that is when its steps are fetched.
   const deferredTurnIds = useMemo(() => deriveDeferredTurnIds(rows), [rows]);
   const hasDeferredTurns = deferredTurnIds.size > 0;
   useEffect(() => {
-    const threadRef = parseScopedThreadKey(routeThreadKey);
     if (!threadRef) {
       return;
     }
     for (const turnId of deferredTurnIds) {
       void loadTurnActivities(threadRef, turnId);
     }
-  }, [deferredTurnIds, routeThreadKey]);
+  }, [deferredTurnIds, threadRef]);
   useEffect(() => {
     // Steps still being fetched will insert more rows; settle after those.
     if (!foldToggleSettling || hasDeferredTurns) {
@@ -534,7 +537,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({
       timestampFormat,
       routeThreadKey,
-      threadRef: parseScopedThreadKey(routeThreadKey),
+      threadRef,
       markdownCwd,
       resolvedTheme,
       workspaceRoot,
@@ -551,6 +554,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [
       timestampFormat,
       routeThreadKey,
+      threadRef,
       markdownCwd,
       resolvedTheme,
       workspaceRoot,
@@ -1117,7 +1121,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                       ctx.onImageExpand(preview);
                     }}
                   >
-                    <img
+                    <ChatImage
+                      sizeKey={JSON.stringify([
+                        "attachment",
+                        ctx.activeThreadEnvironmentId,
+                        image.id,
+                      ])}
+                      placeholderHeight={72}
                       src={image.previewUrl}
                       alt={image.name}
                       className="block h-auto max-h-[220px] w-full object-cover"

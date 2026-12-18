@@ -1,7 +1,6 @@
 import "../../index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
-import { createRef } from "react";
+import { buildProps } from "./MessagesTimeline.fixtures";
 import type { LegendListRef } from "@legendapp/list/react";
 import { page } from "vite-plus/test/browser";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -53,29 +52,6 @@ vi.mock("@legendapp/list/react", async () => {
 import { MessagesTimeline } from "./MessagesTimeline";
 
 const MESSAGE_CREATED_AT = "2026-04-13T12:00:00.000Z";
-
-function buildProps() {
-  return {
-    isWorking: false,
-    activeTurnInProgress: false,
-    activeTurnStartedAt: null,
-    listRef: createRef<LegendListRef | null>(),
-    latestTurn: null,
-    turnDiffSummaryByAssistantMessageId: new Map(),
-    routeThreadKey: "environment-local:thread-1",
-    onOpenTurnDiff: vi.fn(),
-    revertTurnCountByUserMessageId: new Map(),
-    onRevertUserMessage: vi.fn(),
-    isRevertingCheckpoint: false,
-    onImageExpand: vi.fn(),
-    activeThreadEnvironmentId: EnvironmentId.make("environment-local"),
-    markdownCwd: undefined,
-    resolvedTheme: "dark" as const,
-    timestampFormat: "24-hour" as const,
-    workspaceRoot: undefined,
-    onIsAtEndChange: vi.fn(),
-  };
-}
 
 function buildLongUserMessageText(tail = "deep hidden detail only after expand") {
   return Array.from({ length: 9 }, (_, index) =>

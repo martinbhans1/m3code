@@ -42,6 +42,7 @@ import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { MarkdownMath } from "./chat/MarkdownMath";
 import { openExpandedImage } from "./chat/expandedImageStore";
+import { ChatImage } from "./chat/ChatImage";
 import { MERMAID_FENCE_LANGUAGE, mermaidFenceView } from "../lib/markdownDiagram";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
@@ -977,7 +978,13 @@ const MarkdownImage = memo(function MarkdownImage(props: {
   if (!props.src || !/^(https?:|data:image\/)/i.test(props.src)) {
     return props.alt ? <span className="text-muted-foreground">[{props.alt}]</span> : null;
   }
-  return <ExpandableMarkdownImage src={props.src} alt={props.alt} />;
+  return (
+    <ExpandableMarkdownImage
+      src={props.src}
+      alt={props.alt}
+      sizeKey={/^https?:/i.test(props.src) ? props.src : null}
+    />
+  );
 });
 
 export const LocalMarkdownImage = memo(function LocalMarkdownImage(props: {
@@ -997,12 +1004,19 @@ export const LocalMarkdownImage = memo(function LocalMarkdownImage(props: {
       <span className="my-2 block h-40 w-full max-w-md animate-pulse rounded-lg bg-muted/40" />
     );
   }
-  return <ExpandableMarkdownImage src={url} alt={props.alt} />;
+  return (
+    <ExpandableMarkdownImage
+      src={url}
+      alt={props.alt}
+      sizeKey={JSON.stringify(["local", props.environmentId, props.path])}
+    />
+  );
 });
 
 const ExpandableMarkdownImage = memo(function ExpandableMarkdownImage(props: {
   readonly src: string;
   readonly alt: string;
+  readonly sizeKey: string | null;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (failedSrc === props.src) {
@@ -1013,18 +1027,18 @@ const ExpandableMarkdownImage = memo(function ExpandableMarkdownImage(props: {
     );
   }
   return (
-    <>
-      <img
-        src={props.src}
-        alt={props.alt}
-        loading="lazy"
-        className={MARKDOWN_IMAGE_CLASS_NAME}
-        onClick={() =>
-          openExpandedImage({ images: [{ src: props.src, name: props.alt || "Image" }], index: 0 })
-        }
-        onError={() => setFailedSrc(props.src)}
-      />
-    </>
+    <ChatImage
+      sizeKey={props.sizeKey}
+      placeholderHeight={160}
+      src={props.src}
+      alt={props.alt}
+      loading="lazy"
+      className={MARKDOWN_IMAGE_CLASS_NAME}
+      onClick={() =>
+        openExpandedImage({ images: [{ src: props.src, name: props.alt || "Image" }], index: 0 })
+      }
+      onError={() => setFailedSrc(props.src)}
+    />
   );
 });
 

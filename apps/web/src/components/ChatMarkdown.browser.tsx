@@ -352,6 +352,46 @@ describe("ChatMarkdown", () => {
     }
   });
 
+  it("reserves a screenshot's height across virtualized remounts and signed URL changes", async () => {
+    const host = document.createElement("div");
+    host.style.width = "760px";
+    document.body.append(host);
+    const root = createRoot(host);
+    const mount = (version: number, height: number) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="${height}"/>`;
+      resolveAssetPathMock.mockReturnValueOnce(
+        "data:image/svg+xml," + encodeURIComponent(svg) + "#" + version,
+      );
+      flushSync(() =>
+        root.render(
+          <ChatMarkdown
+            key={version}
+            text="![Shot](C:/shots/reserved.png)"
+            cwd="/repo"
+            threadRef={threadRef}
+          />,
+        ),
+      );
+      return host.querySelector("img")!;
+    };
+    try {
+      const first = mount(1, 705);
+      await vi.waitFor(() => expect(first.naturalHeight).toBe(705));
+      const initialHeight = first.offsetHeight;
+      expect(initialHeight).toBeGreaterThan(300);
+      const second = mount(2, 1760);
+      // Synchronous layout, before the new image has decoded.
+      expect(second.offsetHeight).toBe(initialHeight);
+      await vi.waitFor(() => expect(second.naturalHeight).toBe(1760));
+      expect(second.offsetHeight).toBeGreaterThan(initialHeight);
+      const updatedHeight = second.offsetHeight;
+      expect(mount(3, 1760).offsetHeight).toBe(updatedHeight);
+    } finally {
+      root.unmount();
+      host.remove();
+    }
+  });
+
   it("shows a picture an agent saved on the computer through a signed server link", async () => {
     const screen = await render(
       <ChatMarkdown
