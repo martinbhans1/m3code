@@ -98,6 +98,12 @@ const benchmark = Effect.gen(function* () {
         payload_event_sequence = NULL
       WHERE payload_event_sequence IS NOT NULL`;
   }
+  const messages = process.argv.includes("--messages") ? 10000 : 0;
+  if (messages) {
+    yield* sql`WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<10000)
+    INSERT INTO projection_thread_messages(message_id,thread_id,turn_id,role,text,is_streaming,created_at,updated_at)
+    SELECT 'm-'||n,${threadId},NULL,'user',printf('%0256d',n),0,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z' FROM series`;
+  }
   const open = query.getThreadStreamSnapshot(threadId, "recent-timeline");
   const timings = [];
   for (let i = 0; i < 9; i++) {
@@ -122,6 +128,7 @@ const benchmark = Effect.gen(function* () {
     ),
   );
   const thread = Option.getOrThrow(snapshot.thread);
+  assert.equal(thread.messages.length, messages);
   const original = Option.getOrThrow(
     yield* query.getThreadDetailById(threadId, { activities: "all" }),
   );
@@ -134,6 +141,7 @@ const benchmark = Effect.gen(function* () {
   const older = yield* query.getTurnTimelineActivities(threadId, TurnId.make("turn-0"));
   assert.equal(older.length, steps);
   return {
+    messages,
     turns,
     steps,
     seedMs,

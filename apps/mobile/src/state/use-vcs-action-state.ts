@@ -1,3 +1,4 @@
+import { useForegroundClock } from "./use-foreground-clock";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type VcsActionState,
@@ -8,7 +9,7 @@ import {
   getVcsActionTargetKey,
   vcsActionStateAtom,
 } from "@t3tools/client-runtime";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
@@ -103,9 +104,9 @@ const EMPTY_PROGRESS: GitActionProgress = {
   description: null,
 };
 
-function formatElapsedSeconds(ms: number | null): string | null {
+function formatElapsedSeconds(ms: number | null, now: number): string | null {
   if (ms === null) return null;
-  const elapsed = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  const elapsed = Math.max(0, Math.floor((now - ms) / 1000));
   if (elapsed < 2) return null;
   return `Running for ${elapsed}s`;
 }
@@ -114,34 +115,12 @@ export function useGitActionProgress(target: VcsActionTarget): GitActionProgress
   const actionState = useVcsActionState(target);
   const { result } = useGitActionResultNotification();
 
-  const [, forceUpdate] = useState(0);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const startElapsedTimer = useCallback(() => {
-    if (intervalRef.current) return;
-    intervalRef.current = setInterval(() => forceUpdate((n) => n + 1), 1000);
-  }, []);
-
-  const stopElapsedTimer = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (actionState.isRunning) {
-      startElapsedTimer();
-    } else {
-      stopElapsedTimer();
-    }
-    return stopElapsedTimer;
-  }, [actionState.isRunning, startElapsedTimer, stopElapsedTimer]);
+  const now = useForegroundClock(actionState.isRunning && actionState.lastOutputLine == null);
 
   if (actionState.isRunning) {
     const description =
       actionState.lastOutputLine ??
-      formatElapsedSeconds(actionState.hookStartedAtMs ?? actionState.phaseStartedAtMs);
+      formatElapsedSeconds(actionState.hookStartedAtMs ?? actionState.phaseStartedAtMs, now);
     return {
       phase: "running",
       label: actionState.currentLabel,

@@ -1,5 +1,6 @@
 import { useCallback, type ComponentType } from "react";
 import {
+  ActivityIcon,
   ArchiveIcon,
   ArrowLeftIcon,
   BotIcon,
@@ -29,6 +30,7 @@ export type SettingsSectionPath =
   | "/settings/general"
   | "/settings/keybindings"
   | "/settings/providers"
+  | "/settings/diagnostics"
   | "/settings/usage"
   | "/settings/database"
   | "/settings/tool-servers"
@@ -49,6 +51,7 @@ export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
   { label: "Tool servers", to: "/settings/tool-servers", icon: PlugIcon },
   { label: "Source Control", to: "/settings/source-control", icon: GitBranchIcon },
   { label: "Connections", to: "/settings/connections", icon: Link2Icon },
+  { label: "Diagnostics", to: "/settings/diagnostics", icon: ActivityIcon },
   { label: "Archive", to: "/settings/archived", icon: ArchiveIcon },
 ];
 

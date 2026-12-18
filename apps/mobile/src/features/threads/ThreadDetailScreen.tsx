@@ -1,3 +1,4 @@
+import { useForegroundClock } from "../../state/use-foreground-clock";
 import type {
   ApprovalRequestId,
   EnvironmentId,
@@ -198,14 +199,7 @@ const WORKING_INDICATOR_HEIGHT = 44;
 const WorkingDurationPill = memo(function WorkingDurationPill(props: {
   readonly startedAt: string;
 }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1_000);
-    return () => clearInterval(intervalId);
-  }, [props.startedAt]);
+  const nowMs = useForegroundClock();
 
   const durationLabel = formatElapsed(props.startedAt, new Date(nowMs).toISOString()) ?? "0s";
 

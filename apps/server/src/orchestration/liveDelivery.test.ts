@@ -1,4 +1,4 @@
-import { EventId, ThreadId, type OrchestrationEvent } from "@t3tools/contracts";
+import { MessageId, EventId, ThreadId, type OrchestrationEvent } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -75,6 +75,48 @@ it.effect("routes to matching subscribers and ends a stalled stream at capacity"
       const result = yield* stalled.pipe(Stream.runCollect);
       assert.equal(result.length, 2048);
       assert.equal(result.at(-1)?.sequence, 2048);
+    }),
+  ),
+);
+
+it.effect("isolates twenty idle chats from ten concurrent replies and five tool streams", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const hub = createThreadEventHub();
+      const ids = Array.from({ length: 35 }, (_, i) => ThreadId.make("chat-" + i));
+      const streams = yield* Effect.forEach(ids, (id) => hub.subscribe(id));
+      let sequence = 0;
+      for (let step = 0; step < 100; step++) {
+        for (const [i, id] of ids.entries()) {
+          if (i >= 15) continue;
+          const event = update(++sequence, "tool", "tool.updated", id);
+          if (i >= 10) hub.publish(event);
+          else
+            hub.publish({
+              ...event,
+              type: "thread.message-sent",
+              payload: {
+                threadId: id,
+                role: "assistant",
+                messageId: MessageId.make("reply-" + id),
+                text: String(step),
+                streaming: true,
+                turnId: null,
+                replyToMessageId: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+        }
+      }
+      for (const [i, id] of ids.entries()) {
+        const end = ++sequence;
+        hub.publish(update(end, "tool", "tool.completed", id));
+        const rows = yield* streams[i]!.pipe(Stream.take(i < 15 ? 101 : 1), Stream.runCollect);
+        assert.equal(rows.at(-1)?.sequence, end);
+        assert.isTrue(rows.every((row) => row.aggregateId === id));
+        if (i < 10) assert.equal(compactUpdates(rows, false).length, 101);
+      }
     }),
   ),
 );

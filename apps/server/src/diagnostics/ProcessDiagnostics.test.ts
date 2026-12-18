@@ -1,3 +1,4 @@
+import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -180,6 +181,29 @@ describe("ProcessDiagnostics", () => {
     }),
   );
 
+  it.effect("reads Windows process counters in one bulk query", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = (command as unknown as { args: string[] }).args;
+        const script = args.at(-1)!;
+        expect(
+          script.match(/Get-CimInstance Win32_PerfFormattedData_PerfProc_Process/g),
+        ).toHaveLength(1);
+        expect(script).not.toContain("-Filter");
+        return Effect.succeed(
+          mockHandle({
+            stdout: `[{"ProcessId":4242,"ParentProcessId":${process.pid},"Name":"codex","WorkingSetSize":1024,"PercentProcessorTime":12}]`,
+          }),
+        );
+      });
+      const result = yield* ProcessDiagnostics.readProcessRows.pipe(
+        Effect.provideService(HostProcessPlatform, "win32"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      expect(result[0]?.cpuPercent).toBe(12);
+    }),
+  );
+
   it.effect("queries processes through the ChildProcessSpawner service", () =>
     Effect.gen(function* () {
       const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
@@ -207,6 +231,7 @@ describe("ProcessDiagnostics", () => {
       const diagnostics = yield* Effect.service(ProcessDiagnostics.ProcessDiagnostics).pipe(
         Effect.flatMap((pd) => pd.read),
         Effect.provide(layer),
+        Effect.provideService(HostProcessPlatform, "linux"),
       );
 
       expect(diagnostics.processes.map((process) => process.pid)).toEqual([4242]);

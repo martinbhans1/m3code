@@ -1,3 +1,4 @@
+import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -303,6 +304,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
         yield* ProviderAuthenticationRunner.ProviderAuthenticationRunner;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const config = yield* ServerConfig;
+      const diagnosticsFs = yield* FileSystem.FileSystem;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const serverSettings = yield* ServerSettingsService;
       const startup = yield* ServerRuntimeStartup;
@@ -1235,9 +1237,20 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
             },
           ),
         [WS_METHODS.serverGetProcessDiagnostics]: (_input) =>
-          observeRpcEffect(WS_METHODS.serverGetProcessDiagnostics, processDiagnostics.read, {
-            "rpc.aggregate": "server",
-          }),
+          observeRpcEffect(
+            WS_METHODS.serverGetProcessDiagnostics,
+            processDiagnostics.read.pipe(
+              Effect.flatMap((result) =>
+                diagnosticsFs.stat(config.dbPath).pipe(
+                  Effect.map((info) => ({ ...result, databaseBytes: Number(info.size) })),
+                  Effect.orElseSucceed(() => result),
+                ),
+              ),
+            ),
+            {
+              "rpc.aggregate": "server",
+            },
+          ),
         [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
           observeRpcEffect(
             WS_METHODS.serverGetProcessResourceHistory,

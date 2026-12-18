@@ -1204,6 +1204,7 @@ describe("GeneralSettingsPanel observability", () => {
       server: {
         getProcessDiagnostics: vi.fn().mockResolvedValue({
           serverPid: 1234,
+          databaseBytes: 1048576,
           readAt: makeUtc("2036-04-07T00:00:00.000Z"),
           processCount: 0,
           totalRssBytes: 0,
@@ -1246,6 +1247,10 @@ describe("GeneralSettingsPanel observability", () => {
       </AppAtomRegistryProvider>,
     );
 
+    await page.getByRole("button", { name: "Run benchmark" }).click();
+    await expect.element(page.getByText("Append", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("1.00 MB", { exact: true }).first()).toBeInTheDocument();
+    await page.getByRole("button", { name: "Clear history" }).click();
     const openLogsButton = page.getByLabelText("Open logs folder");
     await openLogsButton.click();
 

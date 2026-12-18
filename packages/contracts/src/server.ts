@@ -388,6 +388,7 @@ export const ServerProcessDiagnosticsEntry = Schema.Struct({
 export type ServerProcessDiagnosticsEntry = typeof ServerProcessDiagnosticsEntry.Type;
 
 export const ServerProcessDiagnosticsResult = Schema.Struct({
+  databaseBytes: Schema.optional(NonNegativeInt),
   serverPid: PositiveInt,
   readAt: Schema.DateTimeUtc,
   processCount: NonNegativeInt,

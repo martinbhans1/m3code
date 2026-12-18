@@ -20,11 +20,11 @@ function record(direction: "sent" | "received", data: unknown) {
   for (const listener of listeners) listener(direction, bytes);
 }
 export function trackSocket(socket: WebSocket) {
-  if (typeof document === "undefined" || typeof socket.send !== "function") return;
+  if (!("document" in globalThis) || typeof socket.send !== "function") return;
   socket.addEventListener("message", (event) => record("received", event.data));
-  const send = socket.send.bind(socket);
+  const send = socket.send;
   socket.send = (data) => {
-    send(data);
+    Reflect.apply(send, socket, [data]);
     record("sent", data);
   };
 }

@@ -841,6 +841,46 @@ function retainThreadScopedRecord<T>(
   ) as Record<ThreadId, T>;
 }
 
+function withoutThreadContent(state: EnvironmentState, threadId: ThreadId): EnvironmentState {
+  const { [threadId]: _removedMessageIds, ...messageIdsByThreadId } = state.messageIdsByThreadId;
+  const { [threadId]: _removedMessages, ...messageByThreadId } = state.messageByThreadId;
+  const { [threadId]: _removedActivityIds, ...activityIdsByThreadId } = state.activityIdsByThreadId;
+  const { [threadId]: _removedActivities, ...activityByThreadId } = state.activityByThreadId;
+  const { [threadId]: _removedPlanIds, ...proposedPlanIdsByThreadId } =
+    state.proposedPlanIdsByThreadId;
+  const { [threadId]: _removedPlans, ...proposedPlanByThreadId } = state.proposedPlanByThreadId;
+  const { [threadId]: _removedTurnDiffIds, ...turnDiffIdsByThreadId } = state.turnDiffIdsByThreadId;
+  const { [threadId]: _removedTurnDiffs, ...turnDiffSummaryByThreadId } =
+    state.turnDiffSummaryByThreadId;
+  return {
+    ...state,
+    messageIdsByThreadId,
+    messageByThreadId,
+    activityIdsByThreadId,
+    activityByThreadId,
+    proposedPlanIdsByThreadId,
+    proposedPlanByThreadId,
+    turnDiffIdsByThreadId,
+    turnDiffSummaryByThreadId,
+  };
+}
+
+// Keep navigation and session state available. The next subscription
+// rehydrates detail atomically. A fresh shell releases the derived WeakMap entry.
+export function releaseThreadContent(
+  state: AppState,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+) {
+  const env = getStoredEnvironmentState(state, environmentId);
+  const shell = env.threadShellById[threadId];
+  if (!shell) return state;
+  return commitEnvironmentState(state, environmentId, {
+    ...withoutThreadContent(env, threadId),
+    threadShellById: { ...env.threadShellById, [threadId]: { ...shell } },
+  });
+}
+
 function removeThreadState(state: EnvironmentState, threadId: ThreadId): EnvironmentState {
   const shell = state.threadShellById[threadId];
   if (!shell) {
@@ -864,34 +904,16 @@ function removeThreadState(state: EnvironmentState, threadId: ThreadId): Environ
   const { [threadId]: _removedShell, ...threadShellById } = state.threadShellById;
   const { [threadId]: _removedSession, ...threadSessionById } = state.threadSessionById;
   const { [threadId]: _removedTurnState, ...threadTurnStateById } = state.threadTurnStateById;
-  const { [threadId]: _removedMessageIds, ...messageIdsByThreadId } = state.messageIdsByThreadId;
-  const { [threadId]: _removedMessages, ...messageByThreadId } = state.messageByThreadId;
-  const { [threadId]: _removedActivityIds, ...activityIdsByThreadId } = state.activityIdsByThreadId;
-  const { [threadId]: _removedActivities, ...activityByThreadId } = state.activityByThreadId;
-  const { [threadId]: _removedPlanIds, ...proposedPlanIdsByThreadId } =
-    state.proposedPlanIdsByThreadId;
-  const { [threadId]: _removedPlans, ...proposedPlanByThreadId } = state.proposedPlanByThreadId;
-  const { [threadId]: _removedTurnDiffIds, ...turnDiffIdsByThreadId } = state.turnDiffIdsByThreadId;
-  const { [threadId]: _removedTurnDiffs, ...turnDiffSummaryByThreadId } =
-    state.turnDiffSummaryByThreadId;
   const { [threadId]: _removedSidebarSummary, ...sidebarThreadSummaryById } =
     state.sidebarThreadSummaryById;
 
   return {
-    ...state,
+    ...withoutThreadContent(state, threadId),
     threadIds: nextThreadIds,
     threadIdsByProjectId: nextThreadIdsByProjectId,
     threadShellById,
     threadSessionById,
     threadTurnStateById,
-    messageIdsByThreadId,
-    messageByThreadId,
-    activityIdsByThreadId,
-    activityByThreadId,
-    proposedPlanIdsByThreadId,
-    proposedPlanByThreadId,
-    turnDiffIdsByThreadId,
-    turnDiffSummaryByThreadId,
     sidebarThreadSummaryById,
   };
 }

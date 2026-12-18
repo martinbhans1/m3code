@@ -78,6 +78,7 @@ import {
 } from "./connection";
 import {
   useStore,
+  releaseThreadContent,
   selectProjectsAcrossEnvironments,
   selectSidebarThreadSummaryByRef,
   selectThreadByRef,
@@ -530,6 +531,13 @@ function reconcileThreadDetailSubscriptionsForEnvironment(
   }
 }
 
+function evictIdleThread(entry: ThreadDetailSubscriptionEntry) {
+  const key = getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId);
+  if (disposeThreadDetailSubscriptionByKey(key)) {
+    useStore.setState((state) => releaseThreadContent(state, entry.environmentId, entry.threadId));
+  }
+}
+
 function scheduleThreadDetailSubscriptionEviction(entry: ThreadDetailSubscriptionEntry): void {
   clearThreadDetailSubscriptionEviction(entry);
   if (!shouldEvictThreadDetailSubscription(entry)) {
@@ -548,9 +556,7 @@ function scheduleThreadDetailSubscriptionEviction(entry: ThreadDetailSubscriptio
     if (!shouldEvictThreadDetailSubscription(currentEntry)) {
       return;
     }
-    disposeThreadDetailSubscriptionByKey(
-      getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId),
-    );
+    evictIdleThread(currentEntry);
   }, THREAD_DETAIL_SUBSCRIPTION_IDLE_EVICTION_MS);
 }
 
@@ -563,11 +569,11 @@ function evictIdleThreadDetailSubscriptionsToCapacity(): void {
     .filter(([, entry]) => shouldEvictThreadDetailSubscription(entry))
     .toSorted(([, left], [, right]) => left.lastAccessedAt - right.lastAccessedAt);
 
-  for (const [key] of idleEntries) {
+  for (const [, entry] of idleEntries) {
     if (threadDetailSubscriptions.size <= MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS) {
       return;
     }
-    disposeThreadDetailSubscriptionByKey(key);
+    evictIdleThread(entry);
   }
 }
 

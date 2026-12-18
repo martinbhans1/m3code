@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { WsRpcClient } from "@t3tools/client-runtime";
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -639,6 +640,63 @@ describe("retainThreadDetailSubscription", () => {
     documentTarget.dispatchEvent(new Event("visibilitychange"));
     expect(mockConnectionReconnects[0]).toHaveBeenCalledTimes(1);
 
+    stop();
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("releases idle conversation bodies after 50 chats and eight simulated hours", async () => {
+    const {
+      retainThreadDetailSubscription,
+      startEnvironmentConnectionService,
+      resetEnvironmentServiceForTests,
+    } = await import("./service");
+    const { useStore } = await import("../../store");
+    const stop = startEnvironmentConnectionService(new QueryClient());
+    const env = EnvironmentId.make("env-1");
+    const threads = Array.from(
+      { length: 50 },
+      (_, i) => makeThreadShellSnapshot({ threadId: ThreadId.make("bench-" + i) }).threads[0]!,
+    );
+    mockCreateEnvironmentConnection.mock.calls[0]![0].syncShellSnapshot(
+      { ...makeThreadShellSnapshot({ threadId: threads[0]!.id }), threads },
+      env,
+    );
+    const bodies = () =>
+      Object.values(useStore.getState().environmentStateById[env]!.messageByThreadId)
+        .flatMap(Object.values)
+        .reduce((n, m) => n + m.text.length, 0);
+    for (const thread of threads) {
+      const release = retainThreadDetailSubscription(env, thread.id);
+      const id = MessageId.make("m-" + thread.id);
+      useStore.getState().syncServerThreadDetail(
+        {
+          ...thread,
+          deletedAt: null,
+          messages: [
+            {
+              id,
+              replyToMessageId: null,
+              role: "user",
+              text: thread.id.padEnd(131072, "x"),
+              createdAt: thread.createdAt,
+              updatedAt: thread.updatedAt,
+              turnId: null,
+              streaming: false,
+            },
+          ],
+          activities: [],
+          proposedPlans: [],
+          checkpoints: [],
+        },
+        env,
+      );
+      release();
+    }
+    const warm = bodies();
+    await vi.advanceTimersByTimeAsync(8 * 3600000);
+    expect(warm).toBe(32 * 131072);
+    expect(bodies()).toBe(0);
+    expect(useStore.getState().environmentStateById[env]!.threadIds).toHaveLength(50);
     stop();
     await resetEnvironmentServiceForTests();
   });

@@ -7,7 +7,7 @@ import {
   InfoIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useCallback, useMemo, useState, type ReactNode } from "react";
 import type {
   ServerProcessDiagnosticsEntry,
   ServerProcessResourceHistorySummary,
@@ -16,6 +16,9 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
+import { watchSocketTraffic } from "@t3tools/client-runtime";
+import { APP_VERSION } from "../../branding";
+import { runWorkLogSample, readSamples, saveSamples, type Sample } from "./performanceSamples";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { resolveAndPersistPreferredEditor } from "../../editorPreferences";
@@ -802,6 +805,175 @@ function DiagnosticsRefreshButton({
   );
 }
 
+function RuntimePerformance({
+  databaseBytes,
+  processes,
+}: {
+  databaseBytes: number | undefined;
+  processes: readonly ServerProcessDiagnosticsEntry[];
+}) {
+  const [stats, setStats] = useState({ sent: 0, received: 0, fps: 0, slow: 0 });
+  const [history, setHistory] = useState<Sample[]>(readSamples);
+  const [running, setRunning] = useState(false);
+  const [saved, setSaved] = useState(true);
+  useEffect(() => {
+    const traffic = { sent: 0, received: 0 };
+    const stop = watchSocketTraffic((direction, bytes) => {
+      if (!document.hidden) traffic[direction] += bytes;
+    });
+    let frames = 0,
+      slow = 0,
+      last = performance.now(),
+      start = last,
+      handle = 0;
+    function tick(now: number) {
+      if (now - last > 50) slow++;
+      last = now;
+      frames++;
+      const elapsed = now - start;
+      if (elapsed >= 1000) {
+        setStats({
+          fps: Math.round((frames * 1000) / elapsed),
+          slow,
+          sent: Math.round((traffic.sent * 1000) / elapsed),
+          received: Math.round((traffic.received * 1000) / elapsed),
+        });
+        start = now;
+        frames = slow = traffic.sent = traffic.received = 0;
+      }
+      handle = requestAnimationFrame(tick);
+    }
+    function resume() {
+      start = last = performance.now();
+      frames = slow = traffic.sent = traffic.received = 0;
+    }
+    document.addEventListener("visibilitychange", resume);
+    handle = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(handle);
+      stop();
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, []);
+  const providers = processes.filter((p) =>
+    /(?:^|[\\/"\s])(?:claude|codex|gemini|cursor-agent|grok|opencode|antigravity)(?:\.exe|\.cmd|\.js)?(?:$|["\s])/i.test(
+      p.command,
+    ),
+  );
+  const previous = history.find((s) => s.bytes !== undefined)?.bytes;
+  const change =
+    databaseBytes !== undefined && previous !== undefined ? databaseBytes - previous : null;
+  async function measure() {
+    setRunning(true);
+    try {
+      const ms = await runWorkLogSample();
+      const next = [
+        {
+          time: Date.now(),
+          version: APP_VERSION,
+          build: import.meta.env.APP_BUILD ?? "dev",
+          ms,
+          ...(databaseBytes === undefined ? {} : { bytes: databaseBytes }),
+        },
+        ...history,
+      ].slice(0, 20);
+      setHistory(next);
+      setSaved(saveSamples(next));
+    } finally {
+      setRunning(false);
+    }
+  }
+  return (
+    <>
+      <SettingsSection title="Window performance">
+        <StatsGrid>
+          <StatBlock label="Received" value={formatBytes(stats.received) + "/s"} />
+          <StatBlock label="Sent" value={formatBytes(stats.sent) + "/s"} />
+          <StatBlock label="Frames / sec" value={String(stats.fps)} />
+          <StatBlock label="Frames over 50 ms" value={String(stats.slow)} />
+        </StatsGrid>
+        <p className="px-4 pb-3 text-xs text-muted-foreground">
+          Visible window only. WebSocket payloads exclude transport overhead. Frame timing runs
+          while this panel is open.
+        </p>
+      </SettingsSection>
+      <SettingsSection
+        title="Benchmark history"
+        headerAction={
+          <Button size="xs" variant="outline" disabled={running} onClick={() => void measure()}>
+            {running ? "Measuring..." : "Run benchmark"}
+          </Button>
+        }
+      >
+        <div className="space-y-3 px-4 py-3 text-xs">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 font-medium tabular-nums">
+            <span>
+              Local SQLite{" "}
+              {databaseBytes === undefined ? "unavailable" : formatBytes(databaseBytes)}{" "}
+              {change !== null
+                ? `(${change >= 0 ? "+" : "-"}${formatBytes(Math.abs(change))} since last run)`
+                : ""}
+            </span>
+            <span>
+              Provider processes {providers.length} /{" "}
+              {formatBytes(providers.reduce((n, p) => n + p.rssBytes, 0))}
+            </span>
+          </div>
+          <p className="text-muted-foreground">
+            Compare the median time to append to 5,000 tool events across builds. The last 20 runs
+            stay on this device. SQLite excludes the write-ahead log. Provider counts estimate CLI
+            matches in the process list below.
+          </p>
+          {!saved && (
+            <p>Local storage unavailable. Results will disappear when you leave this page.</p>
+          )}
+          {history.length > 0 && (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full whitespace-nowrap text-left tabular-nums">
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      <th>Run</th>
+                      <th>Version / build</th>
+                      <th className="text-right">Append</th>
+                      <th className="text-right">SQLite</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((s) => (
+                      <tr key={s.time} className="border-t border-border/60">
+                        <td className="py-2 pr-3">{new Date(s.time).toLocaleString()}</td>
+                        <td>
+                          {s.version} / {s.build.slice(0, 16).replace("T", " ")}
+                        </td>
+                        <td className="text-right">{s.ms.toFixed(2)} ms</td>
+                        <td className="text-right">
+                          {s.bytes === undefined ? "-" : formatBytes(s.bytes)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={running}
+                onClick={() => {
+                  setSaved(saveSamples([]));
+                  setHistory([]);
+                }}
+              >
+                Clear history
+              </Button>
+            </>
+          )}
+        </div>
+      </SettingsSection>
+    </>
+  );
+}
+
 export function DiagnosticsSettingsPanel() {
   const observability = useServerObservability();
   const availableEditors = useServerAvailableEditors();
@@ -854,6 +1026,12 @@ export function DiagnosticsSettingsPanel() {
   }, [availableEditors, observability?.logsDirectoryPath]);
 
   const isInitialLoading = isPending && data === null;
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden && !isProcessPending) refreshProcesses();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [refreshProcesses, isProcessPending]);
   const isProcessInitialLoading = isProcessPending && processData === null;
   const signalProcess = useCallback(
     (pid: number, signal: ServerProcessSignal) => {
@@ -913,6 +1091,10 @@ export function DiagnosticsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <RuntimePerformance
+        databaseBytes={processData?.databaseBytes}
+        processes={processData?.processes ?? []}
+      />
       <SettingsSection
         title="Live Processes"
         headerAction={

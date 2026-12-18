@@ -261,6 +261,45 @@ describe("createEnvironmentConnection", () => {
     await connection.dispose();
   });
 
+  it("refreshes the mobile disk cache on empty resume and requires matching cached state", async () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const { client, cursor, emitItem } = createTestClient();
+    const applyShellEvent = vi.fn();
+    const syncShellSnapshot = vi.fn();
+
+    let available = true;
+    const connection = createEnvironmentConnection({
+      kind: "saved",
+      knownEnvironment: {
+        id: "env-1",
+        label: "Remote env",
+        source: "manual",
+        target: {
+          httpBaseUrl: "http://example.test",
+          wsBaseUrl: "ws://example.test",
+        },
+        environmentId,
+      },
+      client,
+      onShellResubscribe: vi.fn(),
+      readShellSnapshot: () => (available ? syncShellSnapshot.mock.calls[0]?.[0] : null),
+      applyShellEvent,
+      syncShellSnapshot,
+    });
+
+    await connection.ensureBootstrapped();
+
+    const pending = connection.reconnect();
+    await Promise.resolve();
+    expect(cursor()).toEqual({ resumeEpoch: "server-a", afterSequence: 1 });
+    emitItem({ kind: "resumed", snapshotSequence: 1, events: [] });
+    await pending;
+    expect(syncShellSnapshot).toHaveBeenCalledTimes(2);
+    available = false;
+    expect(cursor()).toEqual({});
+    await connection.dispose();
+  });
+
   it("resumes from the last applied event and finishes even an empty reconnect", async () => {
     const environmentId = EnvironmentId.make("env-1");
     const { client, cursor, emitItem } = createTestClient();
