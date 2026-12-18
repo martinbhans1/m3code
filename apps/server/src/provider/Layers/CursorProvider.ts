@@ -43,6 +43,7 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
 } from "../providerMaintenance.ts";
+import { buildCursorAcpSpawnInput } from "../acp/CursorAcpSpawn.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
 import { ProviderAuthenticationActionError } from "../Errors.ts";
 import { CursorListAvailableModelsResponse } from "../acp/CursorAcpExtension.ts";
@@ -400,18 +401,13 @@ const makeCursorAcpProbeRuntime = (
 ) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // Discovery has no user-selected workspace. Keep it out of the server's working directory.
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "m3-cursor-probe-" });
     const acpContext = yield* Layer.build(
       AcpSessionRuntime.layer({
-        spawn: {
-          command: cursorSettings.binaryPath,
-          args: [
-            ...(cursorSettings.apiEndpoint ? (["-e", cursorSettings.apiEndpoint] as const) : []),
-            "acp",
-          ],
-          cwd: process.cwd(),
-          ...(environment ? { env: environment } : {}),
-        },
-        cwd: process.cwd(),
+        spawn: buildCursorAcpSpawnInput(cursorSettings, cwd, environment),
+        cwd,
         clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
         authMethodId: "cursor_login",
         clientCapabilities: CURSOR_PARAMETERIZED_MODEL_PICKER_CAPABILITIES,

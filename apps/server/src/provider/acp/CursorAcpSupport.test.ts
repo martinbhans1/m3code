@@ -2,7 +2,8 @@ import * as Effect from "effect/Effect";
 import type * as EffectAcpSchema from "effect-acp/schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyCursorAcpModelSelection, buildCursorAcpSpawnInput } from "./CursorAcpSupport.ts";
+import { applyCursorAcpModelSelection } from "./CursorAcpSupport.ts";
+import { buildCursorAcpSpawnInput } from "./CursorAcpSpawn.ts";
 
 const parameterizedGpt54ConfigOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
   {
@@ -54,7 +55,7 @@ describe("buildCursorAcpSpawnInput", () => {
   it("builds the default Cursor ACP command", () => {
     expect(buildCursorAcpSpawnInput(undefined, "/tmp/project")).toEqual({
       command: "agent",
-      args: ["acp"],
+      args: ["--trust", "acp"],
       cwd: "/tmp/project",
     });
   });
@@ -70,7 +71,7 @@ describe("buildCursorAcpSpawnInput", () => {
       ),
     ).toEqual({
       command: "/usr/local/bin/agent",
-      args: ["-e", "http://localhost:3000", "acp"],
+      args: ["-e", "http://localhost:3000", "--trust", "acp"],
       cwd: "/tmp/project",
     });
   });

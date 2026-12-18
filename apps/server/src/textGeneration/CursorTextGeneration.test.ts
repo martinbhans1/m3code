@@ -41,7 +41,7 @@ function makeAcpAgentWrapper(dir: string, env: Record<string, string>): string {
     [
       "#!/bin/sh",
       ...Object.entries(env).map(([key, value]) => `export ${key}=${shellSingleQuote(value)}`),
-      'if [ "$1" != "acp" ]; then',
+      'if [ "$*" != "--trust acp" ]; then',
       '  printf "%s\\n" "unexpected args: $*" >&2',
       "  exit 11",
       "fi",

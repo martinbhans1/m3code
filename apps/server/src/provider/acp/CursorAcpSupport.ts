@@ -14,8 +14,9 @@ import {
   AcpSessionRuntime,
   type AcpSessionRuntimeOptions,
   type AcpSessionRuntimeShape,
-  type AcpSpawnInput,
 } from "./AcpSessionRuntime.ts";
+
+import { buildCursorAcpSpawnInput } from "./CursorAcpSpawn.ts";
 
 type CursorAcpRuntimeCursorSettings = Pick<CursorSettings, "apiEndpoint" | "binaryPath">;
 
@@ -32,22 +33,6 @@ export interface CursorAcpModelSelectionErrorContext {
   readonly cause: EffectAcpErrors.AcpError;
   readonly step: "set-config-option" | "set-model";
   readonly configId?: string;
-}
-
-export function buildCursorAcpSpawnInput(
-  cursorSettings: CursorAcpRuntimeCursorSettings | null | undefined,
-  cwd: string,
-  environment?: NodeJS.ProcessEnv,
-): AcpSpawnInput {
-  return {
-    command: cursorSettings?.binaryPath || "agent",
-    args: [
-      ...(cursorSettings?.apiEndpoint ? (["-e", cursorSettings.apiEndpoint] as const) : []),
-      "acp",
-    ],
-    cwd,
-    ...(environment ? { env: environment } : {}),
-  };
 }
 
 export const makeCursorAcpRuntime = (
