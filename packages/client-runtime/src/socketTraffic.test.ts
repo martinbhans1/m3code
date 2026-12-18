@@ -1,5 +1,5 @@
 import { it, vi, expect } from "vite-plus/test";
-import { trackSocket, watchSocketTraffic } from "./socketTraffic";
+import { trackSocket, watchSocketTraffic } from "./socketTraffic.ts";
 it("tracks UTF-8 and binary sizes while subscribed without changing socket delivery", () => {
   vi.stubGlobal("document", {});
   const listener = vi.fn();
