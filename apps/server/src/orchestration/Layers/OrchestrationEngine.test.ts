@@ -103,6 +103,7 @@ describe("OrchestrationEngine", () => {
           nextSequence += 1;
           return savedEvent;
         }),
+      readReplay: () => Stream.empty,
       readFromSequence: () => Stream.empty,
       readAll: () =>
         Stream.fail(
@@ -272,6 +273,7 @@ describe("OrchestrationEngine", () => {
           nextSequence += 1;
           return savedEvent;
         }),
+      readReplay: () => Stream.empty,
       readFromSequence: () => Stream.empty,
       readAll: () => Stream.empty,
     };
@@ -997,6 +999,7 @@ describe("OrchestrationEngine", () => {
         events.push(savedEvent);
         return Effect.succeed(savedEvent);
       },
+      readReplay: () => Stream.empty,
       readFromSequence(sequenceExclusive) {
         return Stream.fromIterable(events.filter((event) => event.sequence > sequenceExclusive));
       },
@@ -1229,6 +1232,7 @@ describe("OrchestrationEngine", () => {
         events.push(savedEvent);
         return Effect.succeed(savedEvent);
       },
+      readReplay: () => Stream.empty,
       readFromSequence(sequenceExclusive) {
         return Stream.fromIterable(events.filter((event) => event.sequence > sequenceExclusive));
       },

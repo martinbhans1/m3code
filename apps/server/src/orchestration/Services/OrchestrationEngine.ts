@@ -17,7 +17,10 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import type { OrchestrationDispatchError } from "../Errors.ts";
-import type { OrchestrationEventStoreError } from "../../persistence/Errors.ts";
+import type {
+  OrchestrationEventStoreError,
+  ReplayBudgetExceeded,
+} from "../../persistence/Errors.ts";
 
 /**
  * OrchestrationEngineShape - Service API for orchestration command and event flow.
@@ -31,7 +34,12 @@ export interface OrchestrationEngineShape {
    */
   readonly readEvents: (
     fromSequenceExclusive: number,
-  ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError, never>;
+    maxJsonBytes?: number,
+  ) => Stream.Stream<
+    OrchestrationEvent,
+    OrchestrationEventStoreError | ReplayBudgetExceeded,
+    never
+  >;
 
   /**
    * Dispatch a validated orchestration command.

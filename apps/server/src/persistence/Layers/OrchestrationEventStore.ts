@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
+  ReplayBudgetExceeded,
   toPersistenceDecodeError,
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
@@ -260,9 +261,46 @@ const makeEventStore = Effect.gen(function* () {
     return readPage(sequenceExclusive, normalizedLimit);
   };
 
+  const readReplay: OrchestrationEventStoreShape["readReplay"] = (
+    sequenceExclusive,
+    maxJsonBytes,
+  ) => {
+    const normalizedLimit = DEFAULT_READ_FROM_SEQUENCE_LIMIT;
+    // SQLite reads octet_length directly from the record header for text columns.
+    // Limit the scan too, so even a cursor at zero costs at most one extra row.
+    return Stream.fromEffect(
+      sql<{ readonly eventCount: number; readonly jsonBytes: number }>`
+        SELECT COUNT(*) AS "eventCount", COALESCE(SUM(bytes), 0) AS "jsonBytes"
+        FROM (
+          SELECT octet_length(payload_json) + octet_length(metadata_json) AS bytes
+          FROM orchestration_events
+          WHERE sequence > ${sequenceExclusive}
+          ORDER BY sequence ASC LIMIT ${normalizedLimit + 1}
+        )
+      `.pipe(
+        Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.replayBudget")),
+        Effect.flatMap(([stats]) => {
+          if (!stats || stats.eventCount > normalizedLimit || stats.jsonBytes > maxJsonBytes) {
+            return Effect.fail(
+              new ReplayBudgetExceeded({
+                message: `Replay exceeds ${normalizedLimit} events or ${maxJsonBytes} JSON bytes. Reload the snapshot before resuming.`,
+              }),
+            );
+          }
+          return Effect.succeed(stats.eventCount);
+        }),
+      ),
+    ).pipe(
+      // The log is append-only. Pin the count to exclude concurrent appends
+      // that were never included in this budget check.
+      Stream.flatMap((count) => readFromSequence(sequenceExclusive, count)),
+    );
+  };
+
   return {
     append,
     readFromSequence,
+    readReplay,
     readAll: () => readFromSequence(0, Number.MAX_SAFE_INTEGER),
   } satisfies OrchestrationEventStoreShape;
 });

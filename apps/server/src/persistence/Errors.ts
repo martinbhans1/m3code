@@ -93,6 +93,10 @@ export class ProviderSessionRepositoryPersistenceError extends Schema.TaggedErro
   }
 }
 
+export class ReplayBudgetExceeded extends Schema.TaggedErrorClass<ReplayBudgetExceeded>()(
+  "ReplayBudgetExceeded",
+  { message: Schema.String },
+) {}
 export type OrchestrationEventStoreError = PersistenceSqlError | PersistenceDecodeError;
 
 export type ProviderSessionRepositoryError =

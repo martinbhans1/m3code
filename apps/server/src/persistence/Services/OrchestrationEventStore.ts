@@ -14,7 +14,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
-import type { OrchestrationEventStoreError } from "../Errors.ts";
+import type { OrchestrationEventStoreError, ReplayBudgetExceeded } from "../Errors.ts";
 
 /**
  * OrchestrationEventStoreShape - Service API for orchestration event persistence.
@@ -45,6 +45,12 @@ export interface OrchestrationEventStoreShape {
     sequenceExclusive: number,
     limit?: number,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError>;
+
+  /** All-or-error RPC replay. Reject oversized reads before fetching any JSON. */
+  readonly readReplay: (
+    sequenceExclusive: number,
+    maxJsonBytes: number,
+  ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError | ReplayBudgetExceeded>;
 
   /**
    * Read all events from the beginning of the stream.

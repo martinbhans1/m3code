@@ -403,8 +403,13 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     Effect.annotateLogs({ sequence: commandReadModel.snapshotSequence }),
   );
 
-  const readEvents: OrchestrationEngineShape["readEvents"] = (fromSequenceExclusive) =>
-    eventStore.readFromSequence(fromSequenceExclusive);
+  const readEvents: OrchestrationEngineShape["readEvents"] = (
+    fromSequenceExclusive,
+    maxJsonBytes,
+  ) =>
+    maxJsonBytes === undefined
+      ? eventStore.readFromSequence(fromSequenceExclusive)
+      : eventStore.readReplay(fromSequenceExclusive, maxJsonBytes);
 
   const dispatch: OrchestrationEngineShape["dispatch"] = (command, guard) =>
     Effect.gen(function* () {

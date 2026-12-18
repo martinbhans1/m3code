@@ -985,14 +985,17 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
                   maximum: Number.MAX_SAFE_INTEGER,
                   minimum: 0,
                 }),
+                8 * 1024 * 1024,
               ),
             ).pipe(
-              Effect.map((events) => Array.from(events)),
               Effect.flatMap(enrichOrchestrationEvents),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationReplayEventsError({
-                    message: "Failed to replay orchestration events",
+                    message:
+                      cause._tag === "ReplayBudgetExceeded"
+                        ? cause.message
+                        : "Failed to replay orchestration events",
                     cause,
                   }),
               ),

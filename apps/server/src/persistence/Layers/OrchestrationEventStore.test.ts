@@ -37,7 +37,7 @@ layer("OrchestrationEventStore", (it) => {
         },
         payload: {
           projectId: ProjectId.make("project-roundtrip"),
-          title: "Roundtrip Project",
+          title: "Roundtrip Project ???",
           workspaceRoot: "/tmp/project-roundtrip",
           defaultModelSelection: null,
           scripts: [],
@@ -66,6 +66,13 @@ layer("OrchestrationEventStore", (it) => {
       assert.equal(replayed.length, 1);
       assert.equal(replayed[0]?.type, "project.created");
       assert.equal(replayed[0]?.metadata.adapterKey, "codex");
+      const bytes =
+        Buffer.byteLength(storedRows[0]!.payloadJson) +
+        Buffer.byteLength(storedRows[0]!.metadataJson);
+      assert.deepEqual(yield* Stream.runCollect(eventStore.readReplay(0, bytes)), replayed);
+      const overflow = yield* Effect.flip(Stream.runCollect(eventStore.readReplay(0, bytes - 1)));
+      assert.equal(overflow._tag, "ReplayBudgetExceeded");
+      assert.deepEqual(yield* Stream.runCollect(eventStore.readReplay(appended.sequence, 0)), []);
     }),
   );
 
@@ -106,6 +113,8 @@ layer("OrchestrationEventStore", (it) => {
         )
       `;
 
+      const over = yield* Effect.flip(Stream.runCollect(eventStore.readReplay(0, 1)));
+      assert.equal(over._tag, "ReplayBudgetExceeded");
       const replayResult = yield* Effect.result(
         Stream.runCollect(eventStore.readFromSequence(0, 10)),
       );
@@ -118,6 +127,21 @@ layer("OrchestrationEventStore", (it) => {
           ),
         );
       }
+    }),
+  );
+  it.effect("rejects overflow instead of silently returning the first thousand events", () =>
+    Effect.gen(function* () {
+      const eventStore = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+      WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<1001)
+      INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
+      SELECT 'count-'||n,'project','counts',n,'project.created','2026-01-01T00:00:00.000Z','server','{}','{}' FROM rows
+    `;
+      const error = yield* Effect.flip(
+        Stream.runCollect(eventStore.readReplay(0, 8 * 1024 * 1024)),
+      );
+      assert.equal(error._tag, "ReplayBudgetExceeded");
     }),
   );
 });
