@@ -37,6 +37,7 @@ import {
 } from "~/session-logic";
 import { useStore } from "~/store";
 import { createThreadSelectorByRef } from "~/storeSelectors";
+import { AgentApprovals, StopAgentButton } from "./AgentControls";
 import { MessagesTimeline, type MessagesTimelineSharedProps } from "./MessagesTimeline";
 
 const MAX_COMPOSER_HEIGHT_PX = 220;
@@ -195,6 +196,13 @@ export function SideChatPanel(props: SideChatPanelProps) {
             Side chat · its own agent, started with this conversation's context
           </div>
         </div>
+        {sideChat && phase === "running" ? (
+          <StopAgentButton
+            threadRef={sideChatRef}
+            title={title}
+            turnId={sideChat.session?.activeTurnId}
+          />
+        ) : null}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -267,6 +275,7 @@ export function SideChatPanel(props: SideChatPanelProps) {
       </div>
 
       <div className="shrink-0 border-t border-border/60 p-2">
+        {sideChat ? <AgentApprovals thread={sideChat} /> : null}
         {sendError ? <p className="px-1 pb-1 text-destructive text-xs">{sendError}</p> : null}
         <div className="flex items-end gap-2 rounded-xl border border-border/80 bg-background px-2 py-1.5 focus-within:border-ring">
           <textarea

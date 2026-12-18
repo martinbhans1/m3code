@@ -61,7 +61,7 @@ function StopTaskButton({ task, onStop }: { task: BackgroundTask; onStop: StopBa
   );
 }
 
-function BackgroundTaskRow({
+export function BackgroundTaskRow({
   task,
   now,
   onStop,
