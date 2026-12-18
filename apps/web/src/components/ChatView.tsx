@@ -228,6 +228,7 @@ import { NoActiveThreadState } from "./NoActiveThreadState";
 import { resolveEffectiveEnvMode, resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
+import { ActiveSideChats } from "./chat/AgentsInspector";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
 import { subagentTranscriptLoader } from "./chat/SubagentTranscript";
 import { SecretRequestCards } from "./chat/SecretRequestCards";
@@ -6487,6 +6488,9 @@ function ChatViewContent(props: ChatViewProps) {
                       activities={threadActivities}
                       latestTurn={activeThread.latestTurn}
                     />
+                  ) : null}
+                  {sideChatParent && sideChats.length > 0 ? (
+                    <ActiveSideChats sideChats={sideChats} onOpenSideChat={openSideChat} />
                   ) : null}
                   <ComposerBannerStack className="relative z-0" items={composerBannerItems} />
                   <div className="relative z-10">

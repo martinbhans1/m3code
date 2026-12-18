@@ -1,5 +1,11 @@
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { BotIcon, PlusIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  BotIcon,
+  CircleAlertIcon,
+  LoaderCircleIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { deriveBackgroundWork, providerControlsSubagents } from "~/backgroundWork";
 import { readEnvironmentApi } from "~/environmentApi";
@@ -20,11 +26,88 @@ interface AgentsInspectorProps {
   onOpenSideChat: (id?: ThreadId) => void;
 }
 
-function status(thread: SidebarThreadSummary) {
+// Read the same live shell summaries as the header. Opening or closing a
+// detail panel must never start a second subscription or decide task state.
+function activeStatus(thread: SidebarThreadSummary) {
+  const { session, latestTurn } = thread;
+  if (
+    thread.archivedAt ||
+    thread.doneAt ||
+    session?.status === "closed" ||
+    session?.status === "error" ||
+    session?.orchestrationStatus === "interrupted"
+  )
+    return null;
+  if (
+    latestTurn &&
+    latestTurn.state !== "running" &&
+    session?.status !== "connecting" &&
+    (!session?.activeTurnId || latestTurn.turnId === session.activeTurnId)
+  )
+    return null;
   if (thread.hasPendingApprovals) return "Approval needed";
   if (thread.hasPendingUserInput) return "Input needed";
   if (thread.session?.status === "running") return "Running";
   if (thread.session?.status === "connecting") return "Starting";
+  return null;
+}
+
+export function ActiveSideChats({
+  sideChats,
+  onOpenSideChat,
+}: Pick<AgentsInspectorProps, "sideChats" | "onOpenSideChat">) {
+  const visible = sideChats
+    .flatMap((chat) => {
+      const label = activeStatus(chat);
+      if (!label) return [];
+      const attention = Boolean(chat.hasPendingApprovals || chat.hasPendingUserInput);
+      return [{ chat, label, attention }];
+    })
+    .sort((a, b) => Number(b.attention) - Number(a.attention));
+  if (!visible.length) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Active side chats"
+      aria-live="polite"
+      className="flex max-h-28 shrink-0 flex-wrap gap-1.5 overflow-y-auto px-1 py-1.5"
+    >
+      {visible.map(({ chat, label, attention }) => {
+        const name =
+          /^(?:Delegate|Council) \u00b7 (.+?) \u00b7 /.exec(chat.title)?.[1] ||
+          chat.title ||
+          "Side chat";
+        const Icon = attention ? CircleAlertIcon : LoaderCircleIcon;
+        return (
+          <button
+            type="button"
+            key={chat.id}
+            title={chat.title}
+            aria-label={`Open ${chat.title}, ${label}`}
+            onClick={() => onOpenSideChat(chat.id)}
+            className={`inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring ${attention ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/20" : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >
+            <Icon
+              aria-hidden
+              className={
+                attention
+                  ? "size-3.5 shrink-0"
+                  : "size-3.5 shrink-0 text-primary motion-safe:animate-spin"
+              }
+            />
+            <span className="max-w-48 truncate font-medium text-foreground">{name}</span>
+            <span className="shrink-0">{label}</span>
+            <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function status(thread: SidebarThreadSummary) {
+  const active = activeStatus(thread);
+  if (active) return active;
   if (thread.session?.status === "error" || thread.latestTurn?.state === "error") return "Error";
   if (thread.latestTurn?.state === "interrupted") return "Stopped";
   if (thread.attention?.state === "needs_you") return "Needs you";

@@ -23,7 +23,7 @@ vi.mock("~/storeSelectors", () => ({
   createThreadSelectorByRef: (ref: { threadId: string } | null) => () =>
     ref ? details.get(ref.threadId) : undefined,
 }));
-import { AgentsInspector } from "./AgentsInspector";
+import { ActiveSideChats, AgentsInspector } from "./AgentsInspector";
 
 const environmentId = EnvironmentId.make("local");
 const createdAt = new Date(Date.now() - 2000).toISOString();
@@ -76,6 +76,49 @@ describe("Agents inspector", () => {
   });
   afterEach(() => cleanup());
   const button = (name: string) => page.getByRole("button", { name });
+  it("opens the active child, follows shell updates and clears terminal or removed jobs", async () => {
+    const open = vi.fn();
+    const job = summary("gemini", "Delegate \u00b7 gemini-4-neon \u00b7 Save invoices", true);
+    const view = (...sideChats: SidebarThreadSummary[]) => (
+      <ActiveSideChats sideChats={sideChats} onOpenSideChat={open} />
+    );
+    const screen = await render(view(job, idle));
+    await expect.element(page.getByText("gemini-4-neon")).toBeVisible();
+    await button("Open " + job.title + ", Running").click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(job.id);
+    await screen.rerender(view(job, side));
+    expect(document.querySelector("button")?.textContent).toContain("Approval needed");
+    await screen.rerender(view({ ...job, hasPendingUserInput: true }));
+    await expect.element(page.getByText("Input needed")).toBeVisible();
+    await screen.rerender(view(job));
+    await expect.element(page.getByText("Running")).toBeVisible();
+    const completed = {
+      ...job,
+      latestTurn: {
+        turnId: job.session!.activeTurnId,
+        state: "completed",
+      } as SidebarThreadSummary["latestTurn"],
+    };
+    await screen.rerender(view(completed));
+    expect(document.querySelector('[aria-label="Active side chats"]')).toBeNull();
+    await screen.rerender(
+      view({
+        ...completed,
+        session: { ...job.session!, activeTurnId: side.session!.activeTurnId },
+      }),
+    );
+    await expect.element(page.getByText("Running")).toBeVisible();
+    for (const status of ["ready", "closed", "error"] as const) {
+      await screen.rerender(view({ ...job, session: { ...job.session!, status } }));
+      expect(document.querySelector('[aria-label="Active side chats"]')).toBeNull();
+    }
+    await screen.rerender(view({ ...job, archivedAt: createdAt }, { ...side, doneAt: createdAt }));
+    expect(document.querySelector("button")).toBeNull();
+    await screen.rerender(view(job));
+    await screen.rerender(view());
+    expect(document.querySelector("button")).toBeNull();
+    expect(fixture.retain).not.toHaveBeenCalled();
+  });
   async function show() {
     const onOpenSideChat = vi.fn();
     await render(
