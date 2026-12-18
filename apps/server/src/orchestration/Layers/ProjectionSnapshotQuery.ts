@@ -52,6 +52,7 @@ import {
   toPersistenceSqlError,
   type ProjectionRepositoryError,
 } from "../../persistence/Errors.ts";
+import { fullActivityPayload } from "../../persistence/Layers/ProjectionThreadActivities.ts";
 import { ProjectionCheckpoint } from "../../persistence/Services/ProjectionCheckpoints.ts";
 import { ProjectionProject } from "../../persistence/Services/ProjectionProjects.ts";
 import { ProjectionState } from "../../persistence/Services/ProjectionState.ts";
@@ -536,7 +537,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          payload_json AS "payload",
+          ${fullActivityPayload(sql)} AS "payload",
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
@@ -1102,7 +1103,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          payload_json AS "payload",
+          ${fullActivityPayload(sql)} AS "payload",
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
@@ -1275,9 +1276,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   };
 
   const listThreadActivityRowsByThread = SqlSchema.findAll({
-    Request: ThreadIdLookupInput,
+    Request: Schema.Struct({ threadId: ThreadId, timeline: Schema.Boolean }),
     Result: ProjectionThreadActivityDbRowSchema,
-    execute: ({ threadId }) =>
+    execute: ({ threadId, timeline }) =>
       sql`
         SELECT
           activity_id AS "activityId",
@@ -1286,11 +1287,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          payload_json AS "payload",
+          ${timeline ? sql`payload_json` : fullActivityPayload(sql)} AS "payload",
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
-        WHERE thread_id = ${threadId}
+        WHERE thread_id = ${threadId} ${timeline ? sql`AND kind <> 'tool.started'` : sql``}
         ORDER BY
           sequence ASC,
           created_at ASC,
@@ -1314,7 +1315,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
-        WHERE thread_id = ${threadId}
+        WHERE thread_id = ${threadId} AND kind <> 'tool.started'
           AND turn_id = ${turnId}
         ORDER BY
           sequence ASC,
@@ -1378,7 +1379,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
-        WHERE thread_id = ${threadId}
+        WHERE thread_id = ${threadId} AND kind <> 'tool.started'
           AND (
             (turn_id IS NULL AND (kind <> 'tool.updated' OR created_at > ${deferredUntil}))
             OR turn_id NOT IN ${sql.in(deferredTurnIds)}
@@ -1386,8 +1387,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             OR (
               kind = 'tool.completed'
               AND (
-                instr(payload_json, 'html_render') > 0
-                OR instr(payload_json, 'suggest_followup') > 0
+                -- These ASCII markers need only a presence check. Byte search
+                -- skips counting UTF-8 characters in large legacy outputs.
+                instr(CAST(payload_json AS BLOB), CAST('html_render' AS BLOB)) > 0
+                OR instr(CAST(payload_json AS BLOB), CAST('suggest_followup' AS BLOB)) > 0
               )
             )
             OR (
@@ -1434,7 +1437,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          payload_json AS "payload",
+          ${fullActivityPayload(sql)} AS "payload",
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
@@ -1463,7 +1466,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           tone,
           kind,
           summary,
-          payload_json AS "payload",
+          ${fullActivityPayload(sql)} AS "payload",
           sequence,
           created_at AS "createdAt"
         FROM projection_thread_activities
@@ -2611,9 +2614,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       if (view !== "recent-timeline") {
-        const activities = (yield* listThreadActivityRowsByThread({ threadId })).map(
-          toThreadActivity,
-        );
+        const activities = (yield* listThreadActivityRowsByThread({
+          threadId,
+          timeline: view !== "all",
+        })).map(toThreadActivity);
         return view === "all" ? activities : slimThreadActivities(activities);
       }
       const [turns, latestTurn] = yield* Effect.all([
@@ -2626,7 +2630,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
       const rows =
         deferredTurns.length === 0
-          ? yield* listThreadActivityRowsByThread({ threadId })
+          ? yield* listThreadActivityRowsByThread({ threadId, timeline: true })
           : yield* listThreadActivityRowsExceptTurnWork({
               threadId,
               deferredTurnIds: deferredTurns.map((turn) => turn.turnId),

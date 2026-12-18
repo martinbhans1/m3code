@@ -24,6 +24,8 @@ import {
   SqlitePersistenceMemory,
 } from "../../persistence/Layers/Sqlite.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
+import { ProjectionThreadActivityRepository } from "../../persistence/Services/ProjectionThreadActivities.ts";
+import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import { RepositoryIdentityResolverLive } from "../../project/Layers/RepositoryIdentityResolver.ts";
 import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import {
@@ -51,6 +53,72 @@ const exists = (filePath: string) =>
   });
 
 const BaseTestLayer = makeProjectionPipelinePrefixedTestLayer("t3-projection-pipeline-test-");
+
+it.effect(
+  "keeps large tool results in the source event and returns them on explicit inspection",
+  () =>
+    Effect.gen(function* () {
+      const pipeline = yield* OrchestrationProjectionPipeline;
+      const store = yield* OrchestrationEventStore;
+      const repository = yield* ProjectionThreadActivityRepository;
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("large-output");
+      const turnId = TurnId.make("turn");
+      const createdAt = "2026-01-01T00:00:00.000Z";
+      const payload = { data: { command: "git diff", output: "héllo 👋".repeat(1000) } };
+      const event = yield* store.append({
+        eventId: EventId.make("source"),
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        occurredAt: createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "thread.activity-appended",
+        payload: {
+          threadId,
+          activity: {
+            id: EventId.make("call"),
+            kind: "tool.completed",
+            turnId,
+            tone: "tool",
+            summary: "Result",
+            sequence: 42,
+            createdAt,
+            payload,
+          },
+        },
+      });
+      yield* pipeline.projectEvent(event);
+      const [row] = yield* sql<{ source: number; bytes: number }>`
+      SELECT payload_event_sequence AS source, length(payload_json) AS bytes FROM projection_thread_activities`;
+      assert.equal(row?.source, event.sequence);
+      assert.isBelow(row!.bytes, 100);
+      const [step] = yield* query.getTurnTimelineActivities(threadId, turnId);
+      assert.deepEqual(step?.payload, { data: { command: "git diff" } });
+      assert.equal(step?.sequence, 42);
+      const [full] = yield* query.listThreadTurnToolActivities(threadId, turnId, {
+        limit: 10,
+        offset: 0,
+      });
+      assert.deepEqual(full?.payload, payload);
+      const [stored] = yield* repository.listByThreadId({ threadId });
+      assert.deepEqual(stored?.payload, payload);
+      // Reverting restores complete rows without an event pointer.
+      yield* repository.upsert({ ...stored!, payload: { data: { output: "replacement" } } });
+      const [replacement] = yield* repository.listByThreadId({ threadId });
+      assert.deepEqual(replacement?.payload, { data: { output: "replacement" } });
+    }).pipe(
+      Effect.provide(
+        OrchestrationProjectionSnapshotQueryLive.pipe(
+          Layer.provide(RepositoryIdentityResolverLive),
+          Layer.provideMerge(BaseTestLayer),
+        ),
+      ),
+    ),
+);
 
 it.effect(
   "rolls back message and turn together if a cursor fails, then replays the delta once",

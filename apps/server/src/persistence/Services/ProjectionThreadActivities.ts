@@ -61,7 +61,7 @@ export interface ProjectionThreadActivityRepositoryShape {
    * Upserts by `activityId` and JSON-encodes payload.
    */
   readonly upsert: (
-    row: ProjectionThreadActivity,
+    row: ProjectionThreadActivity & { readonly payloadEventSequence?: number },
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /**

@@ -1143,6 +1143,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         case "thread.activity-appended":
           yield* projectionThreadActivityRepository.upsert({
             activityId: event.payload.activity.id,
+            payloadEventSequence: event.sequence,
             threadId: event.payload.threadId,
             turnId: event.payload.activity.turnId,
             tone: event.payload.activity.tone,

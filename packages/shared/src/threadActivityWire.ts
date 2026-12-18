@@ -45,7 +45,7 @@ export const DEFERRABLE_VISIBLE_ACTIVITY_KINDS = DEFERRABLE_ACTIVITY_KINDS.filte
 );
 
 /** Steps sent up front, counted in whole turns from the newest. */
-export const RECENT_TURN_ACTIVITY_BUDGET = 400;
+export const RECENT_TURN_ACTIVITY_BUDGET = 96;
 
 export interface TurnWorkSummary {
   readonly turnId: TurnId;
@@ -309,7 +309,7 @@ function slimToolData(value: unknown, itemType: unknown): unknown {
   return slim;
 }
 
-function slimPayload(payload: unknown): unknown {
+export function slimTimelinePayload(payload: unknown): unknown {
   const record = asRecord(payload);
   if (!record) return payload;
   const { data, detail, ...rest } = record;
@@ -349,7 +349,7 @@ export function slimThreadActivities(
     if (activity.kind === "context-window.updated" && activity !== latestContextWindow) continue;
     slimmed.push(
       SLIMMED_ACTIVITY_KINDS.has(activity.kind)
-        ? { ...activity, payload: slimPayload(activity.payload) }
+        ? { ...activity, payload: slimTimelinePayload(activity.payload) }
         : activity,
     );
   }
