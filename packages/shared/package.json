@@ -7,6 +7,14 @@
       "types": "./src/model.ts",
       "import": "./src/model.ts"
     },
+    "./sessionSeedHistory": {
+      "types": "./src/sessionSeedHistory.ts",
+      "import": "./src/sessionSeedHistory.ts"
+    },
+    "./delegationPrompt": {
+      "types": "./src/delegationPrompt.ts",
+      "import": "./src/delegationPrompt.ts"
+    },
     "./modelResolution": {
       "types": "./src/modelResolution.ts",
       "import": "./src/modelResolution.ts"

@@ -1,3 +1,7 @@
+import { HandoffPreview } from "./HandoffPreview";
+import { useStore } from "../../store";
+import { CouncilPicker, councilChoices } from "./CouncilPicker";
+import { delegateToken, readCouncilPrefix, councilPrefix } from "@t3tools/shared/delegationPrompt";
 import type {
   ApprovalRequestId,
   EnvironmentId,
@@ -1055,6 +1059,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     query: isPathTrigger ? pathTriggerQuery : null,
   });
 
+  const inSideChat = useStore(
+    (state) =>
+      !!(
+        activeThreadId &&
+        _activeThreadEnvironmentId &&
+        state.environmentStateById[_activeThreadEnvironmentId]?.sidebarThreadSummaryById[
+          activeThreadId
+        ]?.sideChat
+      ),
+  );
+  const canDelegate =
+    !inSideChat &&
+    (!settings.orchestratorProjectId ||
+      activeThread?.projectId !== settings.orchestratorProjectId) &&
+    !activePendingProgress;
+  const choices = useMemo(
+    () => (canDelegate ? councilChoices(providerStatuses, settings) : []),
+    [canDelegate, providerStatuses, settings],
+  );
+  const councilDraft = readCouncilPrefix(prompt);
   const composerMenuItems = useMemo<ComposerCommandItem[]>(() => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
@@ -1073,8 +1097,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             description: "Side chat",
           }))
         : [];
+      const query = composerTrigger.query.toLowerCase().trim();
+      const delegates: ComposerCommandItem[] = choices
+        .filter((e) => !e.blocked && e.id.toLowerCase().includes(query))
+        .slice(0, query ? 6 : 3)
+        .flatMap((e) =>
+          (query ? [false, true] : [false]).map(
+            (isolated): ComposerCommandItem => ({
+              type: "delegate",
+              id: "delegate:" + e.id + (isolated ? ":isolated" : ""),
+              label: "@" + e.model,
+              description: (isolated ? "New worktree / " : "Delegate / ") + e.account,
+              link: delegateToken(e.id, isolated),
+            }),
+          ),
+        );
+      const showModelsFirst =
+        query.length >= 2 &&
+        !workspaceEntries.entries.some(
+          (entry) =>
+            entry.path.toLowerCase() === query ||
+            basenameOfPath(entry.path).toLowerCase() === query,
+        );
       return [
         ...sideChatItems,
+        ...(showModelsFirst ? delegates : []),
         ...workspaceEntries.entries.map(
           (entry): ComposerCommandItem => ({
             id: `path:${entry.kind}:${entry.path}`,
@@ -1085,6 +1132,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             description: entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))),
           }),
         ),
+        ...(!showModelsFirst ? delegates : []),
       ];
     }
     if (composerTrigger.kind === "slash-command") {
@@ -1147,7 +1195,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       );
       const query = composerTrigger.query.trim().toLowerCase();
-      const slashCommandItems = [...builtInSlashCommandItems, ...providerSlashCommandItems];
+      const slashCommandItems = [
+        ...builtInSlashCommandItems.filter((item) => item.command !== "council" || canDelegate),
+        ...providerSlashCommandItems,
+      ];
       if (!query) {
         return slashCommandItems;
       }
@@ -1171,6 +1222,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return [];
   }, [
     activeThreadId,
+    canDelegate,
+    choices,
     composerTrigger,
     isServerThread,
     selectedProvider,
@@ -1784,12 +1837,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       if (
+        item.type === "delegate" ||
         item.type === "side-chat" ||
         (item.type === "slash-command" && (item.command === "side" || item.command === "council"))
       ) {
         // A side chat link, or `/side ` for the question to follow it. Either
         // stays as text: the send decides what it means.
-        const replacement = item.type === "side-chat" ? `${item.link} ` : `/${item.command} `;
+        const replacement = item.type !== "slash-command" ? `${item.link} ` : `/${item.command} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,
@@ -2828,6 +2882,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </div>
           </div>
 
+          {isServerThread &&
+            activeThread &&
+            threadProvider &&
+            selectedInstanceId !== threadProvider &&
+            !lockedProvider && (
+              <HandoffPreview
+                from={threadProvider}
+                to={selectedInstanceId}
+                messages={activeThread.messages}
+              />
+            )}
           {/* Bottom toolbar */}
           {isComposerCollapsedMobile ? null : activePendingApproval ? (
             <div className="flex items-center justify-end gap-2 px-2.5 pb-2.5 sm:px-3 sm:pb-3">
@@ -2877,6 +2942,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                   <TooltipPopup side="top">Attach images, PDFs, or files</TooltipPopup>
                 </Tooltip>
+                {canDelegate && (
+                  <CouncilPicker
+                    choices={choices}
+                    initial={councilDraft.ids}
+                    onRefresh={refreshProviderUsage}
+                    onInsert={(ids) => {
+                      const range = readCouncilPrefix(promptRef.current);
+                      applyPromptReplacement(0, range.length, councilPrefix(ids));
+                    }}
+                  />
+                )}
                 <ProviderModelPicker
                   compact={isComposerFooterCompact}
                   activeInstanceId={selectedInstanceId}

@@ -21,6 +21,7 @@ import {
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 export type ComposerCommandItem =
+  | { id: string; type: "delegate"; link: string; label: string; description: string }
   | {
       id: string;
       type: "path";
@@ -243,7 +244,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           theme={props.resolvedTheme}
         />
       ) : null}
-      {props.item.type === "slash-command" ? (
+      {props.item.type === "slash-command" || props.item.type === "delegate" ? (
         <BotIcon className="size-4 shrink-0 text-muted-foreground/80" />
       ) : null}
       {props.item.type === "side-chat" ? (

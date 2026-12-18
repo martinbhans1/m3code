@@ -122,6 +122,8 @@ describe("renderSeedHistory", () => {
     expect(result?.stats.condensedCount).toBe(SEED_HISTORY_MAX_CONDENSED_MESSAGES);
     expect(result?.stats.droppedCount).toBe(10);
     expect(result?.text).toContain("10 older messages omitted");
+    expect(result?.text).toContain("user 0 ");
+    expect(result?.text).not.toContain("user 10 ");
   });
 
   it("stays bounded when every message is enormous", () => {
@@ -181,6 +183,20 @@ describe("seedHistoryNoticeMessage", () => {
 describe("renderSeedHistoryForThread", () => {
   const base = { streaming: false, replyToMessageId: null };
 
+  it("retains the first request across the bounded thread window", () => {
+    const result = renderSeedHistoryForThread(
+      Array.from({ length: 102 }, (_, i) => ({
+        ...base,
+        role: i % 2 ? "assistant" : "user",
+        text: "message-" + i + " here",
+        createdAt: "2026-09-03T18:00:00.000Z",
+      })),
+    );
+    expect(result?.stats).toEqual({ fullCount: 20, condensedCount: 60, droppedCount: 22 });
+    expect(result?.text).toContain("message-0 here");
+    expect(result?.text).toContain("message-101 here");
+    expect(result?.text).not.toContain("message-22 here");
+  });
   it("keeps the main conversation and leaves side threads and notices out", () => {
     const result = renderSeedHistoryForThread([
       { ...base, role: "user", text: "main question", createdAt: "2026-09-03T18:00:00.000Z" },

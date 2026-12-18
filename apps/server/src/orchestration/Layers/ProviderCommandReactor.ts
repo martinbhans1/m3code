@@ -1,3 +1,4 @@
+import { expandDelegationPrompt } from "@t3tools/shared/delegationPrompt";
 import {
   type ChatAttachment,
   CommandId,
@@ -70,15 +71,9 @@ type ProviderIntentEvent = Extract<
   }
 >;
 
-function toNonEmptyProviderInput(value: string | undefined): string | undefined {
+function toNonEmptyProviderInput(value: string | undefined, requestId: string): string | undefined {
   const normalized = value?.trim();
-  const council = normalized?.match(/^\/council(?:\s+([\s\S]+))?$/);
-  if (council) {
-    return `The user requested a model council. Use the M3 model_council tool once with a self-contained question and only the relevant context. Omit secrets. If specific models were requested, resolve them with delegation_models first. Ask for analysis only. Collect the returned thread IDs with delegation_status, repeating only for running participants. For blocked participants, point the user to the side chat. Compare the independent evidence, identify agreements and disagreements, then give a recommendation. Name the participating models and disclose failures. If these tools are unavailable, say so. Never simulate votes.
-
-Question: ${council[1] ?? "Review the current conversation and recommend the next step."}`;
-  }
-  return normalized && normalized.length > 0 ? normalized : undefined;
+  return normalized ? expandDelegationPrompt(normalized, requestId) : undefined;
 }
 
 /**
@@ -516,28 +511,28 @@ const make = Effect.gen(function* () {
     // discovered at the provider, by which point the user's turn is already in
     // flight. `thread.messages` is already in hand here, so this costs no
     // extra read, and the digest is bounded regardless of thread length.
-    const seedHistory = renderSeedHistoryForThread(thread.messages);
+    let seedText: string | undefined;
 
     // Only Claude and Codex consume seedHistory themselves. Other adapters
     // need it as part of the first prompt on a fresh session.
-    const freshPromptPrefix =
-      preferredProvider === "claudeAgent" || preferredProvider === "codex"
-        ? undefined
-        : seedHistory?.text;
+    const freshPromptPrefix = () =>
+      preferredProvider === "claudeAgent" || preferredProvider === "codex" ? undefined : seedText;
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
-    }) =>
-      providerService.startSession(threadId, {
+    }) => {
+      seedText ??= renderSeedHistoryForThread(thread.messages)?.text;
+      return providerService.startSession(threadId, {
         threadId,
         ...(preferredProvider ? { provider: preferredProvider } : {}),
         providerInstanceId: desiredInstanceId,
         ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
         modelSelection: desiredModelSelection,
         ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-        ...(seedHistory !== undefined ? { seedHistory: seedHistory.text } : {}),
+        ...(seedText !== undefined ? { seedHistory: seedText } : {}),
         runtimeMode: desiredRuntimeMode,
       });
+    };
 
     const bindSessionToThread = (session: ProviderSession) =>
       Effect.gen(function* () {
@@ -633,7 +628,7 @@ const make = Effect.gen(function* () {
         cwd: restartedSession.cwd,
       });
       yield* bindSessionToThread(restartedSession);
-      return resumeCursor === undefined ? freshPromptPrefix : undefined;
+      return resumeCursor === undefined ? freshPromptPrefix() : undefined;
     }
 
     // Cold start: the thread has no *live* provider session, so the restart
@@ -689,7 +684,7 @@ const make = Effect.gen(function* () {
       coldStartResumeCursor !== undefined ? { resumeCursor: coldStartResumeCursor } : undefined,
     );
     yield* bindSessionToThread(startedSession);
-    return coldStartResumeCursor === undefined ? freshPromptPrefix : undefined;
+    return coldStartResumeCursor === undefined ? freshPromptPrefix() : undefined;
   });
 
   /**
@@ -734,6 +729,7 @@ const make = Effect.gen(function* () {
   const buildSendTurnRequestForThread = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly messageText: string;
+    readonly requestId: string;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
     readonly interactionMode?: "default" | "plan";
@@ -754,7 +750,12 @@ const make = Effect.gen(function* () {
       threadModelSelections.set(input.threadId, input.modelSelection);
     }
     const normalizedInput = withSideChatContext(
-      withThreadGoal(toNonEmptyProviderInput(input.messageText), thread.goal),
+      withThreadGoal(
+        thread.sideChat
+          ? input.messageText.trim() || undefined
+          : toNonEmptyProviderInput(input.messageText, input.requestId),
+        thread.goal,
+      ),
       yield* resolveSideChatBlocks(thread, input.messageText),
     );
     const normalizedAttachments = input.attachments ?? [];
@@ -993,6 +994,7 @@ const make = Effect.gen(function* () {
     const sendTurnRequest = yield* buildSendTurnRequestForThread({
       threadId: event.payload.threadId,
       messageText: message.text,
+      requestId: message.id,
       ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
       ...(event.payload.modelSelection !== undefined
         ? { modelSelection: event.payload.modelSelection }

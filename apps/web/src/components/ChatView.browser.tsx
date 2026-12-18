@@ -7581,6 +7581,56 @@ describe("ChatView timeline estimator parity (full app)", () => {
     }
   });
 
+  it("inserts a model assignment and a saved council without sending", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-delegate" as MessageId,
+        targetText: "test",
+      }),
+      configureFixture: (fixture) => {
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: [
+            {
+              ...fixture.serverConfig.providers[0]!,
+              models: ["gpt-6.3-astra", "gpt-5"].map((slug) => ({
+                slug,
+                name: slug,
+                isCustom: false,
+                capabilities: createModelCapabilities({ optionDescriptors: [] }),
+              })),
+            },
+          ],
+        };
+      },
+    });
+    try {
+      const editor = await waitForComposerEditor();
+      const field = page.getByTestId("composer-editor");
+      await field.fill("@astra");
+      (await waitForComposerMenuItem("delegate:codex/gpt-6.3-astra")).click();
+      await vi.waitFor(() =>
+        expect(editor.textContent).toContain("[delegate:codex/gpt-6.3-astra]"),
+      );
+      await field.fill("Which design?");
+      await page.getByRole("button", { name: "Choose council models" }).click();
+      await page.getByRole("checkbox", { name: /gpt-6.3-astra/ }).click();
+      await page.getByRole("checkbox", { name: /gpt-5/ }).click();
+      await page.getByLabelText("Panel name").fill("Test panel");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: /Add council to draft/ }).click();
+      await vi.waitFor(() =>
+        expect(editor.textContent).toContain(
+          "/council [models:codex/gpt-6.3-astra, codex/gpt-5] Which design?",
+        ),
+      );
+    } finally {
+      localStorage.removeItem("m3.councils.v1");
+      await mounted.cleanup();
+    }
+  });
+
   it("stashes and restores a council question with Ctrl+S before sending", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
