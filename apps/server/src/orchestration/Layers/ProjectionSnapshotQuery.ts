@@ -1390,6 +1390,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 -- These ASCII markers need only a presence check. Byte search
                 -- skips counting UTF-8 characters in large legacy outputs.
                 instr(CAST(payload_json AS BLOB), CAST('html_render' AS BLOB)) > 0
+                OR instr(CAST(payload_json AS BLOB), CAST('imageGeneration' AS BLOB)) > 0
                 OR instr(CAST(payload_json AS BLOB), CAST('suggest_followup' AS BLOB)) > 0
               )
             )

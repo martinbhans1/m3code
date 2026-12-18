@@ -636,6 +636,18 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       yield* insert("old-page", "old", "tool.completed", "01:00:02", {
         data: { toolName: "mcp__t3-code__html_render", result: {} },
       });
+      yield* insert("old-image", "old", "tool.completed", "01:00:07", {
+        itemType: "image_view",
+        data: {
+          item: {
+            type: "imageGeneration",
+            savedPath: "/tmp/art.png",
+            status: "completed",
+            result: "large",
+            revisedPrompt: "private",
+          },
+        },
+      });
       yield* insert("old-question", "old", "user-input.requested", "01:00:03");
       yield* insert("ended", "old", "task.completed", "01:00:04", { taskId: "ended" });
       yield* insert("ended-progress", "old", "task.progress", "01:00:04", { taskId: "ended" });
@@ -655,9 +667,10 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           "old-page",
           "old-question",
           "ended",
-          "deferred-work:end:old",
           "live-progress",
           "old-context",
+          "deferred-work:end:old",
+          "old-image",
         ].map(asEventId),
       );
       assert.equal(
@@ -668,11 +681,21 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       const steps = yield* snapshotQuery.getTurnTimelineActivities(threadId, asTurnId("old"));
       assert.deepEqual(
         steps.map((row) => row.id),
-        ["old-step", "old-page", "old-question", "ended", "ended-progress", "live-progress"].map(
-          asEventId,
-        ),
+        [
+          "old-step",
+          "old-page",
+          "old-question",
+          "ended",
+          "ended-progress",
+          "live-progress",
+          "old-image",
+        ].map(asEventId),
       );
       assert.deepEqual(steps[0]?.payload, { data: {} });
+      assert.deepEqual(detail.activities.find((row) => row.id === "old-image")?.payload, {
+        itemType: "image_view",
+        data: { item: { type: "imageGeneration", savedPath: "/tmp/art.png", status: "completed" } },
+      });
 
       yield* sql`DELETE FROM projection_thread_activities WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM projection_threads WHERE thread_id = ${threadId}`;

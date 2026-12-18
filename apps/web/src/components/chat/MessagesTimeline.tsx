@@ -41,7 +41,7 @@ import {
   resolveDiffThemeName,
   resolveFileDiffPath,
 } from "../../lib/diffRendering";
-import ChatMarkdown from "../ChatMarkdown";
+import ChatMarkdown, { LocalMarkdownImage } from "../ChatMarkdown";
 import {
   ArrowRightIcon,
   BotIcon,
@@ -1006,6 +1006,21 @@ type TimelineMessage = Extract<TimelineEntry, { kind: "message" }>["message"];
 type TimelineWorkEntry = Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"][number];
 type TimelineRow = MessagesTimelineRow;
 
+function WorkRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const image = row.groupedEntries[0]?.image;
+  if (image?.kind === "generated")
+    return (
+      <LocalMarkdownImage
+        key={image.path}
+        environmentId={activeThreadEnvironmentId}
+        path={image.path}
+        alt="Generated image"
+      />
+    );
+  return <WorkGroupSection groupedEntries={row.groupedEntries} />;
+}
+
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
   return (
     <div
@@ -1023,7 +1038,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       data-message-id={row.kind === "message" ? row.message.id : undefined}
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {row.kind === "work" ? <WorkGroupSection groupedEntries={row.groupedEntries} /> : null}
+      {row.kind === "work" ? <WorkRow row={row} /> : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? (
         isIdleCompactionMessageId(row.message.id) ? (
@@ -2321,7 +2336,7 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
 }) {
   const { workEntry, workspaceRoot } = props;
   const activity = use(TimelineRowActivityCtx);
-  const { threadRef } = use(TimelineRowCtx);
+  const { threadRef, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const [expanded, setExpanded] = useState(false);
   // A finished subagent's line opens onto its whole working, read on demand.
   const subagentTaskId = workEntry.subagentTaskId;
@@ -2347,7 +2362,8 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
       : rawPreview;
   const displayText = preview ? `${heading} - ${preview}` : heading;
   const expandedBody = buildToolCallExpandedBody(workEntry, workspaceRoot);
-  const canExpand = expandedBody !== null || loadSubagentWorking !== undefined;
+  const canExpand =
+    expandedBody !== null || workEntry.image !== undefined || loadSubagentWorking !== undefined;
   const showFailedIndicator = workEntryIndicatesToolFailure(workEntry);
   const showDestructiveRowStyle =
     showFailedIndicator &&
@@ -2474,6 +2490,16 @@ const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: {
           </div>
         </div>
       </div>
+      {expanded && workEntry.image ? (
+        <div onClick={stopRowToggle} onPointerDown={stopRowToggle}>
+          <LocalMarkdownImage
+            key={workEntry.image.path}
+            environmentId={activeThreadEnvironmentId}
+            path={workEntry.image.path}
+            alt="Viewed image"
+          />
+        </div>
+      ) : null}
       {expanded && canExpand && expandedBody ? (
         <div
           className="mt-1 ms-7 cursor-default border-s border-border/45 ps-3 pt-0.5"

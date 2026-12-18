@@ -297,7 +297,11 @@ function slimToolData(value: unknown, itemType: unknown): unknown {
     slim.rawOutput = output;
   }
   const item = asRecord(data.item);
-  if (item && itemType === "mcp_tool_call") {
+  if (item && itemType === "image_view") {
+    // Keep only the output reference. The result itself can be megabytes.
+    slim.item = pick(item, ["type", "status", "savedPath", "path"]);
+    if (item.failure) (slim.item as JsonRecord).failure = true;
+  } else if (item && itemType === "mcp_tool_call") {
     // Shown in full when the step is opened.
     slim.item = item;
   } else if (item) {

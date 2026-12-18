@@ -53,7 +53,11 @@ export async function resolveAssetUrl(
   return request;
 }
 
-export function useAssetUrl(environmentId: EnvironmentId, resource: AssetResource): string | null {
+export function useAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  unavailable: string | null = null,
+): string | null {
   const resourceJson = JSON.stringify(resource);
   const stableResource = useMemo(() => JSON.parse(resourceJson) as AssetResource, [resourceJson]);
   const key = assetCacheKey(environmentId, stableResource);
@@ -74,7 +78,7 @@ export function useAssetUrl(environmentId: EnvironmentId, resource: AssetResourc
           );
         })
         .catch(() => {
-          if (!cancelled) setUrl(null);
+          if (!cancelled) setUrl(unavailable);
         });
     };
     load();
@@ -83,7 +87,7 @@ export function useAssetUrl(environmentId: EnvironmentId, resource: AssetResourc
       cancelled = true;
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [environmentId, key, stableResource]);
+  }, [environmentId, key, stableResource, unavailable]);
 
   return url;
 }

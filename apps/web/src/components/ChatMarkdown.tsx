@@ -980,12 +980,18 @@ const MarkdownImage = memo(function MarkdownImage(props: {
   return <ExpandableMarkdownImage src={props.src} alt={props.alt} />;
 });
 
-const LocalMarkdownImage = memo(function LocalMarkdownImage(props: {
+export const LocalMarkdownImage = memo(function LocalMarkdownImage(props: {
   readonly environmentId: EnvironmentId;
   readonly path: string;
   readonly alt: string;
 }) {
-  const url = useAssetUrl(props.environmentId, { _tag: "local-image", path: props.path });
+  const url = useAssetUrl(props.environmentId, { _tag: "local-image", path: props.path }, "");
+  if (url === "")
+    return (
+      <span className="my-2 block break-all rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+        Image unavailable: {props.path}
+      </span>
+    );
   if (!url) {
     return (
       <span className="my-2 block h-40 w-full max-w-md animate-pulse rounded-lg bg-muted/40" />

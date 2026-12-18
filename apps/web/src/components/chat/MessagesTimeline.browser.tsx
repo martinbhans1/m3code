@@ -7,6 +7,12 @@ import { page } from "vite-plus/test/browser";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { render } from "vitest-browser-react";
 
+import { deriveWorkLogEntries, deriveTimelineEntries } from "../../session-logic";
+vi.mock("../../assets/assetUrls", async (original) => ({
+  ...(await original<typeof import("../../assets/assetUrls")>()),
+  useAssetUrl: (_: unknown, resource: { path: string }) =>
+    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==#" + resource.path,
+}));
 const scrollToEndSpy = vi.fn();
 const getStateSpy = vi.fn(() => ({ isAtEnd: true }));
 
@@ -108,6 +114,55 @@ function buildAssistantTimelineEntry(text: string) {
 }
 
 describe("MessagesTimeline", () => {
+  it("keeps both generated posters visible when the viewed source is folded", async () => {
+    const activities = [
+      { type: "imageView", path: "/input.png" },
+      ...["/first.png", "/second.png"].map((savedPath) => ({
+        type: "imageGeneration",
+        savedPath,
+        status: "completed",
+      })),
+    ].map((item, i) => ({
+      id: "tool" + i,
+      kind: "tool.completed",
+      turnId: "poster",
+      tone: "tool",
+      createdAt: "2026-04-13T12:00:0" + i + ".000Z",
+      summary: "Image view",
+      payload: { itemType: "image_view", data: { item } },
+    }));
+    const entries = deriveTimelineEntries(
+      [
+        {
+          ...buildAssistantTimelineEntry("Two concepts").message,
+          turnId: "poster" as never,
+          createdAt: "2026-04-13T12:00:09.000Z",
+          completedAt: "2026-04-13T12:00:09.000Z",
+        },
+      ],
+      [],
+      deriveWorkLogEntries(activities as never),
+      [],
+      [],
+    );
+    const result = await render(<MessagesTimeline {...buildProps()} timelineEntries={entries} />);
+    try {
+      await vi.waitFor(() =>
+        expect(
+          Array.from(
+            document.querySelectorAll<HTMLImageElement>('img[alt="Generated image"]'),
+            (img) => img.src.split("#")[1],
+          ),
+        ).toEqual(["/first.png", "/second.png"]),
+      );
+      expect(document.querySelector('img[alt="Viewed image"]')).toBeNull();
+      await page.getByRole("button", { name: /Worked/ }).click();
+      await page.getByText("Image view", { exact: true }).click();
+      await expect.element(page.getByAltText("Viewed image")).toBeVisible();
+    } finally {
+      await result.unmount();
+    }
+  });
   afterEach(() => {
     scrollToEndSpy.mockReset();
     getStateSpy.mockClear();

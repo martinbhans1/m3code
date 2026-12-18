@@ -299,7 +299,7 @@ function deriveTurnFolds(input: {
     // always stays in the transcript.
     const hiddenEntryIds = new Set<string>();
     for (const entry of group.entries) {
-      if (entry.kind === "work") {
+      if (entry.kind === "work" && entry.entry.image?.kind !== "generated") {
         hiddenEntryIds.add(entry.id);
       }
     }
@@ -420,6 +420,8 @@ export function deriveMessagesTimelineRows(input: {
         if (
           !nextEntry ||
           nextEntry.kind !== "work" ||
+          timelineEntry.entry.image?.kind === "generated" ||
+          nextEntry.entry.image?.kind === "generated" ||
           collapsedEntryIds.has(nextEntry.id) ||
           foldsByAnchorEntryId.has(nextEntry.id)
         ) {

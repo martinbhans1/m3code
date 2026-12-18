@@ -85,6 +85,7 @@ export interface WorkLogEntry {
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
   toolData?: unknown;
+  image?: { kind: "generated" | "reference"; path: string };
   itemType?: ToolLifecycleItemType;
   /** The model a spawned subagent ran on, when the provider said. */
   subagentModel?: string;
@@ -1026,6 +1027,24 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (title) {
     entry.toolTitle = title;
+  }
+  // Codex uses the same lifecycle type for outputs and viewed inputs.
+  // The inline result can be truncated in history. Use the signed file route.
+  if (itemType === "image_view" && activity.kind === "tool.completed") {
+    const item = asRecord(asRecord(payload?.data)?.item);
+    if (item?.type === "imageGeneration") {
+      const path = asTrimmedString(item.savedPath);
+      if (path && item.status === "completed" && !item.failure) {
+        entry.image = { kind: "generated", path };
+      } else {
+        entry.label = entry.toolTitle = item.failure
+          ? "Image generation failed"
+          : "Generated image unavailable";
+      }
+    } else if (!item || item.type === "imageView") {
+      const path = asTrimmedString(item?.path) ?? asTrimmedString(payload?.detail);
+      if (path) entry.image = { kind: "reference", path };
+    }
   }
   if (itemType === "mcp_tool_call") {
     const data = asRecord(payload?.data);
