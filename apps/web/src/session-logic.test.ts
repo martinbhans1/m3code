@@ -1685,7 +1685,7 @@ describe("deriveTimelineEntries", () => {
     for (const [text, expected] of [
       [notification, "Agent finished\n\nTests passed.\n\nTwo changes."],
       [reminder, "Checking."],
-      [preview, "[Open visualization](<C:/My files/demo.html>)"],
+      [preview, "[Open visualization](<C:/My%20files/demo.html>)"],
       [example, example],
       [notification.slice(0, -5), notification.slice(0, -5)],
     ] as const) {

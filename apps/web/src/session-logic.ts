@@ -1689,7 +1689,14 @@ function timelineMessage(message: ChatMessage): ChatMessage | null {
   if (text.includes("\uE200visualize\uE202") && !text.includes("~~~") && !text.includes("```")) {
     const linked = text.replace(
       /^\uE200visualize\uE202\{"path":"((?:[A-Za-z]:)?\/(?!\/)[^"<>\\\r\n]+\.html)","mode":"wide"\}\uE201$/gm,
-      "[Open visualization](<$1>)",
+      (_, path: string) => {
+        const href = encodeURI(path)
+          .replaceAll("(", "%28")
+          .replaceAll(")", "%29")
+          .replaceAll("#", "%23")
+          .replaceAll("?", "%3F");
+        return `[Open visualization](<${href}>)`;
+      },
     );
     if (linked !== text) return { ...message, text: linked };
   }
