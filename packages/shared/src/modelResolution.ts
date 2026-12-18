@@ -25,6 +25,7 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 import { isProviderAvailable } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 /** A model an enabled provider instance is currently offering. */
 export interface RunnableModel {
@@ -344,7 +345,11 @@ export function describeModelFallback(resolution: ModelResolution): string | nul
 }
 
 /** Only known, exhausted plan windows should prevent a new delegation. */
-export function delegationQuotaBlock(provider: ServerProvider, model: string, nowMs = Date.now()) {
+export function delegationQuotaBlock(
+  provider: ServerProvider,
+  model: string,
+  nowMs = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+) {
   const usage = provider.usage;
   if (!usage?.available) return undefined;
   return usage.windows.find((window) => {
@@ -403,11 +408,12 @@ export function delegationChoices(
       ? preferred
       : [...preferred, ...runnable.map(toSelection)];
   const seen = new Set<string>();
+  const nowMs = options.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
   return candidates.flatMap((selection) => {
     const provider = providers.find((p) => p.instanceId === selection.instanceId);
     if (!provider) return [];
     const { driver } = provider;
-    const quotaBlock = delegationQuotaBlock(provider, selection.model, options.nowMs);
+    const quotaBlock = delegationQuotaBlock(provider, selection.model, nowMs);
     if (quotaBlock && !options.includeBlocked) return [];
     if (!driver || seen.has(delegationModelKey(selection))) return [];
     seen.add(delegationModelKey(selection));
