@@ -1,3 +1,4 @@
+import { CouncilPicker, councilChoices } from "../chat/CouncilPicker";
 import { ArchiveIcon, ArchiveX, LoaderIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -2179,6 +2180,7 @@ export function ProviderSettingsPanel() {
         title="Providers"
         headerAction={
           <div className="flex items-center gap-1.5">
+            <CouncilPicker choices={councilChoices(serverProviders, settings)} />
             <ProviderLastChecked lastCheckedAt={lastCheckedAt} />
             <Tooltip>
               <TooltipTrigger
