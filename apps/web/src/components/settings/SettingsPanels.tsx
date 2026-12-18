@@ -1,3 +1,4 @@
+import { confirmDesktopInstall, RestartWarning } from "../DesktopRestart";
 import { CouncilPicker, councilChoices } from "../chat/CouncilPicker";
 import { ArchiveIcon, ArchiveX, LoaderIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -356,26 +357,27 @@ function AboutVersionSection() {
     }
 
     if (action === "install") {
-      const confirmed = window.confirm(
+      confirmDesktopInstall(
         getDesktopUpdateInstallConfirmationMessage(
           updateState ?? { availableVersion: null, downloadedVersion: null },
         ),
+        () => {
+          void bridge
+            .installUpdate()
+            .then((result) => {
+              setDesktopUpdateStateQueryData(queryClient, result.state);
+            })
+            .catch((error: unknown) => {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Could not install update",
+                  description: error instanceof Error ? error.message : "Install failed.",
+                }),
+              );
+            });
+        },
       );
-      if (!confirmed) return;
-      void bridge
-        .installUpdate()
-        .then((result) => {
-          setDesktopUpdateStateQueryData(queryClient, result.state);
-        })
-        .catch((error: unknown) => {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: "Could not install update",
-              description: error instanceof Error ? error.message : "Install failed.",
-            }),
-          );
-        });
       return;
     }
 
@@ -449,6 +451,13 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
+      {hasDesktopBridge ? (
+        <SettingsRow
+          title="Manual installer"
+          description="Get a one-time reminder in this window when local work finishes. Run the installer yourself when ready."
+          status={<RestartWarning />}
+        />
+      ) : null}
       {hasDesktopBridge ? (
         <SettingsRow
           title="Update track"

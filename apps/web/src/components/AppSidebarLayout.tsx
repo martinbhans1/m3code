@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 
 import { threadWindow } from "../threadWindow";
 import ThreadSidebar from "./Sidebar";
+import { DesktopRestartHost } from "./DesktopRestart";
 import { RecentThreadSwitcher } from "./RecentThreadSwitcher";
 import { StarfieldCanvas } from "./StarfieldCanvas";
 import { SidebarSwipeGesture } from "./SidebarSwipeGesture";
@@ -60,6 +61,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   return (
     <SidebarProvider className="app-ambient-shell h-dvh! min-h-0!" defaultOpen={!threadWindow}>
       {!threadWindow ? <RecentThreadSwitcher /> : null}
+      <DesktopRestartHost />
       <StarfieldCanvas />
       <SidebarSwipeGesture />
       <Sidebar

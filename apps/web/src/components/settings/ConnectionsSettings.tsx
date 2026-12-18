@@ -1,3 +1,4 @@
+import { RestartWarning } from "../DesktopRestart";
 import {
   ChevronDownIcon,
   ChevronsLeftRightEllipsisIcon,
@@ -3039,6 +3040,9 @@ export function ConnectionsSettings() {
                     : "M3 Code will restart and limit this environment back to this machine."}
                 </AlertDialogDescription>
               </AlertDialogHeader>
+              {!isUpdatingDesktopServerExposure ? (
+                <RestartWarning onDefer={() => setIsDesktopServerExposureDialogOpen(false)} />
+              ) : null}
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingDesktopServerExposure}
@@ -3083,6 +3087,9 @@ export function ConnectionsSettings() {
                   M3 Code will restart the local backend without Tailscale Serve.
                 </AlertDialogDescription>
               </AlertDialogHeader>
+              {!isUpdatingTailscaleServe ? (
+                <RestartWarning onDefer={() => setDisableTailscaleServeDialogOpen(false)} />
+              ) : null}
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingTailscaleServe}
@@ -3122,6 +3129,9 @@ export function ConnectionsSettings() {
                   Tailscale to proxy HTTPS traffic to this backend.
                 </DialogDescription>
               </DialogHeader>
+              {!isUpdatingTailscaleServe ? (
+                <RestartWarning onDefer={() => setPendingTailscaleServeEndpoint(null)} />
+              ) : null}
               <DialogPanel className="space-y-4">
                 <label className="block">
                   <span className="text-sm font-medium text-foreground">HTTPS port</span>
