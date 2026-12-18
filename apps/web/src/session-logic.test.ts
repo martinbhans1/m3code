@@ -1667,6 +1667,45 @@ describe("deriveWorkLogEntries", () => {
 });
 
 describe("deriveTimelineEntries", () => {
+  it("preserves useful content from provider messages without modifying history", () => {
+    const notification = [
+      "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+      "Automated background event",
+      "<task-notification>",
+      "<task-id>123</task-id><status>completed</status>",
+      "<summary>Agent finished</summary>",
+      "<result>Tests passed.\n\nTwo changes.</result>",
+      "<usage>details</usage>",
+      "</task-notification>",
+    ].join("\n");
+    const reminder =
+      "Checking.\n\n<system-reminder>\nWaiting on background agents.\n</system-reminder>";
+    const preview = '\uE200visualize\uE202{"path":"C:/My files/demo.html","mode":"wide"}\uE201';
+    const example = ["~~~", preview, "~~~"].join("\n");
+    for (const [text, expected] of [
+      [notification, "Agent finished\n\nTests passed.\n\nTwo changes."],
+      [reminder, "Checking."],
+      [preview, "[Open visualization](<C:/My files/demo.html>)"],
+      [example, example],
+      [notification.slice(0, -5), notification.slice(0, -5)],
+    ] as const) {
+      const original = {
+        id: MessageId.make("message"),
+        role: "assistant" as const,
+        text,
+        createdAt: "2026-02-23T00:00:01.000Z",
+        streaming: false,
+      };
+      expect(deriveTimelineEntries([original], [], [])[0]).toMatchObject({
+        message: { text: expected },
+      });
+      expect(original.text).toBe(text);
+      expect(deriveTimelineEntries([{ ...original, role: "user" }], [], [])[0]).toMatchObject({
+        message: { text },
+      });
+    }
+  });
+
   it("hides standalone browser signals during streaming and replay but keeps examples", () => {
     const signal = '::browser-complete{title="Confirmed saved Teams setting"}';
     const assistant = {

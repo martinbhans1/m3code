@@ -1657,17 +1657,43 @@ function wrapWorkEntries(workEntries: readonly WorkLogEntry[]) {
   return rows;
 }
 
-// Codex emits this browser UI signal as a standalone assistant message.
+// Keep provider records intact for history and replay. Only adapt their timeline rows.
 const browserCompletionPrefix = '::browser-complete{title="';
-function isBrowserCompletion(message: ChatMessage): boolean {
-  if (message.role !== "assistant" || message.attachments?.length) return false;
-  const text = message.text.trimStart();
-  if (!text.startsWith("::")) return false;
-  if (message.streaming && browserCompletionPrefix.startsWith(text)) return true;
-  return (
-    text.startsWith(browserCompletionPrefix) &&
-    (message.streaming || /^::browser-complete\{title="(?:[^"\\\r\n]|\\.)*"\}\s*$/.test(text))
-  );
+const notificationHeader = "[SYSTEM NOTIFICATION - NOT USER INPUT]";
+const waitingReminder = "\n\n<system-reminder>\nWaiting on background agents.\n</system-reminder>";
+
+function timelineMessage(message: ChatMessage): ChatMessage | null {
+  if (message.role !== "assistant" || message.attachments?.length) return message;
+  const { text } = message;
+  const start = text.trimStart();
+  if (start.startsWith("::")) {
+    if (message.streaming && browserCompletionPrefix.startsWith(start)) return null;
+    if (
+      start.startsWith(browserCompletionPrefix) &&
+      (/^::browser-complete\{title="(?:[^"\\\r\n]|\\.)*"\}\s*$/.test(start) ||
+        (message.streaming && !start.includes('"}') && !start.includes("\n")))
+    )
+      return null;
+  }
+  if (start.startsWith(notificationHeader) && start.trimEnd().endsWith("</task-notification>")) {
+    const body = start.split("<task-notification>");
+    if (body.length === 2 && body[1]?.trimStart().startsWith("<task-id>")) {
+      const summary = body[1].match(/<summary>([^<]+)<\/summary>/)?.[1]?.trim();
+      const result = body[1].match(/<result>([\s\S]*)<\/result>/)?.[1]?.trim();
+      if (summary && result) return { ...message, text: summary + "\n\n" + result };
+    }
+  }
+  if (text.endsWith(waitingReminder) && text.length > waitingReminder.length) {
+    return { ...message, text: text.slice(0, -waitingReminder.length) };
+  }
+  if (text.includes("\uE200visualize\uE202") && !text.includes("~~~") && !text.includes("```")) {
+    const linked = text.replace(
+      /^\uE200visualize\uE202\{"path":"((?:[A-Za-z]:)?\/(?!\/)[^"<>\\\r\n]+\.html)","mode":"wide"\}\uE201$/gm,
+      "[Open visualization](<$1>)",
+    );
+    if (linked !== text) return { ...message, text: linked };
+  }
+  return message;
 }
 
 export function deriveTimelineEntries(
@@ -1678,8 +1704,9 @@ export function deriveTimelineEntries(
   htmlRenders: HtmlRenderState[] = [],
 ): TimelineEntry[] {
   const messageRows: TimelineEntry[] = [];
-  for (const message of messages) {
-    if (isBrowserCompletion(message)) continue;
+  for (const original of messages) {
+    const message = timelineMessage(original);
+    if (!message) continue;
     messageRows.push({
       id: message.id,
       kind: "message",
