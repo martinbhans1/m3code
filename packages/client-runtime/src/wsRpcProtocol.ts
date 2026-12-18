@@ -1,3 +1,4 @@
+import { trackSocket } from "./socketTraffic.ts";
 import { WsRpcGroup } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -234,6 +235,7 @@ export function createWsRpcProtocolLayer(
     (socketUrl, protocols) => {
       lifecycle.onAttempt(socketUrl);
       const socket = new globalThis.WebSocket(socketUrl, protocols);
+      trackSocket(socket);
 
       socket.addEventListener(
         "open",

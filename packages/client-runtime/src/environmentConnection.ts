@@ -39,6 +39,7 @@ export interface EnvironmentConnectionInput extends OrchestrationHandlers {
   readonly refreshMetadata?: () => Promise<void>;
   readonly onConfigSnapshot?: (config: ServerConfig) => void;
   readonly onWelcome?: (payload: ServerLifecycleWelcomePayload) => void;
+  readonly readShellSnapshot?: (environmentId: EnvironmentId) => OrchestrationShellSnapshot | null;
   readonly onShellResubscribe?: (environmentId: EnvironmentId) => void;
 }
 
@@ -204,7 +205,7 @@ export function createEnvironmentConnection(
       if (item.kind === "snapshot") {
         cursor = undefined;
         input.syncShellSnapshot(item.snapshot, environmentId);
-        if (item.resumeEpoch && !input.onShellResubscribe)
+        if (item.resumeEpoch && (!input.onShellResubscribe || input.readShellSnapshot))
           cursor = { resumeEpoch: item.resumeEpoch, afterSequence: item.snapshot.snapshotSequence };
         bootstrapGate.resolve();
         return;
@@ -214,6 +215,8 @@ export function createEnvironmentConnection(
       cursor = undefined;
       if (item.kind === "resumed") {
         for (const event of item.events) input.applyShellEvent(event, environmentId);
+        const current = input.readShellSnapshot?.(environmentId);
+        if (current) input.syncShellSnapshot(current, environmentId);
         if (previous) cursor = { ...previous, afterSequence: item.snapshotSequence };
         bootstrapGate.resolve();
         return;
@@ -222,7 +225,12 @@ export function createEnvironmentConnection(
       if (previous) cursor = { ...previous, afterSequence: item.sequence };
     },
     {
-      shellCursor: () => cursor ?? {},
+      shellCursor: () =>
+        cursor &&
+        (!input.readShellSnapshot ||
+          input.readShellSnapshot(environmentId)?.snapshotSequence === cursor.afterSequence)
+          ? cursor
+          : {},
       onResubscribe: () => {
         if (disposed) {
           return;

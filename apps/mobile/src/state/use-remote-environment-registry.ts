@@ -453,6 +453,7 @@ export function connectSavedEnvironment(
           credentialRejected: false,
         }));
       },
+      readShellSnapshot: (environmentId) => shellSnapshotManager.getSnapshot({ environmentId }).data,
       onShellResubscribe: (environmentId) => {
         if (isCurrentAttempt()) {
           shellSnapshotManager.markPending({ environmentId });
