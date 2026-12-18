@@ -37,6 +37,8 @@ export interface OrchestrationEngineShape {
    * Dispatch a validated orchestration command.
    *
    * @param command - Valid orchestration command.
+   * @param guard - Optional read-only check inside the commit transaction.
+   * A false result skips dispatch without consuming the command id.
    * @returns Effect containing the sequence of the persisted event.
    *
    * Dispatch is serialized through an internal queue and deduplicated via
@@ -44,7 +46,8 @@ export interface OrchestrationEngineShape {
    */
   readonly dispatch: (
     command: OrchestrationCommand,
-  ) => Effect.Effect<{ sequence: number }, OrchestrationDispatchError, never>;
+    guard?: Effect.Effect<boolean, OrchestrationDispatchError>,
+  ) => Effect.Effect<{ sequence: number; skipped?: boolean }, OrchestrationDispatchError, never>;
 
   /**
    * Stream persisted domain events in dispatch order.

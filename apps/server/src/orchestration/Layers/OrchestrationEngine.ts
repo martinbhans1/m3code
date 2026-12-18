@@ -53,7 +53,8 @@ const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvar
 
 interface CommandEnvelope {
   command: OrchestrationCommand;
-  result: Deferred.Deferred<{ sequence: number }, OrchestrationDispatchError>;
+  guard: Effect.Effect<boolean, OrchestrationDispatchError> | undefined;
+  result: Deferred.Deferred<{ sequence: number; skipped?: boolean }, OrchestrationDispatchError>;
   startedAtMs: number;
 }
 
@@ -213,6 +214,13 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               Effect.gen(function* () {
                 const committedEvents: OrchestrationEvent[] = [];
                 let nextCommandReadModel = commandReadModel;
+                if (envelope.guard && !(yield* envelope.guard)) {
+                  return {
+                    committedEvents,
+                    lastSequence: commandReadModel.snapshotSequence,
+                    nextCommandReadModel,
+                  };
+                }
 
                 for (const nextEvent of eventBases) {
                   const savedEvent = yield* eventStore.append(nextEvent);
@@ -315,7 +323,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             );
           }
         }
-        return { sequence: committedCommand.lastSequence };
+        return committedCommand.committedEvents.length === 0
+          ? { sequence: committedCommand.lastSequence, skipped: true }
+          : { sequence: committedCommand.lastSequence };
       }).pipe(Effect.withSpan(`orchestration.command.${envelope.command.type}`)),
     ).pipe(
       Effect.flatMap((exit) =>
@@ -396,11 +406,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const readEvents: OrchestrationEngineShape["readEvents"] = (fromSequenceExclusive) =>
     eventStore.readFromSequence(fromSequenceExclusive);
 
-  const dispatch: OrchestrationEngineShape["dispatch"] = (command) =>
+  const dispatch: OrchestrationEngineShape["dispatch"] = (command, guard) =>
     Effect.gen(function* () {
-      const result = yield* Deferred.make<{ sequence: number }, OrchestrationDispatchError>();
+      const result = yield* Deferred.make<
+        { sequence: number; skipped?: boolean },
+        OrchestrationDispatchError
+      >();
       yield* Queue.offer(commandQueue, {
         command,
+        guard,
         result,
         startedAtMs: yield* Clock.currentTimeMillis,
       });
