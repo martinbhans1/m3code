@@ -296,7 +296,7 @@ const launch = Effect.fn("delegation.launch")(function* (
     },
     { concurrency: 4 },
   );
-  yield* registerDelegations(
+  const registered = yield* registerDelegations(
     parent.id,
     delegates.flatMap((d) => ("threadId" in d ? [d.threadId] : [])),
     council,
@@ -304,7 +304,10 @@ const launch = Effect.fn("delegation.launch")(function* (
   return {
     delegates,
     next:
-      "Completion will be reported automatically. Use delegation_status for the returned threadIds as needed. Report failed or blocked models. " +
+      (registered
+        ? "Completion will be reported automatically. Use delegation_status as needed. "
+        : "Automatic notification unavailable. Poll delegation_status for any returned threadIds until finished. ") +
+      "Report failed or blocked models. " +
       (council
         ? "Compare each independent answer, identify disagreements and give a reasoned recommendation. Never claim consensus from fewer than two answers."
         : "Verify the result before reporting it to the user."),
