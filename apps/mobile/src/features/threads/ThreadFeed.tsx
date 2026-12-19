@@ -88,6 +88,7 @@ import { relativeTime } from "../../lib/time";
 import { loadTurnActivities } from "../../state/use-thread-detail";
 import { promoteLocalImageLinks } from "@t3tools/shared/localImage";
 import { parseSideChatLinkTarget } from "@t3tools/shared/sideChat";
+import { resolvePreviewLink } from "../../lib/previewLink";
 import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
 import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
 
@@ -447,11 +448,12 @@ const MarkdownExternalLink = memo(function MarkdownExternalLink(props: {
   readonly href: string;
 }) {
   const [failed, setFailed] = useState(() => failedMarkdownFaviconHosts.has(props.host));
+  const onPressAppLink = useMarkdownAppLinkHandler();
 
   return (
     <NativeText
       onPress={() => {
-        void Linking.openURL(props.href);
+        if (!onPressAppLink?.(props.href)) void Linking.openURL(props.href);
       }}
       style={{
         color: props.color,
@@ -1535,12 +1537,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { onOpenSideChat } = props;
   const openAppLink = useCallback(
     (href: string) => {
+      const preview = resolvePreviewLink(href, props.httpBaseUrl);
+      if (preview) {
+        void Linking.openURL(preview);
+        return true;
+      }
       const sideChatId = parseSideChatLinkTarget(href);
       if (sideChatId === null) return false;
       onOpenSideChat?.(ThreadId.make(sideChatId));
       return true;
     },
-    [onOpenSideChat],
+    [onOpenSideChat, props.httpBaseUrl],
   );
   const openAttachment = useCallback(
     (attachment: FeedFileAttachment) => {
