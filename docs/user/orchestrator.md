@@ -226,8 +226,8 @@ question this is asking", "clear the dead turn", "what did it actually change?"
 slate after a thread has gone long, or a second track to run alongside the
 first. It takes a project, a title and the opening prompt, and it:
 
-- **Asks first**, on the same contract as `send_to_thread`: it shows you the
-  project, title and exact prompt, and one conversation per approval. In
+- **Asks first** and shows you the project, title and exact opening prompt.
+  Each new conversation needs its own approval. In
   approval-required runtime mode that becomes a real approve/deny dialog.
 - **Refuses to guess the project.** A name fragment that matches no project, or
   more than one, is an error naming the candidates rather than a coin flip.
@@ -258,14 +258,16 @@ conversation starts from nothing, so its opening prompt has to carry everything.
 
 ## Sending safely
 
-`send_to_thread` and `create_thread` are the tools here that change anything,
-and they are guarded the same ways:
+You can authorize a batch or give standing permission in the orchestrator chat.
+For example, "From now on, resume any existing performance thread you think
+would benefit. Choose the message yourself. Keep at most five running."
+To revoke it, say "Ask before every send again."
 
-- **It asks first.** The tool's contract requires the orchestrator to show you
-  the exact message and target thread and get a yes in that turn.
-- **Approval mode makes that enforced rather than conventional.** Put the meta
-  conversation in **approval-required** runtime mode and every send raises a real
-  approve/deny dialog before anything is posted.
+- **Scope.** The agent follows this instruction in the current conversation.
+  It still needs access to each target. Control all changes access only.
+  Outside the delegated scope it asks you to confirm the message and target.
+- **Runtime approvals.** Approval-required mode can still prompt for tool use.
+  Standing permission only changes when the agent asks in chat.
 - **Busy threads are protected.** Sending into a thread that is mid-turn fails
   unless the call explicitly opts into steering. Steering is not an abort: the
   provider appends the message to the turn already running and the agent picks

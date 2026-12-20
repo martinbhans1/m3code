@@ -20,6 +20,7 @@ import { ProjectSetupScriptRunner } from "../../../project/Services/ProjectSetup
 import { ProviderRegistry } from "../../../provider/Services/ProviderRegistry.ts";
 import { ServerRuntimeStartup } from "../../../serverRuntimeStartup.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import { EXISTING_THREAD_SEND_POLICY } from "./sendPolicy.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 // The orchestrator toolkit is the "meta conversation" surface: it lets one
@@ -741,8 +742,7 @@ export const SendToThreadInput = Schema.Struct({
 });
 
 export const SendToThreadTool = Tool.make("send_to_thread", {
-  description:
-    "Post a message into an existing conversation as the user, starting a turn there with that thread's own context, worktree, branch and model intact. This is how work gets handed back to the thread that owns it instead of starting over somewhere new.\n\nAsk first, every time. Show the user the exact message and the thread you intend to send it to, and wait for them to say yes in that turn — do not infer approval from an earlier instruction, and never send to more than one thread per approval. A successful result means the turn was accepted, not that it has run: the target thread works on its own from there and can still fail to start, so report what you sent and check back with read_thread rather than assuming it landed.",
+  description: `Post a message into an existing conversation as the user, starting a turn there with that thread's own context, worktree, branch and model intact. This is how work gets handed back to the thread that owns it instead of starting over somewhere new.\n\n${EXISTING_THREAD_SEND_POLICY}\n\nA successful result means the turn was accepted, not that it has run: the target thread works on its own from there and can still fail to start, so report what you sent and check back with read_thread rather than assuming it landed.`,
   parameters: SendToThreadInput,
   success: Schema.Struct({
     threadId: ThreadId,
