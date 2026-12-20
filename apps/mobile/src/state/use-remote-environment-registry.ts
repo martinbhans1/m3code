@@ -76,7 +76,8 @@ import { subscribeTerminalMetadata, terminalSessionManager } from "./use-termina
 const deviceRenewalTimers = new Map<EnvironmentId, ReturnType<typeof setInterval>>();
 const terminalMetadataUnsubscribers = new Map<EnvironmentId, () => void>();
 const environmentConnectionAttempts = createEnvironmentConnectionAttemptRegistry();
-const SAVED_CONNECTION_BOOTSTRAP_TIMEOUT_MS = 8_000;
+const SOCKET_OPEN_TIMEOUT_MS = 8_000;
+const WORKSPACE_BOOTSTRAP_TIMEOUT_MS = 60_000;
 const APP_RESUME_RECONNECT_COOLDOWN_MS = 2_000;
 let lastAppResumeReconnectAt = Number.NEGATIVE_INFINITY;
 
@@ -310,6 +311,7 @@ export function connectSavedEnvironment(
     setEnvironmentConnectionStatus(connection.environmentId, "connecting", null);
     shellSnapshotManager.markPending({ environmentId: connection.environmentId });
 
+    let socketOpen = false;
     const transport = new WsTransport(
       () =>
         mobileRuntime.runPromise(
@@ -373,7 +375,11 @@ export function connectSavedEnvironment(
               }),
         ),
       {
+        onOpen: () => {
+          socketOpen = true;
+        },
         onAttempt: () => {
+          socketOpen = false;
           if (!isCurrentAttempt()) {
             return;
           }
@@ -402,6 +408,7 @@ export function connectSavedEnvironment(
           }
         },
         onClose: (details) => {
+          socketOpen = false;
           if (!isCurrentAttempt()) {
             return;
           }
@@ -484,15 +491,31 @@ export function connectSavedEnvironment(
       connection: environmentConnection,
     });
 
-    const bootstrap = fromPromise(() => environmentConnection.ensureBootstrapped()).pipe(
-      Effect.timeoutOption(Duration.millis(SAVED_CONNECTION_BOOTSTRAP_TIMEOUT_MS)),
-      Effect.flatMap((result) =>
-        Option.match(result, {
-          onNone: () =>
-            Effect.fail(new Error("Environment did not respond before the connection timeout.")),
-          onSome: Effect.succeed,
-        }),
-      ),
+    // The first shell snapshot waits for repository discovery on the desktop.
+    // Keep a short deadline for unreachable hosts, but don't discard an open
+    // connection while the workspace is loading. Both waits use the same gate.
+    const firstSnapshot = environmentConnection.ensureBootstrapped();
+    const waitForSnapshot = fromPromise(() => firstSnapshot);
+    const bootstrap = waitForSnapshot.pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.millis(SOCKET_OPEN_TIMEOUT_MS),
+        orElse: () =>
+          socketOpen && isCurrentAttempt()
+            ? waitForSnapshot.pipe(
+                Effect.timeoutOrElse({
+                  duration: Duration.millis(
+                    WORKSPACE_BOOTSTRAP_TIMEOUT_MS - SOCKET_OPEN_TIMEOUT_MS,
+                  ),
+                  orElse: () =>
+                    Effect.fail(
+                      new Error(
+                        "Connected, but the workspace took too long to load. Reconnect from Settings to try again.",
+                      ),
+                    ),
+                }),
+              )
+            : Effect.fail(new Error("Environment did not respond before the connection timeout.")),
+      }),
       Effect.tapError((error: unknown) =>
         isCurrentAttempt()
           ? Effect.gen(function* () {

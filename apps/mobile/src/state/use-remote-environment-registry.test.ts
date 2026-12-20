@@ -6,6 +6,8 @@ import {
   setManagedRelaySession,
 } from "@t3tools/client-runtime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
@@ -382,6 +384,50 @@ describe("mobile remote environment registry effects", () => {
       });
     }),
   );
+
+  it.effect("keeps the same authenticated socket while a slow first workspace loads", () =>
+    Effect.gen(function* () {
+      const snapshot = Promise.withResolvers<void>();
+      mocks.environmentConnection.ensureBootstrapped.mockReturnValueOnce(snapshot.promise);
+      mocks.wsTransportConstructor.mockImplementationOnce((_, handlers) => handlers.onOpen());
+      const connecting = yield* connectSavedEnvironment(connection).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(12_000);
+      expect(mocks.subscribeTerminalMetadata).not.toHaveBeenCalled();
+      snapshot.resolve();
+      yield* Fiber.join(connecting);
+      expect(mocks.environmentConnection.ensureBootstrapped).toHaveBeenCalledTimes(1);
+      expect(mocks.subscribeTerminalMetadata).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  for (const opened of [true, false]) {
+    it.effect(
+      `expires a stalled ${opened ? "workspace" : "socket"} without losing the pairing`,
+      () =>
+        Effect.gen(function* () {
+          mocks.environmentConnection.ensureBootstrapped.mockReturnValueOnce(new Promise(() => {}));
+          if (opened)
+            mocks.wsTransportConstructor.mockImplementationOnce((_, handlers) => handlers.onOpen());
+          mocks.removeEnvironmentSession.mockReturnValueOnce(null).mockReturnValueOnce({
+            connection: mocks.sessionConnection,
+          } as never);
+          const connecting = yield* connectSavedEnvironment(connection).pipe(
+            Effect.flip,
+            Effect.forkScoped,
+          );
+          yield* TestClock.adjust(8_000);
+          if (opened) {
+            expect(mocks.sessionConnection.dispose).not.toHaveBeenCalled();
+            yield* TestClock.adjust(52_000);
+          }
+          const failure = yield* Fiber.join(connecting);
+          expect(String(failure)).toContain(opened ? "workspace" : "connection timeout");
+          expect(mocks.sessionConnection.dispose).toHaveBeenCalledTimes(1);
+          expect(mocks.saveConnection).toHaveBeenCalledWith(connection);
+          expect(mocks.clearSavedConnection).not.toHaveBeenCalled();
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+  }
 
   it.effect("fails interactive connects when the managed endpoint bootstrap fails", () =>
     Effect.gen(function* () {
