@@ -60,6 +60,7 @@
     "@t3tools/mobile-terminal-native": "file:./modules/t3-terminal",
     "@t3tools/shared": "workspace:*",
     "clsx": "^2.1.1",
+    "core-js": "3.47.0",
     "diff": "8.0.3",
     "effect": "catalog:",
     "expo": "^56.0.0",

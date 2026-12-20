@@ -1,6 +1,6 @@
 import { Component, type ReactNode } from "react";
 import { AppRegistry, Button, Platform, ScrollView, Text } from "react-native";
-import { channel, readLogEntriesAsync } from "expo-updates";
+import { channel, createdAt, readLogEntriesAsync } from "expo-updates";
 import { File, Paths } from "expo-file-system";
 import { hide } from "expo-splash-screen";
 import { latestPreviewFailure } from "./lib/previewFailure";
@@ -14,7 +14,9 @@ function dismissalFile() {
 async function checkPreviousLaunch(): Promise<State> {
   const file = dismissalFile();
   const dismissed = file.exists ? Number(await file.text()) || 0 : 0;
-  const failure = latestPreviewFailure(await readLogEntriesAsync(86_400_000), dismissed);
+  // Let a newly delivered fix launch without replaying the previous version's crash.
+  const cutoff = Math.max(dismissed, createdAt?.getTime() ?? 0);
+  const failure = latestPreviewFailure(await readLogEntriesAsync(86_400_000), cutoff);
   return failure
     ? { checking: false, message: failure.message, timestamp: failure.timestamp }
     : { checking: false };
