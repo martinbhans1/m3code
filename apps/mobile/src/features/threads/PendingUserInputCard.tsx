@@ -25,18 +25,18 @@ export interface PendingUserInputCardProps {
 
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   return (
-    <View className="gap-2.5 rounded-[20px] border border-neutral-200 bg-neutral-100/80 p-4 dark:border-white/6 dark:bg-neutral-900/80">
+    <View className="gap-2.5 rounded-[20px] border border-neutral-200 bg-neutral-100 p-4 dark:border-white/6 dark:bg-neutral-900">
       <Text className="font-t3-bold text-[11px] uppercase tracking-[1.1px] text-sky-700 dark:text-sky-300">
         User input needed
       </Text>
       <Text className="font-t3-bold text-lg text-neutral-950 dark:text-neutral-50">
-        Fill in the pending answers
+        Answer to continue
       </Text>
       {props.pendingUserInput.questions.map((question) => {
         const draft = props.drafts[question.id];
         return (
           <View key={question.id} className="gap-2 pt-1">
-            <Text className="font-t3-bold text-xs uppercase tracking-[1px] text-neutral-500 dark:text-neutral-500">
+            <Text className="font-t3-bold text-xs uppercase tracking-[1px] text-neutral-600 dark:text-neutral-400">
               {question.header}
             </Text>
             <Text className="font-sans text-[15px] leading-[21px] text-neutral-950 dark:text-neutral-50">
@@ -50,7 +50,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   <Pressable
                     key={option.label}
                     className={cn(
-                      "rounded-full border px-3 py-2.5 ",
+                      "max-w-full rounded-2xl border px-3 py-2.5",
                       selected
                         ? "border-blue-300/50 bg-blue-50 dark:border-blue-400/28 dark:bg-blue-400/14"
                         : "border-neutral-200 bg-white dark:border-white/6 dark:bg-neutral-950/70",
@@ -98,7 +98,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         }
         onPress={() => void props.onSubmit()}
       >
-        <Text className="font-t3-extrabold text-sm text-white">Submit answers</Text>
+        <Text
+          className={cn(
+            "font-t3-extrabold text-sm",
+            props.answers ? "text-white" : "text-neutral-600 dark:text-neutral-300",
+          )}
+        >
+          Submit answers
+        </Text>
       </Pressable>
     </View>
   );

@@ -58,7 +58,7 @@ export function SecretRequestCard(props: SecretRequestCardProps) {
   };
 
   return (
-    <View className="gap-2.5 rounded-[20px] border border-neutral-200 bg-neutral-100/80 p-4 dark:border-white/6 dark:bg-neutral-900/80">
+    <View className="gap-2.5 rounded-[20px] border border-neutral-200 bg-neutral-100 p-4 dark:border-white/6 dark:bg-neutral-900">
       <Text className="font-t3-bold text-[11px] uppercase tracking-[1.1px] text-amber-700 dark:text-amber-300">
         Secret requested
       </Text>

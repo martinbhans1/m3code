@@ -18,9 +18,16 @@ import * as Haptics from "expo-haptics";
 import { useHeaderHeight } from "expo-router/build/react-navigation/elements";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SymbolView } from "expo-symbols";
-import { Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { runOnJS } from "react-native-reanimated";
 
@@ -247,6 +254,40 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
 
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
+  const hasRequests = Boolean(
+    props.activePendingApproval ||
+    props.activePendingUserInput ||
+    props.pendingSecretRequests.length,
+  );
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const requestsRef = useRef<ScrollView>(null);
+  const requestContentRef = useRef<View>(null);
+  const firstRequestId =
+    props.pendingSecretRequests[0]?.secretRequestId ??
+    props.activePendingApproval?.requestId ??
+    props.activePendingUserInput?.requestId;
+  useEffect(() => {
+    requestsRef.current?.scrollTo({ y: 0, animated: false });
+  }, [firstRequestId]);
+
+  const handleRequestsLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const content = requestContentRef.current;
+      if (!content || !keyboardHeight) return;
+      // The viewport shrinks when typing. Keep the focused field above the composer.
+      const height = event.nativeEvent.layout.height;
+      TextInput.State.currentlyFocusedInput()?.measureLayout(
+        content,
+        (_, y, _width, fieldHeight) => {
+          requestsRef.current?.scrollTo({
+            y: Math.max(0, y + fieldHeight + 8 - height),
+            animated: false,
+          });
+        },
+      );
+    },
+    [keyboardHeight],
+  );
   const agentLabel = `${props.selectedThread.modelSelection.instanceId} agent`;
   const composerRef = useRef<ComposerEditorHandle>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
@@ -406,10 +447,19 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
         {/* Floating composer — sticks to keyboard via KeyboardStickyView */}
         {showContent ? (
           <KeyboardStickyView
-            style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
+            pointerEvents="box-none"
+            style={{
+              position: "absolute",
+              bottom: 0,
+              left: 0,
+              right: 0,
+              // StickyView translates the whole stack up by the keyboard height.
+              top: hasRequests ? headerHeight + goalBarHeight + keyboardHeight + 8 : undefined,
+              justifyContent: "flex-end",
+            }}
             offset={{ closed: 0, opened: 0 }}
           >
-            <View onLayout={handleOverlayLayout}>
+            <View onLayout={handleOverlayLayout} style={{ flexShrink: 1 }}>
               <ThreadSideChatsRow
                 sideChats={props.sideChats}
                 onOpenSideChat={props.onOpenSideChat}
@@ -430,37 +480,45 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                 </View>
               ) : null}
 
-              {props.activePendingApproval ||
-              props.activePendingUserInput ||
-              props.pendingSecretRequests.length > 0 ? (
-                <View className="gap-3 px-4 pb-3" style={{ flexShrink: 0 }}>
-                  {props.pendingSecretRequests.map((request) => (
-                    <SecretRequestCard
-                      key={request.secretRequestId}
-                      environmentId={props.environmentId}
-                      threadId={props.selectedThread.id}
-                      request={request}
-                    />
-                  ))}
-                  {props.activePendingApproval ? (
-                    <PendingApprovalCard
-                      approval={props.activePendingApproval}
-                      respondingApprovalId={props.respondingApprovalId}
-                      onRespond={props.onRespondToApproval}
-                    />
-                  ) : null}
-                  {props.activePendingUserInput ? (
-                    <PendingUserInputCard
-                      pendingUserInput={props.activePendingUserInput}
-                      drafts={props.activePendingUserInputDrafts}
-                      answers={props.activePendingUserInputAnswers}
-                      respondingUserInputId={props.respondingUserInputId}
-                      onSelectOption={props.onSelectUserInputOption}
-                      onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
-                      onSubmit={props.onSubmitUserInput}
-                    />
-                  ) : null}
-                </View>
+              {hasRequests ? (
+                <ScrollView
+                  ref={requestsRef}
+                  onLayout={handleRequestsLayout}
+                  style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: 16, marginBottom: 12 }}
+                  contentInsetAdjustmentBehavior="never"
+                  keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode="on-drag"
+                  alwaysBounceVertical={false}
+                >
+                  <View ref={requestContentRef} collapsable={false} style={{ gap: 12 }}>
+                    {props.pendingSecretRequests.map((request) => (
+                      <SecretRequestCard
+                        key={request.secretRequestId}
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
+                        request={request}
+                      />
+                    ))}
+                    {props.activePendingApproval ? (
+                      <PendingApprovalCard
+                        approval={props.activePendingApproval}
+                        respondingApprovalId={props.respondingApprovalId}
+                        onRespond={props.onRespondToApproval}
+                      />
+                    ) : null}
+                    {props.activePendingUserInput ? (
+                      <PendingUserInputCard
+                        pendingUserInput={props.activePendingUserInput}
+                        drafts={props.activePendingUserInputDrafts}
+                        answers={props.activePendingUserInputAnswers}
+                        respondingUserInputId={props.respondingUserInputId}
+                        onSelectOption={props.onSelectUserInputOption}
+                        onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
+                        onSubmit={props.onSubmitUserInput}
+                      />
+                    ) : null}
+                  </View>
+                </ScrollView>
               ) : null}
 
               <ThreadComposer
