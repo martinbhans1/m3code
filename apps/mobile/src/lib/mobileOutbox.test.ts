@@ -1,4 +1,11 @@
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { deleteTurn, persistTurn, readTurn, restoreTurns, type MobileTurn } from "./mobileOutbox";
 import { nextOutboxTurn, visibleTurns } from "./outboxDelivery";
@@ -100,6 +107,19 @@ function turn(id: string): MobileTurn {
 beforeEach(() => disk.clear());
 
 describe("mobile outbox", () => {
+  it("keeps the chosen model per turn when switching accounts in the same thread", async () => {
+    const first = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const next = { instanceId: ProviderInstanceId.make("claude_work"), model: "claude-opus-5-5" };
+    persistTurn(environmentId, null, { ...turn("first"), modelSelection: first });
+    persistTurn(environmentId, null, {
+      ...turn("next"),
+      createdAt: "2026-12-13T11:00:00.000Z",
+      modelSelection: next,
+    });
+    const restored = await Promise.all(restoreTurns(vi.fn()).map((item) => readTurn(item)));
+    expect(restored.map((command) => command.modelSelection)).toEqual([first, next]);
+  });
+
   it("reopens the exact command and attachments after restart, then removes only the acknowledged item", async () => {
     const command = turn("first");
     persistTurn(environmentId, null, command);

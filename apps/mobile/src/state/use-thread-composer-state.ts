@@ -130,9 +130,10 @@ export function useThreadComposerState() {
     }
   }, [acknowledge, selectedThread, selectedThreadQueuedMessages]);
 
+  const composerModel = selectedThread?.modelSelection ?? selectedThreadShell?.modelSelection;
   const enqueueDraft = useCallback(
     (steer: boolean) => {
-      if (!selectedThreadShell) return;
+      if (!selectedThreadShell || !composerModel) return;
       const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
       const draft = appAtomRegistry.get(composerDraftsAtom)[threadKey];
       const text = draft?.text.trim() ?? "";
@@ -151,7 +152,7 @@ export function useThreadComposerState() {
             text,
             attachments,
           },
-          modelSelection: selectedThreadShell.modelSelection,
+          modelSelection: composerModel,
           runtimeMode: selectedThreadShell.runtimeMode,
           interactionMode: selectedThreadShell.interactionMode,
           createdAt: metadata.createdAt,
@@ -160,7 +161,7 @@ export function useThreadComposerState() {
       );
       if (queued !== null) clearComposerDraft(threadKey);
     },
-    [queueTurn, selectedThreadShell],
+    [composerModel, queueTurn, selectedThreadShell],
   );
 
   const onSendMessage = useCallback(() => enqueueDraft(false), [enqueueDraft]);

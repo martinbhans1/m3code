@@ -62,12 +62,12 @@ export function useSelectedThreadCommands(input: {
   const onUpdateThreadModelSelection = useCallback(
     async (modelSelection: ModelSelection) => {
       if (!selectedThread) {
-        return;
+        throw new Error("This thread is not connected.");
       }
 
       const client = getEnvironmentClient(selectedThread.environmentId);
       if (!client) {
-        return;
+        throw new Error("This thread is not connected.");
       }
 
       await client.orchestration.dispatchCommand({

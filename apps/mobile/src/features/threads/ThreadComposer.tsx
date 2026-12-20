@@ -22,7 +22,16 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Image, Pressable, useColorScheme, View, type ViewStyle } from "react-native";
+import {
+  Alert,
+  Image,
+  Modal,
+  ScrollView,
+  Pressable,
+  useColorScheme,
+  View,
+  type ViewStyle,
+} from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useThemeColor } from "../../lib/useThemeColor";
 
@@ -174,7 +183,10 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const hasContent = props.draftMessage.trim().length > 0 || props.draftAttachments.length > 0;
   const isExpanded = isFocused;
   const offline = props.connectionState !== "ready";
-  const canSend = hasContent && (!offline || parseSideChatCommand(props.draftMessage) === null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const canSend =
+    !pendingKey && hasContent && (!offline || parseSideChatCommand(props.draftMessage) === null);
 
   const onPressImage = useCallback(
     (uri: string) => {
@@ -315,7 +327,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
 
       const providerCommands: ComposerCommandItem[] = [];
       for (const cmd of selectedProviderStatus?.slashCommands ?? []) {
-        if (!cmd.name.toLowerCase().includes(q)) continue;
+        if (cmd.name === "model" || !cmd.name.toLowerCase().includes(q)) continue;
         providerCommands.push({
           id: `pcmd:${cmd.name}`,
           type: "provider-slash-command" as const,
@@ -458,14 +470,21 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     onSteerMessage,
   } = props;
 
-  const handleSend = useCallback(() => {
-    onSendMessage();
+  const openModelPicker = useCallback(() => {
     inputRef.current?.blur();
-  }, [onSendMessage]);
-  const handleSteer = useCallback(() => {
-    onSteerMessage();
+    setPickerOpen(true);
+  }, [inputRef]);
+  function submit(send: () => void) {
+    if (draftMessage.trim() === "/model") {
+      onChangeDraftMessage("");
+      openModelPicker();
+      return;
+    }
+    send();
     inputRef.current?.blur();
-  }, [onSteerMessage]);
+  }
+  const handleSend = () => submit(onSendMessage);
+  const handleSteer = () => submit(onSteerMessage);
   const showSteerAction = !offline && props.activeThreadBusy && canSend;
   const handleCommandSelect = useCallback(
     (item: ComposerCommandItem) => {
@@ -473,7 +492,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
 
       if (
         item.type === "slash-command" &&
-        (item.command === "plan" || item.command === "default")
+        (item.command === "model" || item.command === "plan" || item.command === "default")
       ) {
         const result = replaceTextRange(
           draftMessage,
@@ -483,7 +502,8 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         );
         setComposerSelection({ start: result.cursor, end: result.cursor });
         onChangeDraftMessage(result.text);
-        void onUpdateInteractionMode(item.command);
+        if (item.command === "model") openModelPicker();
+        else void onUpdateInteractionMode(item.command);
         return;
       }
 
@@ -509,7 +529,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
       setComposerSelection({ start: result.cursor, end: result.cursor });
       onChangeDraftMessage(result.text);
     },
-    [composerTrigger, draftMessage, onChangeDraftMessage, onUpdateInteractionMode],
+    [composerTrigger, draftMessage, onChangeDraftMessage, onUpdateInteractionMode, openModelPicker],
   );
 
   // ── Model menu ───────────────────────────────────────────
@@ -532,30 +552,46 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     ].filter((part): part is string => Boolean(part));
     return parts.length > 0 ? parts.join(" · ") : "Configuration";
   }, [currentContextWindow, currentEffort, currentFastMode]);
-  const modelMenuActions = useMemo(
-    () =>
-      providerGroups.map((group) => ({
-        id: `provider:${group.providerKey}`,
-        title: group.providerLabel,
-        subtitle: group.models.find(
-          (model) =>
-            model.selection.instanceId === currentModelSelection.instanceId &&
-            model.selection.model === currentModelSelection.model,
-        )?.label,
-        subactions: group.models.map((option) => ({
-          id: `model:${option.key}`,
-          title: option.label,
-          state:
-            option.selection.instanceId === currentModelSelection.instanceId &&
-            option.selection.model === currentModelSelection.model
-              ? ("on" as const)
-              : undefined,
-        })),
-      })),
-    [providerGroups, currentModelSelection],
-  );
+  // The RPC can finish before the detail subscription confirms the selection.
+  const currentKey = currentModelOption?.key;
+  useEffect(() => {
+    if (!pendingKey) return;
+    if (pendingKey === currentKey) {
+      setPendingKey(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPendingKey(null);
+      Alert.alert("Model change unconfirmed", "Check the selected model before sending.");
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [currentKey, pendingKey]);
 
-  // ── Options menu ─────────────────────────────────────────
+  async function updateModel(selection: ModelSelection) {
+    if (pendingKey) return;
+    try {
+      if (offline) throw new Error("Reconnect to change the model.");
+      const key = `${selection.instanceId}:${selection.model}`;
+      if (key !== currentKey) {
+        if (
+          props.selectedThread.session &&
+          props.serverConfig?.providers.some(
+            (provider) =>
+              provider.requiresNewThreadForModelChange &&
+              (provider.instanceId === currentModelSelection.instanceId ||
+                provider.instanceId === selection.instanceId),
+          )
+        )
+          throw new Error("This provider requires a new thread to switch models.");
+        setPendingKey(key);
+      }
+      await props.onUpdateModelSelection(selection);
+    } catch (error) {
+      setPendingKey(null);
+      Alert.alert("Could not change model", error instanceof Error ? error.message : "Try again.");
+    }
+  }
+
   const optionsMenuActions = useMemo(
     () => [
       {
@@ -637,17 +673,6 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   );
 
   // ── Menu handlers ────────────────────────────────────────
-  function handleModelMenuAction(event: string) {
-    if (!event.startsWith("model:")) {
-      return;
-    }
-    const modelKey = event.slice("model:".length);
-    const option = modelOptions.find((o) => o.key === modelKey);
-    if (option) {
-      void props.onUpdateModelSelection(option.selection);
-    }
-  }
-
   function handleOptionsMenuAction(event: string) {
     if (event.startsWith("options:effort:")) {
       const effort = event.slice("options:effort:".length);
@@ -659,7 +684,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               effort as typeof currentEffort,
             )
           : currentModelSelection;
-      void props.onUpdateModelSelection(updated);
+      void updateModel(updated);
       return;
     }
     if (event.startsWith("options:fast-mode:")) {
@@ -669,7 +694,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         return;
       }
       const updated = withModelSelectionOption(currentModelSelection, "fastMode", nextFast);
-      void props.onUpdateModelSelection(updated);
+      void updateModel(updated);
       return;
     }
     if (event.startsWith("options:context-window:")) {
@@ -678,7 +703,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         selectedProviderDriver === "claudeAgent"
           ? withModelSelectionOption(currentModelSelection, "contextWindow", contextWindow)
           : currentModelSelection;
-      void props.onUpdateModelSelection(updated);
+      void updateModel(updated);
       return;
     }
     if (event.startsWith("options:runtime:")) {
@@ -703,6 +728,66 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           : "linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(255,255,255,0.85) 40%, rgba(255,255,255,0.95) 100%)",
       }}
     >
+      {pickerOpen ? (
+        <Modal transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
+          <View className="flex-1 justify-end bg-black/40">
+            <Pressable
+              className="flex-1"
+              accessibilityLabel="Dismiss"
+              onPress={() => setPickerOpen(false)}
+            />
+            <View
+              className="rounded-t-[24px] bg-screen px-5 pt-5 pb-10"
+              style={{ maxHeight: "80%" }}
+            >
+              <View className="flex-row items-center justify-between">
+                <Text className="text-foreground font-t3-bold text-lg">Choose model</Text>
+                <Pressable hitSlop={12} onPress={() => setPickerOpen(false)}>
+                  <Text className="text-foreground">Close</Text>
+                </Pressable>
+              </View>
+              <Text className="text-foreground-muted mt-2 mb-3">
+                {offline
+                  ? "Reconnect to change the model."
+                  : pendingKey
+                    ? "Changing model..."
+                    : modelOptions.length < 2
+                      ? "No other models available on this server."
+                      : "Applies to your next message. Running and queued turns keep their model."}
+              </Text>
+              <ScrollView keyboardShouldPersistTaps="always">
+                {providerGroups.map((group) => (
+                  <View key={group.providerKey} className="mb-4">
+                    <Text className="text-foreground-muted font-t3-bold mb-2">
+                      {group.providerLabel}
+                    </Text>
+                    <View className="rounded-[16px] bg-card overflow-hidden">
+                      {group.models.map((option) => (
+                        <Pressable
+                          key={option.key}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: option.key === currentKey }}
+                          disabled={offline || !!pendingKey}
+                          className="flex-row items-center px-4 py-3 active:bg-subtle-strong"
+                          onPress={() => {
+                            setPickerOpen(false);
+                            if (option.key !== currentKey) void updateModel(option.selection);
+                          }}
+                        >
+                          <Text className="flex-1 text-foreground">{option.label}</Text>
+                          {option.key === currentKey ? (
+                            <Text className="text-foreground">{"\u2713"}</Text>
+                          ) : null}
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
       <View className="w-full" style={{ position: "relative" }}>
         {composerTrigger && composerMenuItems.length > 0 ? (
           <View
@@ -739,7 +824,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                   overflow: "hidden" as const,
                   flexDirection: "row" as const,
                   alignItems: "center" as const,
-                  paddingLeft: 18,
+                  paddingLeft: 5,
                   paddingRight: 5,
                   paddingVertical: 5,
                 }
@@ -756,6 +841,20 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
             </View>
           ) : null}
 
+          {!isExpanded ? (
+            <ComposerToolbarButton
+              accessibilityLabel={`Change model, currently ${currentModelOption?.label ?? currentModelSelection.model}`}
+              onPress={openModelPicker}
+              showChevron={false}
+              iconNode={<ProviderIcon provider={currentModelOption?.providerDriver} size={16} />}
+              badge={
+                currentModelOption
+                  ? modelOptionAccountBadge(currentModelOption, modelOptions)
+                  : null
+              }
+              style={{ marginRight: 8 }}
+            />
+          ) : null}
           <View style={isExpanded ? undefined : { flex: 1, minWidth: 0 }}>
             <ComposerEditor
               ref={inputRef}
@@ -766,7 +865,13 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               onChangeText={props.onChangeDraftMessage}
               onSelectionChange={handleSelectionChange}
               onPasteImages={(uris) => void props.onNativePasteImages(uris)}
-              placeholder={offline ? "Offline. Queue a message for reconnect" : props.placeholder}
+              placeholder={
+                pendingKey
+                  ? "Changing model..."
+                  : offline
+                    ? "Offline. Queue a message for reconnect"
+                    : props.placeholder
+              }
               onFocus={handleFocus}
               onBlur={handleBlur}
               scrollEnabled={isExpanded}
@@ -866,26 +971,22 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 onPress={() => void props.onPickDraftImages()}
                 showChevron={false}
               />
-              <ControlPillMenu
-                actions={modelMenuActions}
-                onPressAction={({ nativeEvent }) => handleModelMenuAction(nativeEvent.event)}
-              >
-                <ComposerToolbarTrigger
-                  accessibilityLabel="Model"
-                  badge={
-                    currentModelOption
-                      ? modelOptionAccountBadge(currentModelOption, modelOptions)
-                      : null
-                  }
-                  maxWidth={220}
-                  iconNode={
-                    <ProviderIcon provider={currentModelOption?.providerDriver} size={16} />
-                  }
-                  label={
-                    currentModelOption ? currentModelOption.label : currentModelSelection.model
-                  }
-                />
-              </ControlPillMenu>
+              <ComposerToolbarButton
+                onPress={openModelPicker}
+                accessibilityLabel="Model"
+                badge={
+                  currentModelOption
+                    ? modelOptionAccountBadge(currentModelOption, modelOptions)
+                    : null
+                }
+                maxWidth={220}
+                iconNode={<ProviderIcon provider={currentModelOption?.providerDriver} size={16} />}
+                label={
+                  pendingKey
+                    ? "Changing model..."
+                    : (currentModelOption?.label ?? currentModelSelection.model)
+                }
+              />
               <ControlPillMenu
                 actions={optionsMenuActions}
                 onPressAction={({ nativeEvent }) => handleOptionsMenuAction(nativeEvent.event)}
