@@ -134,6 +134,11 @@ const config: ExpoConfig = {
       {
         ios: {
           deploymentTarget: "18.0",
+          // AppCheckCore imports these Objective-C pods from Swift in static builds.
+          extraPods: [
+            { name: "GoogleUtilities", modular_headers: true },
+            { name: "RecaptchaInterop", modular_headers: true },
+          ],
         },
       },
     ],
