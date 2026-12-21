@@ -1,10 +1,11 @@
 import { type ServerProvider } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useState } from "react";
-import { InfoIcon, XIcon } from "lucide-react";
+import { InfoIcon, LoaderIcon, LogInIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { canSignInFromApp, useProviderSignIn } from "../providerSignIn";
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   status,
@@ -26,6 +27,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     [status],
   );
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const { isSigningIn, signIn } = useProviderSignIn();
 
   useEffect(() => {
     if (dismissedKey !== null && dismissedKey !== dismissalKey) {
@@ -42,8 +44,12 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const title = isUnauthenticated
     ? `${providerName} is unauthenticated`
     : `${providerName} provider status`;
+  const canSignInHere = isUnauthenticated && canSignInFromApp(status);
+  const signingIn = isSigningIn(status.instanceId);
   const message = isUnauthenticated
-    ? "Open Settings → Providers and choose Sign in to authenticate again."
+    ? canSignInHere
+      ? `Sign in again to keep using ${providerName}. Pick the account that belongs to ${providerName} in the browser.`
+      : "Open Settings → Providers and choose Sign in to authenticate again."
     : (status.message ??
       (status.status === "error"
         ? `${providerName} provider is unavailable.`
@@ -72,6 +78,22 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             </TooltipPopup>
           </Tooltip>
         </div>
+        {canSignInHere ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 shrink-0 px-2 text-xs"
+            disabled={signingIn}
+            onClick={() => void signIn({ instanceId: status.instanceId, displayName: providerName })}
+          >
+            {signingIn ? (
+              <LoaderIcon className="size-3 animate-spin" />
+            ) : (
+              <LogInIcon className="size-3" />
+            )}
+            {signingIn ? "Signing in" : `Sign in to ${providerName}`}
+          </Button>
+        ) : null}
         <Tooltip>
           <TooltipTrigger
             render={

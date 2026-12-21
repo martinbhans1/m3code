@@ -1,16 +1,19 @@
 import { memo } from "react";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
-import { CheckIcon, CircleAlertIcon, CopyIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CopyIcon, LoaderIcon, LogInIcon, XIcon } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   error,
   onDismiss,
+  signIn,
 }: {
   error: string | null;
   onDismiss?: () => void;
+  /** Offered when the error reads as a signed-out account the app can sign back in. */
+  signIn?: { readonly label: string; readonly busy: boolean; readonly onClick: () => void } | null;
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   if (!error) return null;
@@ -35,6 +38,22 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
           </Tooltip>
         </AlertDescription>
         <AlertAction>
+          {signIn ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              disabled={signIn.busy}
+              onClick={signIn.onClick}
+            >
+              {signIn.busy ? (
+                <LoaderIcon className="size-3 animate-spin" />
+              ) : (
+                <LogInIcon className="size-3" />
+              )}
+              {signIn.busy ? "Signing in" : signIn.label}
+            </Button>
+          ) : null}
           <Tooltip>
             <TooltipTrigger
               render={

@@ -166,7 +166,7 @@ import {
   projectScriptIdFromCommand,
 } from "~/projectScripts";
 import { newCommandId, newDraftId, newMessageId, newThreadId } from "~/lib/utils";
-import { resolveSelectableProvider } from "../providerModels";
+import { formatProviderDriverKindLabel, resolveSelectableProvider } from "../providerModels";
 import { useSettings } from "../hooks/useSettings";
 import { useOrchestratorProjectId } from "../hooks/useOrchestratorConversation";
 import {
@@ -228,6 +228,7 @@ import { NoActiveThreadState } from "./NoActiveThreadState";
 import { resolveEffectiveEnvMode, resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { ProviderStatusBanner } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
+import { canSignInFromApp, looksLikeSignInFailure, useProviderSignIn } from "./providerSignIn";
 import { ActiveSideChats } from "./chat/AgentsInspector";
 import { BackgroundWorkBar } from "./chat/BackgroundWorkBar";
 import { subagentTranscriptLoader } from "./chat/SubagentTranscript";
@@ -2613,6 +2614,29 @@ function ChatViewContent(props: ChatViewProps) {
     const defaultInstanceId = defaultInstanceIdForDriver(selectedProvider);
     return providerStatuses.find((status) => status.instanceId === defaultInstanceId) ?? null;
   }, [activeProviderInstanceId, providerStatuses, selectedProvider]);
+  // The account that actually ran the failed turn, not whichever one the
+  // picker shows now — signing the wrong one in is how two accounts end up
+  // on one login.
+  const threadErrorProviderStatus = useMemo(() => {
+    const instanceId = activeThread?.session?.providerInstanceId ?? activeProviderInstanceId;
+    if (!instanceId) return activeProviderStatus;
+    return providerStatuses.find((status) => status.instanceId === instanceId) ?? null;
+  }, [activeProviderInstanceId, activeProviderStatus, activeThread?.session?.providerInstanceId, providerStatuses]);
+  const { isSigningIn: isProviderSigningIn, signIn: signInToThreadProvider } =
+    useProviderSignIn();
+  const threadErrorSignIn = useMemo(() => {
+    const status = threadErrorProviderStatus;
+    if (!status || !canSignInFromApp(status) || !looksLikeSignInFailure(activeThread?.error)) {
+      return null;
+    }
+    const displayName =
+      status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+    return {
+      label: `Sign in to ${displayName}`,
+      busy: isProviderSigningIn(status.instanceId),
+      onClick: () => void signInToThreadProvider({ instanceId: status.instanceId, displayName }),
+    };
+  }, [activeThread?.error, isProviderSigningIn, signInToThreadProvider, threadErrorProviderStatus]);
   const activeProjectCwd = activeProject?.cwd ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -6352,6 +6376,7 @@ function ChatViewContent(props: ChatViewProps) {
           <ThreadErrorBanner
             error={activeThread.error}
             onDismiss={() => setThreadError(activeThread.id, null)}
+            signIn={threadErrorSignIn}
           />
           {routeKind !== "draft" ? (
             <ThreadGoalBar key={scopedThreadKey(routeThreadRef)} threadRef={routeThreadRef} />

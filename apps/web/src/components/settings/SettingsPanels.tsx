@@ -98,6 +98,7 @@ import {
 } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { useProviderSignIn } from "../providerSignIn";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import {
@@ -1886,9 +1887,6 @@ export function ProviderSettingsPanel() {
   const [updatingProviderDrivers, setUpdatingProviderDrivers] = useState<
     ReadonlySet<ProviderDriverKind>
   >(() => new Set());
-  const [authenticatingProviderInstances, setAuthenticatingProviderInstances] = useState<
-    ReadonlySet<ProviderInstanceId>
-  >(() => new Set());
   const [openInstanceDetails, setOpenInstanceDetails] = useState<Record<string, boolean>>({});
   const refreshingRef = useRef(false);
 
@@ -1976,41 +1974,7 @@ export function ProviderSettingsPanel() {
     }
   }, []);
 
-  const authenticateProvider = useCallback(async (instanceId: ProviderInstanceId) => {
-    let started = false;
-    setAuthenticatingProviderInstances((previous) => {
-      if (previous.has(instanceId)) return previous;
-      started = true;
-      const next = new Set(previous);
-      next.add(instanceId);
-      return next;
-    });
-    if (!started) return;
-
-    try {
-      await ensureLocalApi().server.authenticateProvider({ instanceId });
-      toastManager.add({
-        type: "success",
-        title: "Claude account connected",
-        description: "The provider status was refreshed with the new credentials.",
-      });
-    } catch (error) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Could not sign in to Claude",
-          description:
-            error instanceof Error ? error.message : "The Claude sign-in flow did not complete.",
-        }),
-      );
-    } finally {
-      setAuthenticatingProviderInstances((previous) => {
-        const next = new Set(previous);
-        next.delete(instanceId);
-        return next;
-      });
-    }
-  }, []);
+  const { isSigningIn, signIn } = useProviderSignIn();
 
   interface InstanceRow {
     readonly instanceId: ProviderInstanceId;
@@ -2328,10 +2292,17 @@ export function ProviderSettingsPanel() {
               isUpdating={showInlineUpdateButton ? isDriverUpdateRunning : undefined}
               onAuthenticate={
                 (row.driver === "claudeAgent" || row.driver === "cursor") && liveProvider?.installed
-                  ? () => void authenticateProvider(row.instanceId)
+                  ? () =>
+                      void signIn({
+                        instanceId: row.instanceId,
+                        displayName:
+                          liveProvider.displayName?.trim() ||
+                          row.instance.displayName?.trim() ||
+                          "Claude",
+                      })
                   : undefined
               }
-              isAuthenticating={authenticatingProviderInstances.has(row.instanceId)}
+              isAuthenticating={isSigningIn(row.instanceId)}
             />
           );
         })}
