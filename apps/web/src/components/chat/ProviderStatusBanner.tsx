@@ -84,7 +84,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             variant="outline"
             className="h-7 shrink-0 px-2 text-xs"
             disabled={signingIn}
-            onClick={() => void signIn({ instanceId: status.instanceId, displayName: providerName })}
+            onClick={() =>
+              void signIn({ instanceId: status.instanceId, displayName: providerName })
+            }
           >
             {signingIn ? (
               <LoaderIcon className="size-3 animate-spin" />
