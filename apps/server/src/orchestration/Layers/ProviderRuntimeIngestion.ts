@@ -2041,6 +2041,39 @@ const make = Effect.gen(function* () {
           ),
         ),
       ).pipe(Effect.asVoid);
+
+      // Record the request first so the normal approval reactor, audit trail
+      // and failure recovery work exactly as for an individual composer reply.
+      if (
+        event.type === "request.opened" &&
+        event.requestId &&
+        requestKindFromCanonicalRequestType(event.payload.requestType) &&
+        !conflictsWithActiveTurn &&
+        thread.sideChat &&
+        thread.sourceThreadId &&
+        thread.sourceThreadId !== thread.id &&
+        !thread.archivedAt &&
+        thread.interactionMode !== "plan"
+      ) {
+        // Never grant session-wide access. A parent can leave bypass mode
+        // between two commands, even while the child turn is still running.
+        const parent = yield* resolveThreadShell(thread.sourceThreadId);
+        if (
+          parent?.runtimeMode === "full-access" &&
+          parent.projectId === thread.projectId &&
+          !parent.archivedAt &&
+          parent.interactionMode !== "plan"
+        ) {
+          yield* orchestrationEngine.dispatch({
+            type: "thread.approval.respond",
+            commandId: CommandId.make(`parent-bypass:${thread.id}:${event.eventId}`),
+            threadId: thread.id,
+            requestId: ApprovalRequestId.make(event.requestId),
+            decision: "accept",
+            createdAt: event.createdAt,
+          });
+        }
+      }
     });
 
   const processDomainEvent = (_event: TurnStartRequestedDomainEvent) => Effect.void;

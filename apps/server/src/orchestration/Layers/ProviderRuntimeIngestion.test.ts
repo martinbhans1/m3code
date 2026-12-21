@@ -22,6 +22,7 @@ import {
   ThreadId,
   TurnId,
 } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -355,6 +356,82 @@ describe("ProviderRuntimeIngestion", () => {
       liveThought: () => liveThoughtsRuntime.runPromise(liveThoughts.get(asThreadId("thread-1"))),
     };
   }
+
+  effectIt.live(
+    "accepts only direct side-chat command and file requests while the parent has bypass",
+    () =>
+      Effect.gen(function* () {
+        const { engine, emit, drain } = yield* Effect.promise(() => createHarness());
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        const parent = asThreadId("thread-1");
+        const child = asThreadId("delegation-child");
+        yield* engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-child"),
+          threadId: child,
+          sideChatOf: parent,
+          projectId: asProjectId("project-1"),
+          title: "Delegate",
+          modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "opus" },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt,
+        });
+        const setMode = (runtimeMode: "full-access" | "approval-required") =>
+          engine.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("mode-" + runtimeMode),
+            threadId: parent,
+            runtimeMode,
+            createdAt,
+          });
+        const request = (
+          id: string,
+          requestType:
+            | "command_execution_approval"
+            | "file_change_approval"
+            | "tool_user_input"
+            | "dynamic_tool_call",
+          threadId = child,
+        ) =>
+          emit({
+            type: "request.opened",
+            eventId: asEventId("evt-" + id),
+            provider: ProviderDriverKind.make("claude"),
+            createdAt,
+            threadId,
+            requestId: ApprovalRequestId.make(id),
+            payload: { requestType },
+          });
+        request("before", "command_execution_approval");
+        yield* Effect.promise(drain);
+        yield* setMode("full-access");
+        request("command", "command_execution_approval");
+        request("edit", "file_change_approval");
+        request("question", "tool_user_input");
+        request("other", "dynamic_tool_call");
+        request("root", "command_execution_approval", parent);
+        yield* Effect.promise(drain);
+        yield* setMode("approval-required");
+        request("after", "command_execution_approval");
+        yield* Effect.promise(drain);
+        const events = yield* Stream.runCollect(engine.readEvents(0));
+        expect(
+          Array.from(events)
+            .filter((event) => event.type === "thread.approval-response-requested")
+            .map((event) => event.payload),
+        ).toEqual(
+          ["command", "edit"].map((requestId) => ({
+            threadId: child,
+            requestId,
+            decision: "accept",
+            createdAt,
+          })),
+        );
+      }),
+  );
 
   it("keeps reasoning out of the event store and exposes it as a live thought", async () => {
     const harness = await createHarness();

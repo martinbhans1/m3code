@@ -96,7 +96,7 @@ export const makeDelegationWaker = Effect.gen(function* () {
         return {
           parent,
           commandId: delegationNoticeId(parentId, id, key),
-          text: `[M3 delegation] ${id} needs ${state === "waiting_for_approval" ? "approval" : "input"}. Direct the user to the side chat. Do not approve on their behalf or start another delegate. You will be notified when the task finishes.`,
+          text: `[M3 delegation] ${id} needs ${state === "waiting_for_approval" ? "approval" : "input"}. M3 handles eligible command and file approvals automatically under parent bypass. If still pending, direct the user to the side chat. Do not start another delegate. You will be notified when the task finishes.`,
         };
       }
       if (!unread || waiting) return;
