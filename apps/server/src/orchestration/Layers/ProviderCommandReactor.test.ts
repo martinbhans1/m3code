@@ -164,6 +164,12 @@ describe("ProviderCommandReactor", () => {
      * behind; absent by default so cold starts begin fresh.
      */
     readonly persistedBinding?: ProviderRuntimeBinding;
+    /** Instances switched off in settings. */
+    readonly disabledInstanceIds?: ReadonlyArray<string>;
+    /** Instances sharing one transcript store, by id. */
+    readonly sharedStoreInstanceIds?: ReadonlyArray<string>;
+    /** Extra enabled accounts in the provider list. */
+    readonly otherAccounts?: ReadonlyArray<{ instanceId: string; groupKey: string }>;
   }) {
     const now = "2026-01-01T00:00:00.000Z";
     const baseDir = input?.baseDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "t3code-reactor-"));
@@ -309,6 +315,13 @@ describe("ProviderCommandReactor", () => {
           ? { requiresNewThreadForModelChange: true }
           : {}),
       },
+      ...(input?.otherAccounts ?? []).map((account) => ({
+        instanceId: ProviderInstanceId.make(account.instanceId),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        auth: { status: "authenticated" },
+        continuation: { groupKey: account.groupKey },
+      })),
     ];
 
     const unsupported = () => Effect.die(new Error("Unsupported provider call in test")) as never;
@@ -333,11 +346,12 @@ describe("ProviderCommandReactor", () => {
           instanceId,
           driverKind,
           displayName: undefined,
-          enabled: true,
+          enabled: !(input?.disabledInstanceIds ?? []).includes(raw),
           continuationIdentity: {
             driverKind,
-            continuationKey:
-              driverKind === ProviderDriverKind.make("codex")
+            continuationKey: input?.sharedStoreInstanceIds?.includes(raw)
+              ? "claude:sessions:/shared"
+              : driverKind === ProviderDriverKind.make("codex")
                 ? "codex:home:/shared-codex"
                 : `${driverKind}:instance:${instanceId}`,
           },
@@ -2190,6 +2204,82 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.startSession.mock.calls.length === 1);
 
     expect(harness.startSession.mock.calls[0]?.[1]).not.toHaveProperty("resumeCursor");
+  });
+
+  describe("a thread whose account was switched off", () => {
+    const cancelled = {
+      instanceId: ProviderInstanceId.make("claude_cancelled"),
+      model: "claude-opus-5-5",
+      options: [{ id: "effort", value: "high" }],
+    } satisfies ModelSelection;
+    const persistedBinding: ProviderRuntimeBinding = {
+      threadId: ThreadId.make("thread-1"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: cancelled.instanceId,
+      resumeCursor: { resume: "shared-session" },
+    };
+    const prompt = (modelSelection?: ModelSelection) => ({
+      type: "thread.turn.start" as const,
+      commandId: CommandId.make("cmd-handover"),
+      threadId: ThreadId.make("thread-1"),
+      message: {
+        messageId: asMessageId("user-message-handover"),
+        role: "user" as const,
+        text: "carry on",
+        attachments: [],
+      },
+      ...(modelSelection ? { modelSelection } : {}),
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    for (const sent of [undefined, cancelled]) {
+      it(`resumes on the account sharing its history when a prompt arrives (${sent ? "client names the old account" : "no model sent"})`, async () => {
+        const harness = await createHarness({
+          threadModelSelection: cancelled,
+          persistedBinding,
+          disabledInstanceIds: ["claude_cancelled"],
+          sharedStoreInstanceIds: ["claude_cancelled", "claudeAgent"],
+          otherAccounts: [
+            { instanceId: "claude_personal", groupKey: "claude:sessions:/personal" },
+            { instanceId: "claudeAgent", groupKey: "claude:sessions:/shared" },
+          ],
+        });
+        await harness.drain();
+        // Nothing moves, and nothing runs, until there is a prompt.
+        expect(harness.startSession).not.toHaveBeenCalled();
+        expect((await harness.readModel()).threads[0]?.modelSelection).toEqual(cancelled);
+
+        await harness.dispatch(prompt(sent));
+        await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+
+        const moved = { ...cancelled, instanceId: ProviderInstanceId.make("claudeAgent") };
+        expect(harness.startSession).toHaveBeenCalledTimes(1);
+        expect(harness.startSession.mock.calls[0]?.[1]).toMatchObject({
+          providerInstanceId: "claudeAgent",
+          modelSelection: moved,
+          resumeCursor: { resume: "shared-session" },
+        });
+        expect((await harness.readModel()).threads[0]?.modelSelection).toEqual(moved);
+      });
+    }
+
+    it("does not spill onto an account with separate history", async () => {
+      const harness = await createHarness({
+        threadModelSelection: cancelled,
+        persistedBinding,
+        disabledInstanceIds: ["claude_cancelled"],
+        sharedStoreInstanceIds: ["claude_cancelled"],
+        otherAccounts: [{ instanceId: "claude_personal", groupKey: "claude:sessions:/personal" }],
+      });
+      await harness.dispatch(prompt());
+      await waitFor(() => harness.startSession.mock.calls.length === 1);
+      // The real provider service refuses this with "is disabled in settings".
+      expect(harness.startSession.mock.calls[0]?.[1]).toMatchObject({
+        providerInstanceId: "claude_cancelled",
+      });
+    });
   });
 
   it("rejects active runtime sessions that are missing provider instance ids", async () => {

@@ -14,6 +14,7 @@ import {
   type ProviderSession,
   type RuntimeMode,
   type TurnId,
+  defaultInstanceIdForDriver,
 } from "@t3tools/contracts";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
 import * as Cache from "effect/Cache";
@@ -392,6 +393,36 @@ const make = Effect.gen(function* () {
       method: "thread.turn.start",
       detail: `Thread '${input.threadId}' cannot switch models after the conversation has started. Start a new thread to use '${requestedModelSelection.model}'.`,
     });
+  });
+
+  /**
+   * Where a new prompt should run when the account its thread is on has been
+   * switched off: an enabled account that reads the same transcripts, so the
+   * conversation resumes instead of starting over. Undefined when the account
+   * is still on, or when no such account exists — a turn must never land on an
+   * unrelated account by itself.
+   *
+   * Called only when a prompt arrives, so switching an account off does not
+   * touch the conversations left on it.
+   */
+  const resolveDisabledAccountHandover = Effect.fnUntraced(function* (selection: ModelSelection) {
+    const info = Option.getOrUndefined(
+      yield* providerService.getInstanceInfo(selection.instanceId).pipe(Effect.option),
+    );
+    if (info === undefined || info.enabled) return undefined;
+    const siblings = (yield* providerRegistry.getProviders).filter(
+      (provider) =>
+        provider.instanceId !== selection.instanceId &&
+        provider.enabled &&
+        provider.driver === info.driverKind &&
+        provider.auth.status !== "unauthenticated" &&
+        provider.continuation?.groupKey === info.continuationIdentity.continuationKey,
+    );
+    const target =
+      siblings.find(
+        (provider) => provider.instanceId === defaultInstanceIdForDriver(info.driverKind),
+      ) ?? siblings[0];
+    return target === undefined ? undefined : { ...selection, instanceId: target.instanceId };
   });
 
   const ensureSessionForThread = Effect.fn("ensureSessionForThread")(function* (
@@ -991,14 +1022,33 @@ const make = Effect.gen(function* () {
         ),
       );
 
+    const handover = yield* resolveDisabledAccountHandover(
+      event.payload.modelSelection ?? thread.modelSelection,
+    );
+    if (handover !== undefined) {
+      yield* Effect.logInfo("provider command reactor moving thread off a disabled account", {
+        threadId: thread.id,
+        fromInstanceId: (event.payload.modelSelection ?? thread.modelSelection).instanceId,
+        toInstanceId: handover.instanceId,
+      });
+      // Record the move so every client shows the account the thread now uses.
+      yield* orchestrationEngine
+        .dispatch({
+          type: "thread.meta.update",
+          commandId: yield* serverCommandId("disabled-account-handover"),
+          threadId: thread.id,
+          modelSelection: handover,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    const turnModelSelection = handover ?? event.payload.modelSelection;
+
     const sendTurnRequest = yield* buildSendTurnRequestForThread({
       threadId: event.payload.threadId,
       messageText: message.text,
       requestId: message.id,
       ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-      ...(event.payload.modelSelection !== undefined
-        ? { modelSelection: event.payload.modelSelection }
-        : {}),
+      ...(turnModelSelection !== undefined ? { modelSelection: turnModelSelection } : {}),
       interactionMode: event.payload.interactionMode,
       createdAt: event.payload.createdAt,
     }).pipe(
