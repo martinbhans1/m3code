@@ -1,7 +1,8 @@
+import Constants from "expo-constants";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useThemeColor } from "../../lib/useThemeColor";
 
@@ -18,12 +19,19 @@ export default function ConnectionsNewRouteScreen() {
     connectionPairingUrl,
     onChangeConnectionPairingUrl,
     onConnectPress,
+    onPasswordConnectPress,
     pairingConnectionError,
   } = useRemoteConnections();
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const insets = useSafeAreaInsets();
-  const [hostInput, setHostInput] = useState("");
+  const defaultHost = Constants.expoConfig?.extra?.connection?.defaultHost ?? "";
+  const [hostInput, setHostInput] = useState(defaultHost);
+  const [authMode, setAuthMode] = useState<"password" | "pairing">(
+    params.mode === "scan_qr" || connectionPairingUrl ? "pairing" : "password",
+  );
+  const [showHost, setShowHost] = useState(!defaultHost);
+  const [passwordInput, setPasswordInput] = useState("");
   const [codeInput, setCodeInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showScanner, setShowScanner] = useState(params.mode === "scan_qr");
@@ -32,12 +40,18 @@ export default function ConnectionsNewRouteScreen() {
 
   const placeholderColor = useThemeColor("--color-placeholder");
 
-  const connectDisabled = isSubmitting || hostInput.trim().length === 0;
+  const connectDisabled =
+    isSubmitting ||
+    hostInput.trim().length === 0 ||
+    (authMode === "password" ? passwordInput.trim().length === 0 : codeInput.trim().length === 0);
 
   useEffect(() => {
+    if (!connectionPairingUrl.trim()) return;
     const { host, code } = parsePairingUrl(connectionPairingUrl);
     setHostInput(host);
     setCodeInput(code);
+    setAuthMode("pairing");
+    setShowHost(true);
   }, [connectionPairingUrl]);
 
   useEffect(() => {
@@ -55,6 +69,7 @@ export default function ConnectionsNewRouteScreen() {
   }, []);
 
   const openScanner = useCallback(async () => {
+    setAuthMode("pairing");
     if (cameraPermission?.granted) {
       setScannerLocked(false);
       setShowScanner(true);
@@ -112,20 +127,34 @@ export default function ConnectionsNewRouteScreen() {
     setIsSubmitting(true);
 
     try {
-      const pairingUrl = buildPairingUrl(hostInput, codeInput);
-      onChangeConnectionPairingUrl(pairingUrl);
-      await onConnectPress(pairingUrl);
+      if (authMode === "password") {
+        await onPasswordConnectPress(hostInput.trim(), passwordInput);
+        setPasswordInput("");
+      } else {
+        const pairingUrl = buildPairingUrl(hostInput, codeInput);
+        onChangeConnectionPairingUrl(pairingUrl);
+        await onConnectPress(pairingUrl);
+      }
       dismissRoute(router);
     } catch {
       setIsSubmitting(false);
     }
-  }, [codeInput, hostInput, onChangeConnectionPairingUrl, onConnectPress, router]);
+  }, [
+    authMode,
+    passwordInput,
+    codeInput,
+    hostInput,
+    onChangeConnectionPairingUrl,
+    onConnectPress,
+    onPasswordConnectPress,
+    router,
+  ]);
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <Stack.Screen
         options={{
-          title: showScanner ? "Scan QR Code" : "Add Environment",
+          title: showScanner ? "Scan QR Code" : "Connect to M3 Code",
         }}
       />
       <Stack.Toolbar placement="right">
@@ -186,39 +215,82 @@ export default function ConnectionsNewRouteScreen() {
             )
           ) : (
             <View collapsable={false} className="gap-4 rounded-[24px] bg-card p-4">
-              <View collapsable={false} className="gap-1.5">
-                <Text
-                  className="text-[11px] font-t3-bold uppercase text-foreground-muted"
-                  style={{ letterSpacing: 0.8 }}
-                >
-                  Host
-                </Text>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  placeholder="192.168.1.100:8080"
-                  placeholderTextColor={placeholderColor}
-                  value={hostInput}
-                  onChangeText={handleHostChange}
-                  className="rounded-[14px] border border-input-border bg-input px-4 py-3.5 text-[15px] text-foreground"
-                />
+              <View className="flex-row gap-2">
+                {(["password", "pairing"] as const).map((mode) => (
+                  <Pressable
+                    key={mode}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: authMode === mode, disabled: isSubmitting }}
+                    disabled={isSubmitting}
+                    onPress={() => setAuthMode(mode)}
+                    className={
+                      authMode === mode
+                        ? "rounded-full bg-subtle px-4 py-2"
+                        : "rounded-full px-4 py-2"
+                    }
+                  >
+                    <Text className="text-[14px] text-foreground">
+                      {mode === "password" ? "Password" : "Pairing code"}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
+              {!showHost && authMode === "password" ? (
+                <View className="gap-2">
+                  <Text className="text-[15px] text-foreground">
+                    Connect to your Windows desktop
+                  </Text>
+                  <Pressable accessibilityRole="button" onPress={() => setShowHost(true)}>
+                    <Text className="text-[13px] text-foreground-muted">Change host</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View collapsable={false} className="gap-1.5">
+                  <Text
+                    className="text-[11px] font-t3-bold uppercase text-foreground-muted"
+                    style={{ letterSpacing: 0.8 }}
+                  >
+                    Host
+                  </Text>
+                  <TextInput
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    placeholder="192.168.1.100:8080"
+                    placeholderTextColor={placeholderColor}
+                    editable={!isSubmitting}
+                    value={hostInput}
+                    onChangeText={handleHostChange}
+                    className="rounded-[14px] border border-input-border bg-input px-4 py-3.5 text-[15px] text-foreground"
+                  />
+                </View>
+              )}
 
               <View collapsable={false} className="gap-1.5">
                 <Text
                   className="text-[11px] font-t3-bold uppercase text-foreground-muted"
                   style={{ letterSpacing: 0.8 }}
                 >
-                  Pairing code
+                  {authMode === "password" ? "Password" : "Pairing code"}
                 </Text>
                 <TextInput
                   autoCapitalize="none"
                   autoCorrect={false}
-                  placeholder="abc-123-xyz"
+                  key={authMode}
+                  editable={!isSubmitting}
+                  secureTextEntry={authMode === "password"}
+                  textContentType={authMode === "password" ? "password" : "none"}
+                  autoComplete={authMode === "password" ? "current-password" : "off"}
+                  placeholder={
+                    authMode === "password" ? "Your remote access password" : "abc-123-xyz"
+                  }
                   placeholderTextColor={placeholderColor}
-                  value={codeInput}
-                  onChangeText={handleCodeChange}
+                  value={authMode === "password" ? passwordInput : codeInput}
+                  onChangeText={authMode === "password" ? setPasswordInput : handleCodeChange}
+                  returnKeyType="go"
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
                   className="rounded-[14px] border border-input-border bg-input px-4 py-3.5 text-[15px] text-foreground"
                 />
               </View>
@@ -227,7 +299,7 @@ export default function ConnectionsNewRouteScreen() {
 
               <ConnectionSheetButton
                 icon="plus"
-                label={isSubmitting ? "Pairing..." : "Add environment"}
+                label={isSubmitting ? "Connecting..." : "Connect"}
                 disabled={connectDisabled}
                 tone="primary"
                 onPress={() => {

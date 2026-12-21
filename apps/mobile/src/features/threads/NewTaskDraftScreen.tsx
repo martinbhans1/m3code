@@ -25,25 +25,13 @@ import {
 import { modelOptionAccountBadge } from "../../lib/modelOptions";
 import { buildThreadRoutePath } from "../../lib/routes";
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
-import { CLAUDE_AGENT_EFFORT_OPTIONS } from "./claudeEffortOptions";
+import {
+  modelConfigurationActions,
+  modelConfigurationLabel,
+  modelOptionAction,
+} from "../../lib/modelConfiguration";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
 import { useProjectActions } from "./use-project-actions";
-
-function withModelSelectionOption(
-  selection: ModelSelection,
-  id: string,
-  value: string | boolean | undefined,
-): ModelSelection {
-  const options = (selection.options ?? []).filter((option) => option.id !== id);
-  return {
-    ...selection,
-    options: value === undefined ? options : [...options, { id, value }],
-  };
-}
-
-function formatTitleCase(value: string): string {
-  return value.length === 0 ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
 
 function formatWorkspaceLabel(input: {
   readonly workspaceMode: string;
@@ -176,36 +164,7 @@ export function NewTaskDraftScreen(props: {
 
   const optionsMenuActions = useMemo(
     () => [
-      {
-        id: "options-effort",
-        title: "Effort",
-        subtitle: `${flow.effort.charAt(0).toUpperCase()}${flow.effort.slice(1)}`,
-        subactions: CLAUDE_AGENT_EFFORT_OPTIONS.map((level) => ({
-          id: `options:effort:${level}`,
-          title: `${level}${level === "high" ? " (default)" : ""}`,
-          state: flow.effort === level ? ("on" as const) : undefined,
-        })),
-      },
-      {
-        id: "options-fast-mode",
-        title: "Fast Mode",
-        subtitle: flow.fastMode ? "On" : "Off",
-        subactions: ([false, true] as const).map((value) => ({
-          id: `options:fast-mode:${value ? "on" : "off"}`,
-          title: value ? "On" : "Off",
-          state: flow.fastMode === value ? ("on" as const) : undefined,
-        })),
-      },
-      {
-        id: "options-context-window",
-        title: "Context Window",
-        subtitle: flow.contextWindow,
-        subactions: (["200k", "1M"] as const).map((value) => ({
-          id: `options:context-window:${value}`,
-          title: `${value}${value === "1M" ? " (default)" : ""}`,
-          state: flow.contextWindow === value ? ("on" as const) : undefined,
-        })),
-      },
+      ...modelConfigurationActions(flow.optionDescriptors),
       {
         id: "options-runtime",
         title: "Runtime",
@@ -245,7 +204,7 @@ export function NewTaskDraftScreen(props: {
         }),
       },
     ],
-    [flow.contextWindow, flow.effort, flow.fastMode, flow.interactionMode, flow.runtimeMode],
+    [flow.optionDescriptors, flow.interactionMode, flow.runtimeMode],
   );
 
   const workspaceMenuActions = useMemo(() => {
@@ -306,14 +265,7 @@ export function NewTaskDraftScreen(props: {
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
     null;
-  const configurationLabel = useMemo(() => {
-    const parts = [
-      formatTitleCase(flow.effort),
-      flow.fastMode ? "Fast" : null,
-      flow.contextWindow !== "1M" ? flow.contextWindow : null,
-    ].filter((part): part is string => Boolean(part));
-    return parts.length > 0 ? parts.join(" · ") : "Configuration";
-  }, [flow.contextWindow, flow.effort, flow.fastMode]);
+  const configurationLabel = modelConfigurationLabel(flow.optionDescriptors);
   const workspaceLabel = useMemo(
     () =>
       formatWorkspaceLabel({
@@ -327,11 +279,7 @@ export function NewTaskDraftScreen(props: {
     if (!event.startsWith("model:")) {
       return;
     }
-    // Defer state update so the native menu dismiss animation completes
-    // before re-rendering the menu actions (prevents submenu jump).
-    setTimeout(() => {
-      flow.setSelectedModelKey(event.slice("model:".length));
-    }, 150);
+    flow.setSelectedModelKey(event.slice("model:".length));
   }
 
   function handleEnvironmentMenuAction(event: string) {
@@ -342,16 +290,9 @@ export function NewTaskDraftScreen(props: {
   }
 
   function handleOptionsMenuAction(event: string) {
-    if (event.startsWith("options:effort:")) {
-      flow.setEffort(event.slice("options:effort:".length) as typeof flow.effort);
-      return;
-    }
-    if (event.startsWith("options:fast-mode:")) {
-      flow.setFastMode(event.endsWith(":on"));
-      return;
-    }
-    if (event.startsWith("options:context-window:")) {
-      flow.setContextWindow(event.slice("options:context-window:".length));
+    const option = modelOptionAction(flow.optionDescriptors, event);
+    if (option) {
+      flow.setModelOptionValue(option.id, option.value);
       return;
     }
     if (event.startsWith("options:runtime:")) {
@@ -408,17 +349,20 @@ export function NewTaskDraftScreen(props: {
     [flow],
   );
 
+  const startingRef = useRef(false);
   async function handleStart(): Promise<void> {
     if (
       !flow.selectedProject ||
       (!flow.selectedModel && !flow.usesDefaultModel) ||
       flow.prompt.trim().length === 0 ||
       flow.submitting ||
+      startingRef.current ||
       (flow.workspaceMode === "worktree" && !flow.selectedBranchName)
     ) {
       return;
     }
 
+    startingRef.current = true;
     flow.setSubmitting(true);
     try {
       // Untouched screen: the computer fills in the Settings default, so the
@@ -426,21 +370,7 @@ export function NewTaskDraftScreen(props: {
       // has not loaded.
       const selectedModel = flow.selectedModel;
       const modelWithOptions: ModelSelection | "default" =
-        flow.usesDefaultModel || !selectedModel
-          ? "default"
-          : flow.selectedModelOption?.providerDriver === "claudeAgent"
-            ? withModelSelectionOption(
-                withModelSelectionOption(
-                  withModelSelectionOption(selectedModel, "effort", flow.effort),
-                  "fastMode",
-                  flow.fastMode || undefined,
-                ),
-                "contextWindow",
-                flow.contextWindow,
-              )
-            : flow.selectedModelOption?.providerDriver === "codex"
-              ? withModelSelectionOption(selectedModel, "fastMode", flow.fastMode || undefined)
-              : selectedModel;
+        flow.usesDefaultModel || !selectedModel ? "default" : selectedModel;
 
       const createdThread = await onCreateThreadWithOptions({
         project: flow.selectedProject,
@@ -455,18 +385,20 @@ export function NewTaskDraftScreen(props: {
       });
 
       if (createdThread) {
-        flow.setPrompt("");
-        flow.clearAttachments();
-        if (createdThread.delivery !== "sent") {
+        if ("delivery" in createdThread) {
+          flow.setPrompt("");
+          flow.clearAttachments();
           router.dismiss();
-          if (createdThread.delivery === "pending")
-            Alert.alert("Task queued", "Your task will appear in the project when it sends.");
-        } else {
-          router.replace(buildThreadRoutePath(createdThread));
-        }
+          Alert.alert("Task queued", "Your task will appear in the project when it sends.");
+        } else router.replace(buildThreadRoutePath(createdThread));
+      } else {
+        startingRef.current = false;
+        flow.setSubmitting(false);
       }
-    } finally {
+    } catch (error) {
+      startingRef.current = false;
       flow.setSubmitting(false);
+      console.error("Could not create conversation", error);
     }
   }
 
@@ -527,6 +459,7 @@ export function NewTaskDraftScreen(props: {
                 showChevron={false}
               />
               <ControlPillMenu
+                title="Model"
                 actions={modelMenuActions}
                 onPressAction={({ nativeEvent }) => handleModelMenuAction(nativeEvent.event)}
               >
@@ -551,6 +484,7 @@ export function NewTaskDraftScreen(props: {
                 />
               </ControlPillMenu>
               <ControlPillMenu
+                title="Configuration"
                 actions={optionsMenuActions}
                 onPressAction={({ nativeEvent }) => handleOptionsMenuAction(nativeEvent.event)}
               >
@@ -561,6 +495,7 @@ export function NewTaskDraftScreen(props: {
                 />
               </ControlPillMenu>
               <ControlPillMenu
+                title="Environment"
                 actions={environmentMenuActions}
                 onPressAction={({ nativeEvent }) => handleEnvironmentMenuAction(nativeEvent.event)}
               >
@@ -571,6 +506,7 @@ export function NewTaskDraftScreen(props: {
                 />
               </ControlPillMenu>
               <ControlPillMenu
+                title="Workspace"
                 actions={workspaceMenuActions}
                 onPressAction={({ nativeEvent }) => handleWorkspaceMenuAction(nativeEvent.event)}
               >
@@ -592,6 +528,7 @@ export function NewTaskDraftScreen(props: {
                 (!flow.selectedModel && !flow.usesDefaultModel) ||
                 flow.prompt.trim().length === 0 ||
                 flow.submitting ||
+                startingRef.current ||
                 (flow.workspaceMode === "worktree" && !flow.selectedBranchName)
               }
             />

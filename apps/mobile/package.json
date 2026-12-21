@@ -36,7 +36,8 @@
     "profile:android:hermes": "mkdir -p profiles/review && react-native profile-hermes profiles/review",
     "sync:pierre-icons": "node modules/t3-markdown-text/scripts/sync-pierre-file-icons.mjs",
     "test": "vp test run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:ios:local": "node scripts/build-ios-local.mjs"
   },
   "dependencies": {
     "@callstack/liquid-glass": "^0.7.1",
@@ -64,6 +65,7 @@
     "diff": "8.0.3",
     "effect": "catalog:",
     "expo": "^56.0.0",
+    "expo-application": "~56.0.3",
     "expo-asset": "~56.0.15",
     "expo-auth-session": "~56.0.12",
     "expo-build-properties": "~56.0.15",

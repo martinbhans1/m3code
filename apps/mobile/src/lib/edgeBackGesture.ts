@@ -1,0 +1,1 @@
+export const BACK_GESTURE_EDGE_WIDTH = 24;

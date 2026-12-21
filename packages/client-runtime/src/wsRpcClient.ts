@@ -24,6 +24,7 @@ type RpcInput<TTag extends RpcTag> = Parameters<RpcMethod<TTag>>[0];
 
 interface StreamSubscriptionOptions {
   readonly shellCursor?: () => RpcInput<typeof ORCHESTRATION_WS_METHODS.subscribeShell>;
+  readonly onError?: (message: string) => void;
   readonly onResubscribe?: () => void;
 }
 

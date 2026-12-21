@@ -107,6 +107,7 @@ async function send(
     await client.orchestration.dispatchCommand(
       bootstrap && !alreadyCreated ? { ...turn, bootstrap } : turn,
     );
+    if (item.followupUpdate) await client.orchestration.dispatchCommand(item.followupUpdate);
     remove(item);
     return "sent";
   } catch (error) {
@@ -143,7 +144,12 @@ async function send(
 export function useQueueTurn() {
   const { connectedEnvironments } = useRemoteConnectionStatus();
   return useCallback(
-    (environmentId: EnvironmentId, command: MobileTurn, immediate = false) => {
+    (
+      environmentId: EnvironmentId,
+      command: MobileTurn,
+      immediate = false,
+      followupUpdate?: OutboxItem["followupUpdate"],
+    ) => {
       const env = connectedEnvironments.find((e) => e.environmentId === environmentId);
       const owner = env?.isRelayManaged
         ? appAtomRegistry.get(managedRelaySessionAtom)?.accountId
@@ -154,7 +160,7 @@ export function useQueueTurn() {
       }
       try {
         initialize();
-        const item = persistTurn(environmentId, owner, command);
+        const item = persistTurn(environmentId, owner, command, followupUpdate);
         appAtomRegistry.set(queue, [...appAtomRegistry.get(queue), item]);
         return immediate && env.connectionState === "ready"
           ? send(item)
@@ -187,13 +193,20 @@ export function useThreadOutbox(
   const selectedThreadQueuedMessages = useMemo(
     () =>
       selected.map(
-        ({ environmentId, command, attachments }): QueuedThreadMessage => ({
+        ({ environmentId, command, attachments, followupUpdate }): QueuedThreadMessage => ({
           environmentId,
           threadId: command.threadId,
           commandId: command.commandId,
           messageId: command.message.messageId,
           createdAt: command.createdAt,
           text: command.message.text,
+          ...(command.message.replyToMessageId
+            ? { replyToMessageId: command.message.replyToMessageId }
+            : {}),
+          ...(followupUpdate ? { followupUpdate } : {}),
+          ...(command.sourceProposedPlan ? { sourceProposedPlan: command.sourceProposedPlan } : {}),
+          interactionMode: command.interactionMode,
+          error: retryAt.get(command.message.messageId) === Infinity ? "Send failed" : null,
           attachments,
         }),
       ),
@@ -201,7 +214,8 @@ export function useThreadOutbox(
   );
   const acknowledge = useCallback(
     (delivered: Set<string>) => {
-      for (const item of selected) if (delivered.has(item.command.message.messageId)) remove(item);
+      for (const item of selected)
+        if (!item.followupUpdate && delivered.has(item.command.message.messageId)) remove(item);
     },
     [selected],
   );
@@ -219,6 +233,30 @@ export function useThreadOutbox(
     [selected, connectedEnvironments, environmentId],
   );
   return {
+    removeQueuedMessage(env: EnvironmentId, thread: ThreadId, id: MessageId) {
+      if (env !== environmentId || thread !== threadId || appAtomRegistry.get(sending) === id)
+        return;
+      const item = selected.find((i) => i.command.message.messageId === id);
+      if (item) remove(item);
+    },
+    moveQueuedMessage(message: QueuedThreadMessage, direction: 1 | -1) {
+      const index = selected.findIndex((i) => i.command.message.messageId === message.messageId);
+      const first = selected[index],
+        second = selected[index + direction];
+      if (
+        !first ||
+        !second ||
+        [first, second].some((i) => i.command.message.messageId === appAtomRegistry.get(sending))
+      )
+        return;
+      const items = [...appAtomRegistry.get(queue)];
+      const a = items.indexOf(first),
+        b = items.indexOf(second);
+      if (a < 0 || b < 0) return;
+      items[a] = second;
+      items[b] = first;
+      appAtomRegistry.set(queue, items);
+    },
     acknowledge,
     dispatchingQueuedMessageId,
     selectedThreadQueuedMessages,

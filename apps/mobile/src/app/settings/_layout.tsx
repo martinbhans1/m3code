@@ -34,6 +34,9 @@ export default function SettingsLayout() {
         headerTitleStyle: { fontFamily: "DMSans_700Bold" },
       }}
     >
+      <Stack.Screen name="models" options={{ title: "Models" }} />
+      <Stack.Screen name="preferences" options={{ title: "Preferences" }} />
+      <Stack.Screen name="usage" options={{ title: "Plan usage" }} />
       <Stack.Screen name="index" options={{ animation: "none", title: "Settings" }} />
       <Stack.Screen
         name="environments"

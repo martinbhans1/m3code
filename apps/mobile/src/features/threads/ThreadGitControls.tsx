@@ -186,28 +186,53 @@ export function ThreadGitControls(props: {
 
   return (
     <Stack.Toolbar placement="right">
-      <Stack.Toolbar.Menu icon="terminal" disabled={!props.canOpenTerminal} separateBackground>
-        {props.projectScripts.length > 0 ? (
-          props.projectScripts.map((script) => (
+      <Stack.Toolbar.Button
+        icon="gauge.with.dots.needle.50percent"
+        onPress={() =>
+          router.push({
+            pathname: "/threads/[environmentId]/[threadId]/usage",
+            params: { environmentId, threadId },
+          })
+        }
+        accessibilityLabel="Context and plan usage"
+        separateBackground
+      />
+      <Stack.Toolbar.Menu icon="ellipsis">
+        <Stack.Toolbar.Menu icon="play" title="Project scripts" disabled={!props.canOpenTerminal}>
+          {props.projectScripts.length > 0 ? (
+            props.projectScripts.map((script) => (
+              <Stack.Toolbar.MenuAction
+                key={script.id}
+                icon={projectScriptMenuIcon(script.icon)}
+                onPress={() => void props.onRunProjectScript(script)}
+                subtitle={script.command}
+              >
+                <Stack.Toolbar.Label>{projectScriptMenuLabel(script)}</Stack.Toolbar.Label>
+              </Stack.Toolbar.MenuAction>
+            ))
+          ) : (
             <Stack.Toolbar.MenuAction
-              key={script.id}
-              icon={projectScriptMenuIcon(script.icon)}
-              onPress={() => void props.onRunProjectScript(script)}
-              subtitle={script.command}
+              icon="play"
+              disabled
+              onPress={() => {}}
+              subtitle="This project has no saved scripts yet"
             >
-              <Stack.Toolbar.Label>{projectScriptMenuLabel(script)}</Stack.Toolbar.Label>
+              <Stack.Toolbar.Label>No project scripts</Stack.Toolbar.Label>
             </Stack.Toolbar.MenuAction>
-          ))
-        ) : (
-          <Stack.Toolbar.MenuAction
-            icon="play"
-            disabled
-            onPress={() => {}}
-            subtitle="This project has no saved scripts yet"
-          >
-            <Stack.Toolbar.Label>No project scripts</Stack.Toolbar.Label>
-          </Stack.Toolbar.MenuAction>
-        )}
+          )}
+        </Stack.Toolbar.Menu>
+
+        <Stack.Toolbar.MenuAction
+          icon="slider.horizontal.3"
+          onPress={() =>
+            router.push({
+              pathname: "/threads/[environmentId]/[threadId]/actions",
+              params: { environmentId, threadId, section: "conversation" },
+            })
+          }
+        >
+          <Stack.Toolbar.Label>Conversation actions</Stack.Toolbar.Label>
+        </Stack.Toolbar.MenuAction>
         {props.terminalSessions.map((session) => (
           <Stack.Toolbar.MenuAction
             key={session.terminalId}
@@ -233,8 +258,7 @@ export function ThreadGitControls(props: {
         >
           <Stack.Toolbar.Label>Open new terminal</Stack.Toolbar.Label>
         </Stack.Toolbar.MenuAction>
-      </Stack.Toolbar.Menu>
-      <Stack.Toolbar.Menu icon="point.topleft.down.curvedto.point.bottomright.up">
+
         <Stack.Toolbar.MenuAction
           icon="point.topleft.down.curvedto.point.bottomright.up"
           disabled

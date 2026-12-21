@@ -45,6 +45,14 @@ export interface QueuedThreadMessage {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly commandId: CommandId;
+  readonly error?: string | null;
+  readonly followupUpdate?: Extract<
+    import("@t3tools/contracts").ClientOrchestrationCommand,
+    { type: "thread.followup.upsert" }
+  >;
+  readonly replyToMessageId?: MessageId;
+  readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: string };
+  readonly interactionMode?: "default" | "plan";
   readonly text: string;
   readonly attachments: ReadonlyArray<Pick<DraftComposerAttachment, "name" | "type">>;
   readonly createdAt: string;
@@ -90,6 +98,12 @@ interface DerivedWorkLogEntry extends WorkLogEntry {
 
 type RawThreadFeedEntry =
   | {
+      readonly type: "proposed-plan";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly plan: OrchestrationThread["proposedPlans"][number];
+    }
+  | {
       readonly type: "message";
       readonly id: string;
       readonly createdAt: string;
@@ -111,7 +125,7 @@ type RawThreadFeedEntry =
     };
 
 export type ThreadFeedEntry =
-  | Extract<RawThreadFeedEntry, { type: "message" | "queued-message" }>
+  | Extract<RawThreadFeedEntry, { type: "message" | "queued-message" | "proposed-plan" }>
   | {
       readonly type: "activity-group";
       readonly id: string;
@@ -1264,6 +1278,12 @@ export function buildThreadFeed(
         id: message.id,
         createdAt: message.createdAt,
         message,
+      })),
+      ...thread.proposedPlans.map<RawThreadFeedEntry>((plan) => ({
+        type: "proposed-plan",
+        id: `plan:${plan.id}`,
+        createdAt: plan.createdAt,
+        plan,
       })),
       ...queuedMessages.map<RawThreadFeedEntry>((queuedMessage) => ({
         type: "queued-message",

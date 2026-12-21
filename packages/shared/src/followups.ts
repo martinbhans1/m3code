@@ -105,7 +105,7 @@ function compareByLogOrder(
 export function deriveFollowups(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): FollowupState[] {
-  const ordered = [...activities].toSorted(compareByLogOrder);
+  const ordered = [...activities].sort(compareByLogOrder);
   const toolInputs = collectFollowupToolCallBodies(ordered);
   const byId = new Map<string, FollowupState>();
   for (const activity of ordered) {
@@ -137,7 +137,7 @@ export function deriveFollowups(
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : activity.createdAt,
     });
   }
-  return [...byId.values()].toSorted(
+  return [...byId.values()].sort(
     (left, right) =>
       left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
   );

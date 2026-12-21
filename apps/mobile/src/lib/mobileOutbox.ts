@@ -13,6 +13,7 @@ const manifest = Schema.Struct({
   accountId: Schema.NullOr(Schema.String),
   environmentId: EnvironmentId,
   command: ClientOrchestrationCommand,
+  followupUpdate: Schema.optional(ClientOrchestrationCommand),
   attachments: Schema.Array(
     Schema.Struct({
       type: Schema.Literals(["file", "image"]),
@@ -23,7 +24,10 @@ const manifest = Schema.Struct({
   ).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
 });
 
-export type OutboxItem = Omit<typeof manifest.Type, "command"> & { readonly command: MobileTurn };
+export type OutboxItem = Omit<typeof manifest.Type, "command" | "followupUpdate"> & {
+  readonly followupUpdate?: Extract<ClientOrchestrationCommand, { type: "thread.followup.upsert" }>;
+  readonly command: MobileTurn;
+};
 
 function root() {
   return new Directory(Paths.document, "outbox-v1");
@@ -41,6 +45,7 @@ export function persistTurn(
   environmentId: EnvironmentId,
   accountId: string | null,
   command: MobileTurn,
+  followupUpdate?: OutboxItem["followupUpdate"],
 ): OutboxItem {
   const name = directoryName(command);
   const staging = new Directory(root(), name);
@@ -55,6 +60,7 @@ export function persistTurn(
     const item: OutboxItem = {
       environmentId,
       accountId,
+      ...(followupUpdate ? { followupUpdate } : {}),
       attachments,
       command: { ...command, message: { ...command.message, attachments: [] } },
     };
@@ -81,15 +87,18 @@ export function restoreTurns(onError: () => void): OutboxItem[] {
         continue;
       }
       const item = Schema.decodeUnknownSync(manifest)(JSON.parse(file.textSync()));
-      const { command } = item;
+      const { command, followupUpdate, ...rest } = item;
       if (
         command.type !== "thread.turn.start" ||
+        (followupUpdate &&
+          (followupUpdate.type !== "thread.followup.upsert" ||
+            followupUpdate.threadId !== command.threadId)) ||
         directoryName(command) !== entry.name ||
         command.message.attachments.length !== 0
       ) {
         throw new Error("Invalid queued turn.");
       }
-      items.push({ ...item, command });
+      items.push({ ...rest, command, ...(followupUpdate ? { followupUpdate } : {}) });
     } catch {
       // Preserve the damaged entry for recovery, and keep reading the rest.
       onError();

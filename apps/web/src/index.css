@@ -119,8 +119,10 @@
   }
 
   .app-ambient-shell::before {
+    inset: -3%;
     background: var(--environment-gradient, transparent);
     background-size: 180% 180%;
+    background-position: 0% 50%;
     opacity: var(--environment-gradient-opacity, 1);
     animation: ambient-drift 48s ease-in-out infinite alternate;
   }
@@ -165,10 +167,14 @@
       radial-gradient(circle at 9% 28%, rgb(255 255 255 / 0.65) 0 1.1px, transparent 1.7px),
       radial-gradient(circle at 81% 36%, rgb(255 255 255 / 0.7) 0 1.2px, transparent 1.8px);
     opacity: var(--environment-stars-opacity, 0);
-    animation:
-      ambient-stars 60s ease-in-out infinite alternate,
-      ambient-twinkle 7s ease-in-out infinite;
-    will-change: transform, filter;
+    animation: ambient-stars 60s ease-in-out infinite alternate;
+  }
+
+  /* Do not keep invisible full-window layers animating in Plain or Aurora. */
+  :root:not([data-environment="cosmos"]) .app-ambient-shell::after,
+  :root:not([data-environment="aurora"]):not([data-environment="cosmos"])
+    .app-ambient-shell::before {
+    content: none;
   }
 
   /* When the canvas starfield (StarfieldCanvas.tsx) is mounted it owns the
@@ -190,6 +196,12 @@
   .app-starfield[data-drift="on"] {
     animation: app-starfield-drift 96s ease-in-out infinite alternate;
     will-change: transform;
+  }
+
+  .app-ambient-shell[data-ambient-paused="true"]::before,
+  .app-ambient-shell[data-ambient-paused="true"]::after,
+  .app-ambient-shell[data-ambient-paused="true"] .app-starfield {
+    animation-play-state: paused;
   }
 
   /* Percentages (of the canvas's own box) rather than px, so the travel scales
@@ -284,19 +296,19 @@
 
   @media (prefers-reduced-motion: reduce) {
     .app-ambient-shell::before,
-    .app-ambient-shell::after {
+    .app-ambient-shell::after,
+    .app-starfield[data-drift="on"] {
       animation: none;
+      will-change: auto;
     }
   }
 
   @keyframes ambient-drift {
     from {
-      background-position: 0% 50%;
-      transform: scale(1);
+      transform: translate3d(0, 0, 0) scale(1);
     }
     to {
-      background-position: 100% 44%;
-      transform: scale(1.04);
+      transform: translate3d(-2%, 1%, 0) scale(1.04);
     }
   }
 
@@ -311,18 +323,6 @@
     }
     100% {
       transform: translate3d(1.6%, -1.4%, 0) scale(1.01);
-    }
-  }
-
-  /* Gentle field-wide brightness pulse so the stars read as alive (a stand-in
-     for per-star twinkle, which a single gradient layer can't do). */
-  @keyframes ambient-twinkle {
-    0%,
-    100% {
-      filter: brightness(0.78);
-    }
-    50% {
-      filter: brightness(1.22);
     }
   }
 }

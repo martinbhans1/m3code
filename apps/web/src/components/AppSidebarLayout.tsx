@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { threadWindow } from "../threadWindow";
@@ -18,6 +18,20 @@ const THREAD_SIDEBAR_MIN_WIDTH = 13 * 16;
 const THREAD_MAIN_CONTENT_MIN_WIDTH = 40 * 16;
 export function AppSidebarLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const syncAmbientVisibility = () => {
+      shell.dataset.ambientPaused = String(document.hidden);
+    };
+    syncAmbientVisibility();
+    document.addEventListener("visibilitychange", syncAmbientVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncAmbientVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -59,7 +73,11 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <SidebarProvider className="app-ambient-shell h-dvh! min-h-0!" defaultOpen={!threadWindow}>
+    <SidebarProvider
+      ref={shellRef}
+      className="app-ambient-shell h-dvh! min-h-0!"
+      defaultOpen={!threadWindow}
+    >
       {!threadWindow ? <RecentThreadSwitcher /> : null}
       <DesktopRestartHost />
       <StarfieldCanvas />

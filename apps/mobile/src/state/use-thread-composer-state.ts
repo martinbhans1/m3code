@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { deriveActiveWorkStartedAt } from "@t3tools/shared/orchestrationTiming";
 
+import type { QueuedThreadMessage } from "../lib/threadActivity";
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   convertPastedImagesToAttachments,
@@ -66,6 +67,8 @@ export function useThreadComposerState() {
   const selectedThread = useSelectedThreadDetail();
   const composerDrafts = useAtomValue(composerDraftsAtom);
   const {
+    moveQueuedMessage,
+    removeQueuedMessage,
     acknowledge,
     dispatchingQueuedMessageId,
     selectedThreadQueuedMessages,
@@ -251,6 +254,45 @@ export function useThreadComposerState() {
   );
 
   return {
+    selectedThreadQueuedMessages,
+    dispatchingQueuedMessageId,
+    moveQueuedMessage,
+    removeQueuedMessage,
+    queueThreadPrompt(
+      input: Omit<QueuedThreadMessage, "messageId" | "commandId" | "createdAt" | "attachments">,
+    ) {
+      if (
+        !selectedThreadShell ||
+        !composerModel ||
+        input.threadId !== selectedThreadShell.id ||
+        input.environmentId !== selectedThreadShell.environmentId
+      )
+        return null;
+      const metadata = makeQueuedMessageMetadata();
+      return queueTurn(
+        input.environmentId,
+        {
+          type: "thread.turn.start",
+          commandId: CommandId.make(metadata.commandId),
+          threadId: input.threadId,
+          message: {
+            messageId: MessageId.make(metadata.messageId),
+            role: "user",
+            text: input.text,
+            attachments: [],
+            ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
+          },
+          ...(input.sourceProposedPlan ? { sourceProposedPlan: input.sourceProposedPlan } : {}),
+          modelSelection: composerModel,
+          runtimeMode: selectedThreadShell.runtimeMode,
+          interactionMode: input.interactionMode ?? selectedThreadShell.interactionMode,
+          createdAt: metadata.createdAt,
+        },
+        false,
+        input.followupUpdate,
+      );
+    },
+    sendQueuedMessage: (message: QueuedThreadMessage) => onSteerQueuedMessage(message.messageId),
     selectedThreadFeed,
     selectedThreadQueueCount,
     activeWorkStartedAt,

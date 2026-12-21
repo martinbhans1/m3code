@@ -1,19 +1,25 @@
+import { useNavigationPreferences } from "../../state/use-navigation-preferences";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
   ModelSelection,
+  ProviderOptionDescriptor,
   ProviderInteractionMode,
   RuntimeMode,
   ServerProviderSkill,
 } from "@t3tools/contracts";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import { buildModelOptions, groupByProvider, resolveStartingModel } from "../../lib/modelOptions";
+import {
+  applyModelPreferences,
+  buildModelOptions,
+  groupByProvider,
+  resolveStartingModel,
+} from "../../lib/modelOptions";
 import { groupProjectsByRepository } from "../../lib/repositoryGroups";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import {
@@ -30,7 +36,7 @@ import {
   useRemoteEnvironmentState,
 } from "../../state/use-remote-environment-registry";
 import { EnvironmentScopedProjectShell, type VcsRef } from "@t3tools/client-runtime";
-import type { ClaudeAgentEffort } from "./claudeEffortOptions";
+import { modelOptionDescriptors, setModelOption } from "../../lib/modelConfiguration";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -83,9 +89,7 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  readonly effort: ClaudeAgentEffort;
-  readonly fastMode: boolean;
-  readonly contextWindow: string;
+  readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -120,9 +124,7 @@ type NewTaskFlowContextValue = {
   readonly loadBranches: () => Promise<void>;
   readonly setRuntimeMode: (value: RuntimeMode) => void;
   readonly setInteractionMode: (value: ProviderInteractionMode) => void;
-  readonly setEffort: (value: ClaudeAgentEffort) => void;
-  readonly setFastMode: (value: boolean) => void;
-  readonly setContextWindow: (value: string) => void;
+  readonly setModelOptionValue: (id: string, value: string | boolean) => void;
   readonly setExpandedProvider: (value: string | null) => void;
 };
 
@@ -130,6 +132,7 @@ const NewTaskFlowContext = React.createContext<NewTaskFlowContextValue | null>(n
 
 export function NewTaskFlowProvider(props: React.PropsWithChildren) {
   const { projects, serverConfigByEnvironmentId, threads } = useRemoteCatalog();
+  const preferences = useNavigationPreferences();
   const { savedConnectionsById } = useRemoteEnvironmentState();
 
   const repositoryGroups = useMemo(
@@ -170,13 +173,13 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
   const branchLoadVersionRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE);
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(preferences.defaultRuntimeMode);
   const [interactionMode, setInteractionMode] = useState<ProviderInteractionMode>(
-    DEFAULT_PROVIDER_INTERACTION_MODE,
+    preferences.defaultInteractionMode,
   );
-  const [effort, setEffort] = useState<ClaudeAgentEffort>("high");
-  const [fastMode, setFastMode] = useState(false);
-  const [contextWindow, setContextWindow] = useState("1M");
+  const [optionSelections, setOptionSelections] = useState<
+    Readonly<Record<string, ModelSelection>>
+  >({});
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
 
   const reset = useCallback(() => {
@@ -192,13 +195,11 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     setSelectedWorktreePath(null);
     setSubmitting(false);
     setBranchQuery("");
-    setRuntimeMode(DEFAULT_RUNTIME_MODE);
-    setInteractionMode(DEFAULT_PROVIDER_INTERACTION_MODE);
-    setEffort("high");
-    setFastMode(false);
-    setContextWindow("1M");
+    setRuntimeMode(preferences.defaultRuntimeMode);
+    setInteractionMode(preferences.defaultInteractionMode);
+    setOptionSelections({});
     setExpandedProvider(null);
-  }, [projects]);
+  }, [projects, preferences.defaultRuntimeMode, preferences.defaultInteractionMode]);
 
   useEffect(() => {
     if (selectedEnvironmentId !== null || projects.length === 0) {
@@ -281,17 +282,49 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     [selectedProject, selectedProjectConfig],
   );
   const modelOptions = useMemo(
-    () => buildModelOptions(selectedProjectConfig, startingModel),
-    [selectedProjectConfig, startingModel],
+    () =>
+      applyModelPreferences(
+        buildModelOptions(selectedProjectConfig, startingModel),
+        preferences.hiddenModels[selectedProject?.environmentId ?? ""],
+        preferences.favoriteModels[selectedProject?.environmentId ?? ""],
+      ),
+    [
+      selectedProjectConfig,
+      startingModel,
+      selectedProject?.environmentId,
+      preferences.hiddenModels,
+      preferences.favoriteModels,
+    ],
   );
 
-  const usesDefaultModel =
-    selectedModelKey === null && effort === "high" && !fastMode && contextWindow === "1M";
-  const selectedModel =
+  const baseModel =
     modelOptions.find((option) => option.key === selectedModelKey)?.selection ??
     startingModel ??
     modelOptions[0]?.selection ??
     null;
+
+  const optionSelectionKey = `${selectedProject?.environmentId}:${baseModel?.instanceId}:${baseModel?.model}`;
+  const selectedModel = optionSelections[optionSelectionKey] ?? baseModel;
+  const optionDescriptors = useMemo(
+    () => modelOptionDescriptors(selectedProjectConfig, selectedModel),
+    [selectedProjectConfig, selectedModel],
+  );
+  const usesDefaultModel = selectedModelKey === null && !optionSelections[optionSelectionKey];
+  const setModelOptionValue = useCallback(
+    (id: string, value: string | boolean) => {
+      if (!selectedModel) return;
+      setOptionSelections((current) => ({
+        ...current,
+        [optionSelectionKey]: setModelOption(
+          current[optionSelectionKey] ?? selectedModel,
+          optionDescriptors,
+          id,
+          value,
+        ),
+      }));
+    },
+    [optionSelectionKey, selectedModel, optionDescriptors],
+  );
 
   const selectedModelOption =
     modelOptions.find(
@@ -464,9 +497,7 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
       availableBranches,
       runtimeMode,
       interactionMode,
-      effort,
-      fastMode,
-      contextWindow,
+      optionDescriptors,
       expandedProvider,
       environments,
       selectedProject,
@@ -493,9 +524,7 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
       loadBranches,
       setRuntimeMode,
       setInteractionMode,
-      setEffort,
-      setFastMode,
-      setContextWindow,
+      setModelOptionValue,
       setExpandedProvider,
     }),
     [
@@ -503,11 +532,10 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
       availableBranches,
       branchQuery,
       branchesLoading,
-      contextWindow,
-      effort,
+      optionDescriptors,
+      setModelOptionValue,
       environments,
       expandedProvider,
-      fastMode,
       filteredBranches,
       interactionMode,
       loadBranches,

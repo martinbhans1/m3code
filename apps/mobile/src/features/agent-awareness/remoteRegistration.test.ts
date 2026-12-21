@@ -442,3 +442,25 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     },
   );
 });
+
+it("respects per-device notification categories and the master switch", () => {
+  const request = makeRelayDeviceRegistrationRequest({
+    deviceId: "device",
+    label: "iPhone",
+    iosMajorVersion: 18,
+    notificationsEnabled: true,
+    preferences: {
+      notificationsEnabled: false,
+      notifyOnInput: false,
+      notifyOnCompletion: false,
+      notifyOnFailure: true,
+    },
+  });
+  expect(request.preferences).toMatchObject({
+    notificationsEnabled: false,
+    notifyOnInput: false,
+    notifyOnCompletion: false,
+    notifyOnFailure: true,
+    notifyOnApproval: true,
+  });
+});

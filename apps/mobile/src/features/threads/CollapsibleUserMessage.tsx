@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type ColorValue } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ColorValue,
+} from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText } from "../../components/AppText";
 
@@ -9,25 +16,29 @@ export function CollapsibleUserMessage(props: {
   readonly children: ReactNode;
   readonly backgroundColor: ColorValue;
   readonly lineHeight: number;
+  readonly controlColor?: ColorValue;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
   const { fontScale } = useWindowDimensions();
   const lineHeight = props.lineHeight * fontScale;
   const previewHeight = PREVIEW_LINES * lineHeight;
-  const canCollapse = contentHeight > previewHeight + 1;
+  const canCollapse = contentHeight > previewHeight;
   const collapsed = !expanded;
 
   return (
     <View>
       <View style={[styles.viewport, collapsed && { maxHeight: previewHeight }]}>
-        {/* Measure the full body even while its parent clips the preview. */}
-        <View
-          style={styles.body}
-          onLayout={(event) => setContentHeight(event.nativeEvent.layout.height)}
+        {/* Scroll content is measured without the viewport's height constraint. */}
+        <ScrollView
+          scrollEnabled={false}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.body}
+          onContentSizeChange={(_width, height) => setContentHeight(height)}
         >
           {props.children}
-        </View>
+        </ScrollView>
         {canCollapse && collapsed ? (
           <Svg
             pointerEvents="none"
@@ -54,7 +65,10 @@ export function CollapsibleUserMessage(props: {
           className="mt-1 self-start py-1"
           hitSlop={8}
         >
-          <AppText className="font-t3-medium text-xs text-white/80">
+          <AppText
+            className="font-t3-medium text-xs text-white/80"
+            style={props.controlColor ? { color: props.controlColor } : undefined}
+          >
             {expanded ? "Show less" : "Show more"}
           </AppText>
         </Pressable>
@@ -65,6 +79,6 @@ export function CollapsibleUserMessage(props: {
 
 const styles = StyleSheet.create({
   viewport: { overflow: "hidden" },
-  body: { flexShrink: 0, width: "100%" },
+  body: { width: "100%" },
   fade: { position: "absolute", bottom: 0 },
 });

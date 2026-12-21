@@ -202,3 +202,15 @@ export function resolveStartingModel(
   });
   return resolution.outcome === "resolved" ? resolution.selection : null;
 }
+
+export function applyModelPreferences(
+  options: ReadonlyArray<ModelOption>,
+  hidden: ReadonlyArray<string> = [],
+  favorites: ReadonlyArray<string> = [],
+): ReadonlyArray<ModelOption> {
+  const hiddenKeys = new Set(hidden);
+  const favoriteKeys = new Set(favorites);
+  return options
+    .filter((option) => !hiddenKeys.has(option.key))
+    .sort((a, b) => Number(favoriteKeys.has(b.key)) - Number(favoriteKeys.has(a.key)));
+}

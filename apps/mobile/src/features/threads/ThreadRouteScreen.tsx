@@ -1,24 +1,26 @@
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { conversationFollowups } from "../../lib/conversationActions";
+import { showChatActions } from "./chatActions";
+import {
+  pendingThreadCreations,
+  usePendingThreadCreations,
+} from "../../state/use-pending-thread-creations";
+import type { NativeStackNavigationProp } from "expo-router/build/react-navigation/native-stack";
+import { markThreadVisited } from "../../state/use-navigation-preferences";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { pipe } from "effect/Function";
 import {
   EnvironmentId,
+  ThreadId,
   type ProjectScript,
-  type ThreadId,
   type UploadChatAttachment,
 } from "@t3tools/contracts";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
-import {
-  ActionSheetIOS,
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text as RNText,
-  View,
-} from "react-native";
+import { AppText as Text } from "../../components/AppText";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, View } from "react-native";
 import { useThemeColor } from "../../lib/useThemeColor";
 import { useVcsStatus } from "../../state/use-vcs-status";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
@@ -27,6 +29,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import {
   buildThreadFollowupsRoutePath,
+  buildThreadReviewRoutePath,
   buildThreadRoutePath,
   buildThreadTerminalNavigation,
 } from "../../lib/routes";
@@ -39,11 +42,12 @@ import { connectionTone } from "../connection/connectionTone";
 
 import { useRemoteCatalog } from "../../state/use-remote-catalog";
 import {
+  useRemoteConnections,
   useRemoteConnectionStatus,
   useRemoteEnvironmentState,
 } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
-import { useSelectedThreadDetail } from "../../state/use-thread-detail";
+import { retryThreadDetail, useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
@@ -58,6 +62,7 @@ import {
 import { terminalDebugLog } from "../terminal/terminalDebugLog";
 import { ThreadDetailScreen } from "./ThreadDetailScreen";
 import { ThreadGitControls } from "./ThreadGitControls";
+import { ThreadHeader } from "./ThreadHeader";
 import { ThreadNavigationDrawer } from "./ThreadNavigationDrawer";
 import { ThreadSnoozeSheet, wakeThread, type SnoozeTarget } from "./ThreadSnoozeSheet";
 import { formatSnoozeWake, isThreadSnoozed } from "@t3tools/client-runtime";
@@ -94,11 +99,86 @@ function useMissingThreadGraceElapsed(missingThreadKey: string | null): boolean 
   return missingThreadKey !== null && elapsedKey === missingThreadKey;
 }
 
-function OpeningThreadLoadingScreen() {
-  return <LoadingScreen message="Opening thread…" messagePlacement="above-spinner" />;
+function OpeningThreadLoadingScreen(props: {
+  onRetry?: () => void;
+  error?: string;
+  title?: string;
+}) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), 20_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <View className="flex-1 bg-screen">
+      {props.error || timedOut ? (
+        <View className="flex-1 justify-center px-6">
+          <EmptyState
+            title="Couldn’t open this conversation"
+            detail={
+              props.error ??
+              "Loading is taking longer than expected. You can retry or go back to your chats."
+            }
+            actionLabel="Retry"
+            onAction={props.onRetry}
+          />
+        </View>
+      ) : (
+        <LoadingScreen message="Opening thread…" messagePlacement="above-spinner" />
+      )}
+      {props.title ? (
+        <Text
+          numberOfLines={1}
+          className="absolute text-[17px] font-t3-bold text-foreground"
+          style={{ top: insets.top + 20, left: 96, right: 24 }}
+        >
+          {props.title}
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Back to chats"
+        onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+        style={{ position: "absolute", top: insets.top + 8, left: 16, padding: 12 }}
+      >
+        <Text className="font-t3-bold text-foreground">‹ Back</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 export function ThreadRouteScreen() {
+  const params = useLocalSearchParams<{ environmentId?: string; threadId?: string }>();
+  return <DeferredThreadRoute key={`${params.environmentId}:${params.threadId}`} />;
+}
+
+function DeferredThreadRoute() {
+  const navigation = useNavigation<NativeStackNavigationProp<{ thread: undefined }>>();
+  const { selectedThread } = useThreadSelection();
+  // Start the detail request while iOS animates the lightweight opening screen.
+  useSelectedThreadDetailState();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const unsubscribe = navigation.addListener("transitionEnd", (event) => {
+      if (!event.data.closing) setReady(true);
+    });
+    // Initial routes and deep links may have no stack transition.
+    const fallback = setTimeout(() => setReady(true), 220);
+    return () => {
+      unsubscribe();
+      clearTimeout(fallback);
+    };
+  }, [navigation]);
+  return ready ? (
+    <LoadedThreadRoute />
+  ) : (
+    <OpeningThreadLoadingScreen title={selectedThread?.title} />
+  );
+}
+
+function LoadedThreadRoute() {
   const { isLoadingSavedConnection, environmentStateById, pendingConnectionError } =
     useRemoteEnvironmentState();
   const { connectionState, connectionError: aggregateConnectionError } =
@@ -106,7 +186,15 @@ export function ThreadRouteScreen() {
   const { projects, listedThreads } = useRemoteCatalog();
   const { selectedThread, selectedThreadProject, selectedEnvironmentConnection } =
     useThreadSelection();
-  const selectedThreadDetail = useSelectedThreadDetail();
+  const threadDetailState = useSelectedThreadDetailState();
+  const selectedThreadDetail = threadDetailState.data;
+  const pendingFollowupCount = useMemo(
+    () =>
+      conversationFollowups(selectedThreadDetail?.activities ?? []).filter(
+        (f) => f.status === "pending",
+      ).length,
+    [selectedThreadDetail?.activities],
+  );
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const composer = useThreadComposerState();
   const gitState = useSelectedThreadGitState();
@@ -119,6 +207,8 @@ export function ThreadRouteScreen() {
     refreshSelectedThreadGitStatus: gitActions.refreshSelectedThreadGitStatus,
   });
   const router = useRouter();
+  const { onReconnectEnvironment } = useRemoteConnections();
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const params = useLocalSearchParams<{
     environmentId?: string | string[];
     threadId?: string | string[];
@@ -128,6 +218,24 @@ export function ThreadRouteScreen() {
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
   const threadId = firstRouteParam(params.threadId);
+  const creation = usePendingThreadCreations().find(
+    (entry) => entry.key === `${environmentIdRaw}:${threadId}`,
+  );
+  const attachmentPreviewUris = useMemo(
+    () =>
+      creation
+        ? Object.fromEntries(
+            creation.command.message.attachments.map((attachment, index) => [
+              `${creation.command.message.messageId}-${index}`,
+              attachment.dataUrl,
+            ]),
+          )
+        : undefined,
+    [creation],
+  );
+  useEffect(() => {
+    if (environmentIdRaw && threadId) markThreadVisited(`${environmentIdRaw}:${threadId}`);
+  }, [environmentIdRaw, threadId]);
   const routeEnvironmentRuntime = environmentId
     ? (environmentStateById[environmentId] ?? null)
     : null;
@@ -138,10 +246,15 @@ export function ThreadRouteScreen() {
     environmentId && threadId && !selectedThread ? `${environmentId}:${threadId}` : null,
   );
 
+  const retryOpeningThread = () => {
+    setLoadAttempt((attempt) => attempt + 1);
+    if (!environmentId || !threadId) return;
+    if (routeConnectionState !== "ready") onReconnectEnvironment(environmentId);
+    retryThreadDetail({ environmentId, threadId: ThreadId.make(threadId) });
+  };
+
   /* ─── Native header theming ──────────────────────────────────────── */
   const iconColor = String(useThemeColor("--color-icon"));
-  const foregroundColor = String(useThemeColor("--color-foreground"));
-  const secondaryFg = String(useThemeColor("--color-foreground-secondary"));
 
   /* ─── Git status for native header trigger ───────────────────────── */
   const gitStatus = useVcsStatus({
@@ -422,7 +535,30 @@ export function ThreadRouteScreen() {
   );
 
   if (!environmentId || !threadId) {
-    return <OpeningThreadLoadingScreen />;
+    return (
+      <OpeningThreadLoadingScreen
+        key={`${environmentIdRaw}:${threadId}:${loadAttempt}`}
+        onRetry={retryOpeningThread}
+      />
+    );
+  }
+
+  if (!selectedThread && creation) {
+    return (
+      <OpeningThreadLoadingScreen
+        key={`${creation.key}:${loadAttempt}`}
+        title={creation.command.bootstrap?.createThread?.title}
+        error={
+          creation.status === "failed"
+            ? (creation.error ?? "Couldn’t start this conversation.")
+            : undefined
+        }
+        onRetry={() => {
+          setLoadAttempt((value) => value + 1);
+          pendingThreadCreations.retry(creation.key);
+        }}
+      />
+    );
   }
 
   if (!selectedThread) {
@@ -433,7 +569,12 @@ export function ThreadRouteScreen() {
       !missingThreadGraceElapsed;
 
     if (stillHydrating) {
-      return <OpeningThreadLoadingScreen />;
+      return (
+        <OpeningThreadLoadingScreen
+          key={`${environmentIdRaw}:${threadId}:${loadAttempt}`}
+          onRetry={retryOpeningThread}
+        />
+      );
     }
 
     return (
@@ -456,7 +597,20 @@ export function ThreadRouteScreen() {
   }
 
   if (!selectedThreadDetail) {
-    return <OpeningThreadLoadingScreen />;
+    const loadError = threadDetailState.isDeleted
+      ? "This conversation is no longer available on the computer."
+      : threadDetailState.error
+        ? "The computer couldn’t load this conversation. Please try again."
+        : routeConnectionState === "disconnected"
+          ? "The connection to your computer was interrupted. Check your connection and retry."
+          : undefined;
+    return (
+      <OpeningThreadLoadingScreen
+        key={`${environmentIdRaw}:${threadId}:${loadAttempt}`}
+        onRetry={retryOpeningThread}
+        error={loadError}
+      />
+    );
   }
 
   const selectedThreadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
@@ -481,6 +635,15 @@ export function ThreadRouteScreen() {
   // Long-press on the title: everything about the conversation itself, as
   // opposed to the git and terminal controls in the toolbar below.
   const openThreadActions = () => {
+    // The header shows branch and git state, so the snooze wake time is shown here.
+    const actionsMessage = [
+      isSnoozed
+        ? `Snoozed · wakes ${formatSnoozeWake(selectedThread.snoozedUntil!, { now: Date.now() })}`
+        : null,
+      goal ? `Goal: ${goal}` : "No goal yet",
+    ]
+      .filter(Boolean)
+      .join("\n");
     const editGoal = () =>
       Alert.prompt(
         "Goal",
@@ -498,13 +661,19 @@ export function ThreadRouteScreen() {
         selectedThreadDetail.title,
       );
     const offersSideChat = !sideChats.isSideChat;
+    // Pin, archive and delete live in the shared conversation menu.
+    const moreActions = () =>
+      showChatActions(
+        { ...selectedThreadDetail, environmentId: selectedThread.environmentId },
+        () => router.replace("/"),
+      );
     if (Platform.OS !== "ios") {
       // Android has no text prompt; the goal line above the feed edits it there.
       // Android alerts show at most three buttons, so when a side chat is on
       // offer it takes Cancel's place; tapping outside the alert still cancels.
       Alert.alert(
         selectedThreadDetail.title,
-        goal ? `Goal: ${goal}` : "No goal yet",
+        actionsMessage,
         [
           {
             text: isCompleted ? "Reopen" : "Mark completed",
@@ -525,12 +694,13 @@ export function ThreadRouteScreen() {
       goal ? "Edit goal" : "Set goal",
       "Rename",
       ...(offersSideChat ? ["New side chat"] : []),
+      "More…",
       "Cancel",
     ];
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: selectedThreadDetail.title,
-        message: goal ? `Goal: ${goal}` : "No goal yet",
+        message: actionsMessage,
         options,
         cancelButtonIndex: options.length - 1,
       },
@@ -540,19 +710,10 @@ export function ThreadRouteScreen() {
         else if (index === 2) editGoal();
         else if (index === 3) rename();
         else if (index === 4 && offersSideChat) handleNewSideChat();
+        else if (index === options.length - 2) moreActions();
       },
     );
   };
-
-  const headerSubtitle = [
-    isSnoozed
-      ? `Snoozed · wakes ${formatSnoozeWake(selectedThread.snoozedUntil!, { now: Date.now() })}`
-      : null,
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
   return (
     <>
@@ -565,35 +726,26 @@ export function ThreadRouteScreen() {
           headerTintColor: iconColor,
           headerBackTitle: "",
           headerTitle: () => (
-            <Pressable
-              style={{ alignItems: "center", maxWidth: 200 }}
+            <ThreadHeader
+              title={selectedThreadDetail.title}
+              branch={selectedThreadDetail.branch}
+              status={gitStatus.data}
+              followupCount={pendingFollowupCount}
+              onOpenFollowups={() =>
+                router.push({
+                  pathname: "/threads/[environmentId]/[threadId]/actions",
+                  params: { environmentId, threadId, section: "followups" },
+                })
+              }
+              onOpenReview={() => router.push(buildThreadReviewRoutePath(selectedThread))}
+              onOpenGit={() =>
+                router.push({
+                  pathname: "/threads/[environmentId]/[threadId]/git",
+                  params: { environmentId, threadId },
+                })
+              }
               onLongPress={openThreadActions}
-            >
-              <RNText
-                numberOfLines={1}
-                style={{
-                  fontFamily: "DMSans_700Bold",
-                  fontSize: 18,
-                  fontWeight: "900",
-                  color: foregroundColor,
-                  letterSpacing: -0.4,
-                }}
-              >
-                {selectedThreadDetail.title}
-              </RNText>
-              <RNText
-                numberOfLines={1}
-                style={{
-                  fontFamily: "DMSans_700Bold",
-                  fontSize: 12,
-                  fontWeight: "700",
-                  color: secondaryFg,
-                  letterSpacing: 0.3,
-                }}
-              >
-                {headerSubtitle}
-              </RNText>
-            </Pressable>
+            />
           ),
         }}
       />
@@ -616,6 +768,24 @@ export function ThreadRouteScreen() {
 
       <View className="flex-1 bg-screen">
         <ThreadDetailScreen
+          attachmentPreviewUris={attachmentPreviewUris}
+          onEditCreation={() => {
+            if (!creation) return;
+            pendingThreadCreations.complete(creation.key);
+            router.replace({
+              pathname: "/new/draft",
+              params: {
+                environmentId: creation.environmentId,
+                projectId: creation.command.bootstrap!.createThread!.projectId,
+                title: selectedThreadProject?.title ?? "New conversation",
+              },
+            });
+          }}
+          creationStatus={creation?.status}
+          creationError={creation?.error}
+          onRetryCreation={() => {
+            if (creation) pendingThreadCreations.retry(creation.key);
+          }}
           selectedThread={selectedThreadDetail}
           screenTone={connectionTone(routeConnectionState)}
           connectionError={routeConnectionError}
@@ -642,8 +812,12 @@ export function ThreadRouteScreen() {
           isCompleted={isCompleted}
           onSetThreadGoal={(text) => void commands.onSetThreadGoal(text)}
           onSetThreadCompleted={(completed) => void commands.onSetThreadCompleted(completed)}
+          queueHasErrors={composer.selectedThreadQueuedMessages.some((m) => !!m.error)}
           onOpenDrawer={handleOpenDrawer}
           onOpenConnectionEditor={handleOpenConnectionEditor}
+          onReconnect={() => {
+            if (environmentId) onReconnectEnvironment(environmentId);
+          }}
           onChangeDraftMessage={composer.onChangeDraftMessage}
           onPickDraftImages={composer.onPickDraftImages}
           onNativePasteImages={composer.onNativePasteImages}
@@ -673,10 +847,21 @@ export function ThreadRouteScreen() {
           threads={listedThreads}
           selectedThreadKey={selectedThreadKey}
           onClose={() => setDrawerVisible(false)}
+          onAddConnection={() => router.push("/connections/new")}
           onSelectThread={(thread) => {
             router.replace(buildThreadRoutePath(thread));
           }}
           onStartNewTask={() => router.push("/new")}
+          onNewThread={(project) =>
+            router.push({
+              pathname: "/new/draft",
+              params: {
+                environmentId: project.environmentId,
+                projectId: project.id,
+                title: project.title,
+              },
+            })
+          }
         />
 
         <ThreadSnoozeSheet target={snoozeTarget} onClose={() => setSnoozeTarget(null)} />
