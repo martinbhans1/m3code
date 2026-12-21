@@ -13,6 +13,7 @@ import {
   persistTurn,
   readTurn,
   restoreTurns,
+  saveTurnOrder,
   type MobileTurn,
   type OutboxItem,
 } from "../lib/mobileOutbox";
@@ -255,6 +256,12 @@ export function useThreadOutbox(
       if (a < 0 || b < 0) return;
       items[a] = second;
       items[b] = first;
+      try {
+        saveTurnOrder(items);
+      } catch {
+        Alert.alert("Cannot reorder messages", "Could not save the new order on this device.");
+        return;
+      }
       appAtomRegistry.set(queue, items);
     },
     acknowledge,

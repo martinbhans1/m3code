@@ -1,5 +1,12 @@
 # AGENTS.md
 
+## Main-only workflow
+
+Work, test and build directly on `main`. Do not create feature branches.
+Before making a release, fetch GitHub's `main` and verify that the build
+includes it and the current local `main` commit. Only Martin's designated
+push agent pushes, and only when Martin asks.
+
 ## Task Completion Requirements
 
 - `vp check` and `vp run typecheck` must pass before considering tasks completed.

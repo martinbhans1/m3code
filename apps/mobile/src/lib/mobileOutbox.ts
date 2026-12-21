@@ -74,6 +74,12 @@ export function persistTurn(
   }
 }
 
+// Keep reordering separate from the immutable turn payloads. A damaged order
+// file must never stop restoration of a queued message.
+export function saveTurnOrder(items: readonly OutboxItem[]) {
+  new File(root(), "order.json").write(JSON.stringify(items.map((item) => item.command.commandId)));
+}
+
 export function restoreTurns(onError: () => void): OutboxItem[] {
   const directory = root();
   if (!directory.exists) return [];
@@ -104,7 +110,24 @@ export function restoreTurns(onError: () => void): OutboxItem[] {
       onError();
     }
   }
-  return items.sort((a, b) => a.command.createdAt.localeCompare(b.command.createdAt));
+  items.sort((a, b) => a.command.createdAt.localeCompare(b.command.createdAt));
+  try {
+    const file = new File(directory, "order.json");
+    if (file.exists) {
+      const ids = Schema.decodeUnknownSync(Schema.Array(Schema.String))(
+        JSON.parse(file.textSync()),
+      );
+      const order = new Map(ids.map((id, i) => [id, i]));
+      items.sort(
+        (a, b) =>
+          (order.get(a.command.commandId) ?? ids.length) -
+          (order.get(b.command.commandId) ?? ids.length),
+      );
+    }
+  } catch {
+    // Fall back to chronological order.
+  }
+  return items;
 }
 
 // Load only one send's binary payload at a time, never the whole backlog at startup.

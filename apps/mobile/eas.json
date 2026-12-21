@@ -17,6 +17,7 @@
         "APP_VARIANT": "preview"
       },
       "channel": "preview",
+      "autoIncrement": true,
       "environment": "preview",
       "distribution": "internal"
     },

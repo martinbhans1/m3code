@@ -7,9 +7,17 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { deleteTurn, persistTurn, readTurn, restoreTurns, type MobileTurn } from "./mobileOutbox";
+import {
+  saveTurnOrder,
+  deleteTurn,
+  persistTurn,
+  readTurn,
+  restoreTurns,
+  type MobileTurn,
+} from "./mobileOutbox";
 import { nextOutboxTurn, visibleTurns } from "./outboxDelivery";
 
+const orderFiles = vi.hoisted(() => new Map<string, string>());
 const disk = vi.hoisted(() => new Map<string, Map<string, string>>());
 vi.mock("expo-file-system", () => {
   class Directory {
@@ -34,7 +42,7 @@ vi.mock("expo-file-system", () => {
     private readonly contents: Map<string, string>;
     private readonly name: string;
     constructor(dir: Directory, name: string) {
-      this.contents = disk.get(dir.name)!;
+      this.contents = dir.name === "outbox-v1" ? orderFiles : disk.get(dir.name)!;
       this.name = name;
     }
     get exists() {
@@ -104,7 +112,23 @@ function turn(id: string): MobileTurn {
   };
 }
 
-beforeEach(() => disk.clear());
+beforeEach(() => {
+  disk.clear();
+  orderFiles.clear();
+});
+it("retains manual order after relaunch and appends newer turns", () => {
+  const a = persistTurn(environmentId, null, turn("first"));
+  const b = persistTurn(environmentId, null, turn("second"));
+  saveTurnOrder([b, a]);
+  persistTurn(environmentId, null, turn("third"));
+  expect(restoreTurns(vi.fn()).map((i) => i.command.commandId)).toEqual([
+    "second",
+    "first",
+    "third",
+  ]);
+  orderFiles.set("order.json", "broken");
+  expect(restoreTurns(vi.fn())).toHaveLength(3);
+});
 
 describe("mobile outbox", () => {
   it("keeps the chosen model per turn when switching accounts in the same thread", async () => {

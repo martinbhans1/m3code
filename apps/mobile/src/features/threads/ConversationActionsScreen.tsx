@@ -436,14 +436,14 @@ export function ConversationActionsScreen() {
                           )
                         )
                           return;
-                        composer.queueThreadPrompt({
+                        const queued = composer.queueThreadPrompt({
                           environmentId: shell.environmentId,
                           threadId: thread.id,
                           text: buildPlanImplementationPrompt(plan.planMarkdown),
                           sourceProposedPlan: { threadId: thread.id, planId: plan.id },
                           interactionMode: "default",
                         });
-                        router.back();
+                        if (queued) router.back();
                       })}
                       {button("Implement in new chat", () =>
                         startNew(

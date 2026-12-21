@@ -63,7 +63,7 @@ const config: ExpoConfig = {
   slug: "m3code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: "0.1.0",
+  version: APP_VARIANT === "preview" ? "0.1.1" : "0.1.0",
   runtimeVersion: {
     policy: process.env.MOBILE_VERSION_POLICY ?? "appVersion",
   },

@@ -100,13 +100,13 @@ export default function MessageThreadScreen() {
           accessibilityRole="button"
           disabled={!text.trim()}
           onPress={() => {
-            composer.queueThreadPrompt({
+            const queued = composer.queueThreadPrompt({
               environmentId: thread.environmentId,
               threadId: thread.id,
               replyToMessageId: MessageId.make(messageId),
               text: text.trim(),
             });
-            if (draftKey) clearComposerDraft(draftKey);
+            if (queued && draftKey) clearComposerDraft(draftKey);
           }}
           className="self-end rounded-xl bg-subtle px-4 py-3"
           style={{ opacity: text.trim() ? 1 : 0.4 }}
