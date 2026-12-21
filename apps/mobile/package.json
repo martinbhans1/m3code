@@ -4,6 +4,7 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
+    "eas-build-pre-install": "node scripts/prepare-eas-workspace.mjs",
     "dev": "expo start --clear",
     "dev:client": "APP_VARIANT=development expo start --dev-client --clear",
     "start": "expo start",
