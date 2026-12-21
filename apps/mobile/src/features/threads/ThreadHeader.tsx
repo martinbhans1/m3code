@@ -1,3 +1,4 @@
+import { toggleCall, useVoiceLabel } from "../../state/voice";
 import { deriveGitCounts, describeGitCounts } from "@t3tools/client-runtime";
 import type { VcsStatusResult } from "@t3tools/contracts";
 import { SymbolView } from "expo-symbols";
@@ -6,6 +7,7 @@ import { AppText as Text } from "../../components/AppText";
 import { useThemeColor } from "../../lib/useThemeColor";
 
 export function ThreadHeader(props: {
+  readonly environmentId: string;
   readonly title: string;
   readonly branch: string | null;
   readonly followupCount: number;
@@ -15,16 +17,30 @@ export function ThreadHeader(props: {
   readonly onOpenReview: () => void;
   readonly onOpenGit: () => void;
 }) {
+  const voice = useVoiceLabel();
   const { width } = useWindowDimensions();
   const color = useThemeColor("--color-icon-subtle");
   const counts = props.status?.isRepo ? deriveGitCounts(props.status) : null;
   return (
     <View style={{ width: Math.min(420, Math.max(140, width - 156)), alignItems: "center" }}>
-      <Pressable onLongPress={props.onLongPress} style={{ width: "100%" }}>
-        <Text numberOfLines={1} className="text-center text-[18px] font-t3-bold tracking-[-0.4px]">
-          {props.title}
-        </Text>
-      </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={voice ? "End call" : "Call orchestrator"}
+          onPress={() => toggleCall([props.environmentId])}
+          hitSlop={10}
+        >
+          <SymbolView name={voice ? "phone.down.fill" : "phone.fill"} size={16} tintColor={color} />
+        </Pressable>
+        <Pressable onLongPress={props.onLongPress} style={{ flexShrink: 1, marginLeft: 8 }}>
+          <Text
+            numberOfLines={1}
+            className="text-center text-[18px] font-t3-bold tracking-[-0.4px]"
+          >
+            {props.title}
+          </Text>
+        </Pressable>
+      </View>
       {counts || props.followupCount > 0 ? (
         <View className="flex-row items-center justify-center gap-1" style={{ width: "100%" }}>
           {counts ? (

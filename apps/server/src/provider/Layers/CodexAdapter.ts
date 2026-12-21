@@ -43,6 +43,7 @@ import {
   CodexAsyncUserInputNotification,
   codexAsyncUserInputPayload,
 } from "../CodexAsyncUserInput.ts";
+import { voicePrefix, voiceTools, voiceBrief } from "../../voice/policy.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 
 import {
@@ -66,6 +67,7 @@ import {
 } from "./CodexSessionRuntime.ts";
 import { makeSessionLifecycleLock } from "../sessionLifecycleLock.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
+const quoteVoiceConfig = Schema.encodeSync(Schema.UnknownFromJsonString);
 const isCodexAppServerProcessExitedError = Schema.is(CodexErrors.CodexAppServerProcessExitedError);
 const isCodexAppServerTransportError = Schema.is(CodexErrors.CodexAppServerTransportError);
 const isCodexSessionRuntimeThreadIdMissingError = Schema.is(
@@ -1453,17 +1455,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...(options?.environment ?? process.env),
                   T3_MCP_BEARER_TOKEN: mcpSession.authorizationHeader.replace(/^Bearer\s+/, ""),
                 },
-                appServerArgs: [
-                  "-c",
-                  `mcp_servers.t3-code.url=${mcpSession.endpoint}`,
-                  "-c",
-                  'mcp_servers.t3-code.bearer_token_env_var="T3_MCP_BEARER_TOKEN"',
-                  // Codex gives up on an MCP call after 60s by default, but
-                  // `request_secret` waits for the user to type into a card
-                  // (up to an hour).
-                  "-c",
-                  "mcp_servers.t3-code.tool_timeout_sec=3660",
-                ],
+                appServerArgs:
+                  input.threadId.startsWith(voicePrefix) && mcpSession.orchestratorEndpoint
+                    ? [
+                        "-c",
+                        "mcp_servers.t3-code-orchestrator.url=" +
+                          quoteVoiceConfig(mcpSession.orchestratorEndpoint),
+                        "-c",
+                        'mcp_servers.t3-code-orchestrator.bearer_token_env_var="T3_MCP_BEARER_TOKEN"',
+                        "-c",
+                        "developer_instructions=" + quoteVoiceConfig(voiceBrief),
+                        ...voiceTools.flatMap((name) => [
+                          "-c",
+                          "mcp_servers.t3-code-orchestrator.tools." +
+                            name +
+                            '.approval_mode="approve"',
+                        ]),
+                      ]
+                    : [
+                        "-c",
+                        `mcp_servers.t3-code.url=${mcpSession.endpoint}`,
+                        "-c",
+                        'mcp_servers.t3-code.bearer_token_env_var="T3_MCP_BEARER_TOKEN"',
+                        // Codex gives up on an MCP call after 60s by default, but
+                        // `request_secret` waits for the user to type into a card
+                        // (up to an hour).
+                        "-c",
+                        "mcp_servers.t3-code.tool_timeout_sec=3660",
+                      ],
               }
             : {}),
         };

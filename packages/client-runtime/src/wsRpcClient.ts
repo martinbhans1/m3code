@@ -157,6 +157,7 @@ export interface WsRpcClient {
     readonly getDiffPreview: RpcUnaryMethod<typeof WS_METHODS.reviewGetDiffPreview>;
   };
   readonly server: {
+    readonly voiceCall: RpcUnaryMethod<typeof WS_METHODS.voiceCall>;
     readonly getConfig: RpcUnaryNoArgMethod<typeof WS_METHODS.serverGetConfig>;
     readonly refreshProviders: (
       input?: RpcInput<typeof WS_METHODS.serverRefreshProviders>,
@@ -381,6 +382,7 @@ export function createWsRpcClient(
         transport.request((client) => client[WS_METHODS.reviewGetDiffPreview](input)),
     },
     server: {
+      voiceCall: (input) => transport.request((client) => client[WS_METHODS.voiceCall](input)),
       getConfig: () => transport.request((client) => client[WS_METHODS.serverGetConfig]({})),
       refreshProviders: (input) =>
         transport.request((client) => client[WS_METHODS.serverRefreshProviders](input ?? {})),

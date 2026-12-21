@@ -1,0 +1,4 @@
+{
+  "platforms": ["apple"],
+  "apple": { "modules": ["M3VoiceModule"], "podspecPath": "M3Voice.podspec" }
+}

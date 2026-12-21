@@ -63,7 +63,7 @@ const config: ExpoConfig = {
   slug: "m3code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: APP_VARIANT === "preview" ? "0.1.1" : "0.1.0",
+  version: APP_VARIANT === "preview" ? "0.1.2" : "0.1.0",
   runtimeVersion: {
     policy: process.env.MOBILE_VERSION_POLICY ?? "appVersion",
   },
@@ -82,6 +82,8 @@ const config: ExpoConfig = {
     bundleIdentifier: variant.iosBundleIdentifier,
     ...(process.env.MOBILE_BUILD_NUMBER ? { buildNumber: process.env.MOBILE_BUILD_NUMBER } : {}),
     infoPlist: {
+      NSMicrophoneUsageDescription: "Talk hands-free to your M3 Code orchestrator.",
+      UIBackgroundModes: ["audio"],
       NSAppTransportSecurity: {
         NSAllowsArbitraryLoads: true,
       },

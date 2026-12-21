@@ -1,3 +1,4 @@
+import { VoiceBar } from "../state/voice";
 import { useEffect } from "react";
 import { Appearance } from "react-native";
 import { Uniwind } from "uniwind";
@@ -156,7 +157,10 @@ export default function RootLayout() {
           <KeyboardProvider statusBarTranslucent>
             <SafeAreaProvider>
               {fontsLoaded ? (
-                <AppNavigator />
+                <>
+                  <AppNavigator />
+                  <VoiceBar />
+                </>
               ) : (
                 <LoadingScreen message="Loading remote workspace…" />
               )}

@@ -727,6 +727,7 @@ function LoadedThreadRoute() {
           headerBackTitle: "",
           headerTitle: () => (
             <ThreadHeader
+              environmentId={selectedThread.environmentId}
               title={selectedThreadDetail.title}
               branch={selectedThreadDetail.branch}
               status={gitStatus.data}

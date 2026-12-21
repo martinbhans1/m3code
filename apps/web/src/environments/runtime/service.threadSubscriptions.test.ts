@@ -169,6 +169,7 @@ vi.mock("@t3tools/client-runtime", async (importOriginal) => {
       getDiffPreview: vi.fn(),
     },
     server: {
+      voiceCall: vi.fn(),
       getConfig: vi.fn(),
       refreshProviders: vi.fn(),
       authenticateProvider: vi.fn(),

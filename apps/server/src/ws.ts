@@ -1,3 +1,4 @@
+import * as Path from "effect/Path";
 import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
@@ -69,6 +70,7 @@ import { Keybindings } from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import { normalizeDispatchCommand } from "./orchestration/Normalizer.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
+import { voiceCall } from "./voice/service.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ThreadLiveThoughts } from "./orchestration/Layers/ThreadLiveThoughts.ts";
 import { UsageReportQuery } from "./provider/Services/UsageReportQuery.ts";
@@ -166,6 +168,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.subscribeShell, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeThread, AuthOrchestrationReadScope],
+  [WS_METHODS.voiceCall, AuthOrchestrationOperateScope],
   [WS_METHODS.serverGetConfig, AuthOrchestrationReadScope],
   [WS_METHODS.serverRefreshProviders, AuthOrchestrationOperateScope],
   [WS_METHODS.serverAuthenticateProvider, AuthOrchestrationOperateScope],
@@ -305,6 +308,7 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const config = yield* ServerConfig;
       const diagnosticsFs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const serverSettings = yield* ServerSettingsService;
       const startup = yield* ServerRuntimeStartup;
@@ -1158,6 +1162,21 @@ const makeWsRpcLayer = (currentSession: AuthenticatedSession) =>
               );
             }),
             { "rpc.aggregate": "orchestration" },
+          ),
+        [WS_METHODS.voiceCall]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.voiceCall,
+            voiceCall(
+              currentSessionId,
+              input,
+              projectionSnapshotQuery,
+              orchestrationEngine,
+              serverSettings.getSettings,
+              diagnosticsFs
+                .readFileString(path.join(config.secretsDir, "openai-voice.key"))
+                .pipe(Effect.orElseSucceed(() => "")),
+            ),
+            { "rpc.aggregate": "server" },
           ),
         [WS_METHODS.serverGetConfig]: (_input) =>
           observeRpcEffect(WS_METHODS.serverGetConfig, loadServerConfig, {

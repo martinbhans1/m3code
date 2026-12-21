@@ -73,6 +73,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
+import { voicePrefix, voiceTools, voiceBrief } from "../../voice/policy.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { CLAUDE_USAGE_METHOD } from "../ClaudeUsage.ts";
 import { projectToolServerMatchesPath } from "@t3tools/contracts";
@@ -4588,7 +4589,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         mcpMounted: mcpSession !== undefined,
         orchestrator: Boolean(mcpSession?.orchestratorEndpoint),
       });
+      const voice =
+        input.threadId.startsWith(voicePrefix) && Boolean(mcpSession?.orchestratorEndpoint);
       const queryOptions: ClaudeQueryOptions = {
+        ...(voice
+          ? {
+              tools: [],
+              strictMcpConfig: true,
+              allowedTools: voiceTools.map((name) => "mcp__t3-code-orchestrator__" + name),
+            }
+          : {}),
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(apiModelId ? { model: apiModelId } : {}),
         pathToClaudeCodeExecutable: claudeBinaryPath,
@@ -4606,7 +4616,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // `list_pending`, `read_thread` and `resolve_followup` — so it would
           // be creating follow-ups that can never be seen or closed, in the
           // feature whose whole point is that those do not pile up.
-          append: systemPromptAppend,
+          append: voice ? voiceBrief : systemPromptAppend,
         },
         settingSources: [...CLAUDE_SETTING_SOURCES],
         // `ultracode` is a Claude Code setting, not an API effort level. It is
@@ -4643,12 +4653,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // pay nothing). To drive your own logged-in Chrome instead, start
           // Chrome with --remote-debugging-port=9222 and append
           // "--browser-url=http://127.0.0.1:9222" to the args below.
-          "chrome-devtools": {
-            type: "stdio",
-            command: "npx",
-            args: ["-y", "chrome-devtools-mcp@latest"],
-          },
-          ...(mcpSession
+          ...(voice
+            ? {}
+            : {
+                "chrome-devtools": {
+                  type: "stdio",
+                  command: "npx",
+                  args: ["-y", "chrome-devtools-mcp@latest"],
+                } as const,
+              }),
+          ...(mcpSession && !voice
             ? {
                 "t3-code": {
                   type: "http",
@@ -4672,7 +4686,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 },
               }
             : {}),
-          ...projectToolServers,
+          ...(voice ? {} : projectToolServers),
         },
       };
 

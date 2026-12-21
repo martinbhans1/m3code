@@ -224,6 +224,7 @@ export const WS_METHODS = {
   secretRequestAnswer: "secretRequest.answer",
 
   // Server meta
+  voiceCall: "server.voiceCall",
   serverGetConfig: "server.getConfig",
   serverRefreshProviders: "server.refreshProviders",
   serverAuthenticateProvider: "server.authenticateProvider",
@@ -269,6 +270,15 @@ export const WsServerRemoveKeybindingRpc = Rpc.make(WS_METHODS.serverRemoveKeybi
   payload: ServerRemoveKeybindingInput,
   success: ServerRemoveKeybindingResult,
   error: Schema.Union([KeybindingsConfigError, EnvironmentAuthorizationError]),
+});
+
+export const WsVoiceCallRpc = Rpc.make(WS_METHODS.voiceCall, {
+  payload: Schema.Struct({ id: Schema.String, offer: Schema.NullOr(Schema.String) }),
+  success: Schema.Struct({
+    answer: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+  }),
+  error: EnvironmentAuthorizationError,
 });
 
 export const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
@@ -773,6 +783,7 @@ export const WsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.secretRequestAnswer,
 });
 
 export const WsRpcGroup = RpcGroup.make(
+  WsVoiceCallRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsServerAuthenticateProviderRpc,

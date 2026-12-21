@@ -55,6 +55,7 @@ import { ProjectSetupScriptRunner } from "../../../project/Services/ProjectSetup
 import { ProviderRegistry } from "../../../provider/Services/ProviderRegistry.ts";
 import { ServerRuntimeStartup } from "../../../serverRuntimeStartup.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import { voiceCheck, voicePrefix } from "../../../voice/policy.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
   deriveFollowupRecords,
@@ -1737,6 +1738,12 @@ const handlers = {
 
   send_to_thread: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "send_to_thread",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { invocation, orchestratorProjectId, accessFor, accessOverride } =
         yield* requireOrchestrator();
       const access = accessFor(input.threadId);
@@ -1846,7 +1853,9 @@ const handlers = {
             // sending here rather than starting fresh is that its worktree,
             // branch, model and permissions already fit the work.
             modelSelection: target.modelSelection,
-            runtimeMode: target.runtimeMode,
+            runtimeMode: invocation.threadId.startsWith(voicePrefix)
+              ? "approval-required"
+              : target.runtimeMode,
             interactionMode: target.interactionMode,
             createdAt,
           }),
@@ -1872,6 +1881,12 @@ const handlers = {
 
   create_thread: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "create_thread",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { invocation, orchestratorProjectId } = yield* requireOrchestrator();
       const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
       const orchestrationEngine = yield* OrchestrationEngineService;
@@ -1995,7 +2010,9 @@ const handlers = {
       const modelSelection = resolution.selection;
       const modelFallbackNote = describeModelFallback(resolution);
 
-      const runtimeMode = input.runtimeMode ?? DEFAULT_RUNTIME_MODE;
+      const runtimeMode = invocation.threadId.startsWith(voicePrefix)
+        ? "approval-required"
+        : (input.runtimeMode ?? DEFAULT_RUNTIME_MODE);
       const access = input.access ?? "control";
       const createdAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const threadId = ThreadId.make(yield* crypto.randomUUIDv4.pipe(Effect.orDie));
@@ -2417,6 +2434,12 @@ const handlers = {
 
   answer_thread_question: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "answer_thread_question",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
       const access = accessFor(input.threadId);
       if (access === "none") {
@@ -2602,6 +2625,12 @@ const handlers = {
 
   respond_to_approval: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "respond_to_approval",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
       const access = accessFor(input.threadId);
       if (access === "none") {
@@ -2719,6 +2748,12 @@ const handlers = {
 
   stop_thread: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "stop_thread",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
       const access = accessFor(input.threadId);
       if (access === "none") {
@@ -2806,6 +2841,12 @@ const handlers = {
 
   resolve_followup: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "resolve_followup",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
       const access = accessFor(input.threadId);
       if (access === "none") {
@@ -3035,6 +3076,12 @@ const handlers = {
 
   tag_threads: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "tag_threads",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { orchestratorProjectId, accessFor, accessOverride } = yield* requireOrchestrator();
       const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
       const orchestrationEngine = yield* OrchestrationEngineService;
@@ -3119,6 +3166,12 @@ const handlers = {
 
   propose_tags: (input) =>
     Effect.gen(function* () {
+      const voiceError = voiceCheck(
+        (yield* McpInvocationContext.McpInvocationContext).threadId,
+        "propose_tags",
+        input,
+      );
+      if (voiceError) return yield* new OrchestratorToolError({ message: voiceError });
       const { accessFor } = yield* requireOrchestrator();
       const orchestrationEngine = yield* OrchestrationEngineService;
       const startup = yield* ServerRuntimeStartup;

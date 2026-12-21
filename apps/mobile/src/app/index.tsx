@@ -1,3 +1,4 @@
+import { toggleCall, useVoiceLabel } from "../state/voice";
 import { approvedThreadTags } from "@t3tools/shared/threadTags";
 import type {
   EnvironmentScopedThreadShell,
@@ -20,6 +21,7 @@ import { useThemeColor } from "../lib/useThemeColor";
 /* ─── Route screen ───────────────────────────────────────────────────── */
 
 export default function HomeRouteScreen() {
+  const voice = useVoiceLabel();
   const {
     projects,
     state: catalogState,
@@ -211,6 +213,17 @@ export default function HomeRouteScreen() {
       {/* Bottom toolbar: search + compose, visually split like iMessage */}
       <Stack.Toolbar placement="bottom">
         <Stack.Toolbar.SearchBarSlot />
+        <Stack.Toolbar.Button
+          icon={voice ? "phone.down.fill" : "phone.fill"}
+          onPress={() =>
+            toggleCall(
+              Object.keys(serverConfigByEnvironmentId).filter(
+                (id) => serverConfigByEnvironmentId[id]?.settings.orchestratorProjectId,
+              ),
+            )
+          }
+          separateBackground
+        />
         <Stack.Toolbar.Spacer width={8} sharesBackground={false} />
         <Stack.Toolbar.Button
           icon="square.and.pencil"
