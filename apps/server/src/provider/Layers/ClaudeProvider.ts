@@ -64,6 +64,8 @@ const MINIMUM_CLAUDE_SONNET_5_5_VERSION = "2.1.284";
 const MINIMUM_CLAUDE_HAIKU_5_5_VERSION = "2.1.293";
 // Claude Code 2.1.321 introduces Fable 5.2.
 const MINIMUM_CLAUDE_FABLE_5_2_VERSION = "2.1.321";
+// Claude Code 2.1.354 introduces Opus 5.6 and Sonnet 5.6.
+const MINIMUM_CLAUDE_5_6_VERSION = "2.1.354";
 const MINIMUM_CLAUDE_FABLE_5_VERSION = "2.1.169";
 const MINIMUM_CLAUDE_OPUS_4_8_VERSION = "2.1.154";
 const MINIMUM_CLAUDE_OPUS_4_7_VERSION = "2.1.111";
@@ -83,6 +85,33 @@ const SONNET_5_EFFORT_DESCRIPTOR = buildSelectOptionDescriptor({
 });
 
 const BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
+  {
+    slug: "claude-opus-5-6",
+    name: "Claude Opus 5.6",
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors: [
+        buildSelectOptionDescriptor({
+          id: "effort",
+          label: "Reasoning",
+          options: [
+            { value: "low", label: "Low" },
+            { value: "medium", label: "Medium", isDefault: true },
+            { value: "high", label: "High" },
+            { value: "xhigh", label: "Extra High" },
+            { value: "max", label: "Max" },
+            { value: "ultracode", label: "Ultracode" },
+            { value: "ultrathink", label: "Ultrathink" },
+          ],
+          promptInjectedValues: ["ultrathink"],
+        }),
+        buildBooleanOptionDescriptor({
+          id: "fastMode",
+          label: "Fast Mode",
+        }),
+      ],
+    }),
+  },
   {
     slug: "claude-opus-5-5",
     name: "Claude Opus 5.5",
@@ -313,6 +342,14 @@ const BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
     }),
   },
   {
+    slug: "claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors: [SONNET_5_EFFORT_DESCRIPTOR],
+    }),
+  },
+  {
     slug: "claude-sonnet-5-5",
     name: "Claude Sonnet 5.5",
     isCustom: false,
@@ -426,6 +463,10 @@ function supportsClaudeFable52(version: string | null | undefined): boolean {
   return version ? compareSemverVersions(version, MINIMUM_CLAUDE_FABLE_5_2_VERSION) >= 0 : false;
 }
 
+function supportsClaude56(version: string | null | undefined): boolean {
+  return version ? compareSemverVersions(version, MINIMUM_CLAUDE_5_6_VERSION) >= 0 : false;
+}
+
 function supportsClaudeFable5(version: string | null | undefined): boolean {
   return version ? compareSemverVersions(version, MINIMUM_CLAUDE_FABLE_5_VERSION) >= 0 : false;
 }
@@ -442,6 +483,9 @@ function getBuiltInClaudeModelsForVersion(
   version: string | null | undefined,
 ): ReadonlyArray<ServerProviderModel> {
   return BUILT_IN_MODELS.filter((model) => {
+    if (model.slug === "claude-opus-5-6" || model.slug === "claude-sonnet-5-6") {
+      return supportsClaude56(version);
+    }
     if (model.slug === "claude-fable-5-2") {
       return supportsClaudeFable52(version);
     }
@@ -551,8 +595,10 @@ export function normalizeClaudeCliEffort(
     model !== "claude-opus-4-8" &&
     model !== "claude-opus-5" &&
     model !== "claude-opus-5-5" &&
+    model !== "claude-opus-5-6" &&
     model !== "claude-sonnet-5" &&
     model !== "claude-sonnet-5-5" &&
+    model !== "claude-sonnet-5-6" &&
     model !== "claude-haiku-5-5"
   ) {
     return "max";
@@ -1142,7 +1188,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const versionUpgradeMessage = supportsClaudeSonnet55(parsedVersion)
     ? supportsClaudeHaiku55(parsedVersion)
       ? supportsClaudeFable52(parsedVersion)
-        ? undefined
+        ? supportsClaude56(parsedVersion)
+          ? undefined
+          : `Claude Code ${parsedVersion ?? "(unknown version)"} is too old for Claude Opus 5.6 and Sonnet 5.6. Upgrade to v${MINIMUM_CLAUDE_5_6_VERSION} or newer to access them.`
         : `Claude Code ${parsedVersion ?? "(unknown version)"} is too old for Claude Fable 5.2. Upgrade to v${MINIMUM_CLAUDE_FABLE_5_2_VERSION} or newer to access it.`
       : `Claude Code ${parsedVersion ?? "(unknown version)"} is too old for Claude Haiku 5.5. Upgrade to v${MINIMUM_CLAUDE_HAIKU_5_5_VERSION} or newer to access it.`
     : supportsClaudeOpus55(parsedVersion)

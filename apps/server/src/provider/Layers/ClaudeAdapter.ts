@@ -598,6 +598,8 @@ function selectedClaudeContextWindow(
 ): number | undefined {
   switch (modelSelection?.model) {
     case "claude-fable-5-2":
+    case "claude-opus-5-6":
+    case "claude-sonnet-5-6":
     case "claude-opus-5-5":
     case "claude-sonnet-5-5":
     case "claude-haiku-5-5":

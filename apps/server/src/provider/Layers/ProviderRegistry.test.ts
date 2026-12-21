@@ -1451,6 +1451,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
     describe("checkClaudeProviderStatus", () => {
       for (const { slug, version, supported, minimumVersion, defaultEffort } of [
         {
+          slug: "claude-opus-5-6",
+          version: "2.1.353",
+          supported: false,
+          minimumVersion: "2.1.354",
+          defaultEffort: "medium",
+        },
+        {
+          slug: "claude-opus-5-6",
+          version: "2.1.354",
+          supported: true,
+          minimumVersion: "2.1.354",
+          defaultEffort: "medium",
+        },
+        {
+          slug: "claude-sonnet-5-6",
+          version: "2.1.353",
+          supported: false,
+          minimumVersion: "2.1.354",
+          defaultEffort: "high",
+        },
+        {
+          slug: "claude-sonnet-5-6",
+          version: "2.1.354",
+          supported: true,
+          minimumVersion: "2.1.354",
+          defaultEffort: "high",
+        },
+        {
           slug: "claude-haiku-5-5",
           version: "2.1.292",
           supported: false,

@@ -685,7 +685,7 @@ export const ServerSettings = Schema.Struct({
       Effect.succeed([
         {
           instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
           options: [{ id: "effort", value: "medium" }],
         },
         {

@@ -80,9 +80,18 @@ describe("normalizeModelSlug", () => {
     expect(normalizeModelSlug("haiku-4.5", claude)).toBe("claude-haiku-4-5");
     expect(normalizeModelSlug("claude-haiku-4-5-20251001", claude)).toBe("claude-haiku-4-5");
   });
+  it("resolves Opus 5.6 and Sonnet 5.6 aliases", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    for (const alias of ["opus", "opus-5.6", "opus-5-6", "claude-opus-5.6"]) {
+      expect(normalizeModelSlug(alias, claude)).toBe("claude-opus-5-6");
+    }
+    for (const alias of ["sonnet", "sonnet-5.6", "sonnet-5-6", "claude-sonnet-5.6"]) {
+      expect(normalizeModelSlug(alias, claude)).toBe("claude-sonnet-5-6");
+    }
+  });
   it("resolves Opus 5.5 aliases without rewriting pinned older models", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
-    for (const alias of ["opus", "opus-5.5", "opus-5-5", "claude-opus-5.5"]) {
+    for (const alias of ["opus-5.5", "opus-5-5", "claude-opus-5.5"]) {
       expect(normalizeModelSlug(alias, claude)).toBe("claude-opus-5-5");
     }
     expect(normalizeModelSlug("claude-opus-5", claude)).toBe("claude-opus-5");
@@ -101,7 +110,7 @@ describe("normalizeModelSlug", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
     expect(normalizeModelSlug("gpt-5-codex")).toBe(DEFAULT_MODEL);
     expect(normalizeModelSlug("5.3")).toBe("gpt-5.3-codex");
-    expect(normalizeModelSlug("sonnet", claude)).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet", claude)).toBe("claude-sonnet-5-6");
   });
 
   it("resolves Sonnet 5.5 aliases without rewriting pinned older models", () => {
@@ -145,7 +154,7 @@ describe("resolveSelectableModel", () => {
   it("resolves exact slugs, labels, and aliases", () => {
     const options = [
       { slug: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
-      { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+      { slug: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
     ];
     expect(resolveSelectableModel(ProviderDriverKind.make("codex"), "gpt-5.3-codex", options)).toBe(
       "gpt-5.3-codex",
@@ -154,7 +163,7 @@ describe("resolveSelectableModel", () => {
       "gpt-5.3-codex",
     );
     expect(resolveSelectableModel(ProviderDriverKind.make("claudeAgent"), "sonnet", options)).toBe(
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
     );
   });
 });
