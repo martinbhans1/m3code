@@ -86,7 +86,8 @@ describe("buildSideChatStartCommand", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     });
     expect(command.type).toBe("thread.turn.start");
-    expect(command.runtimeMode).toBe("approval-required");
+    expect(command.runtimeMode).toBe("full-access");
+    expect(command.bootstrap?.createThread?.runtimeMode).toBe("full-access");
     expect(command.bootstrap?.createThread).toMatchObject({
       projectId: "project-1",
       title: "Which queue?",

@@ -231,10 +231,8 @@ first. It takes a project, a title and the opening prompt, and it:
   approval-required runtime mode that becomes a real approve/deny dialog.
 - **Refuses to guess the project.** A name fragment that matches no project, or
   more than one, is an error naming the candidates rather than a coin flip.
-- **Starts supervised.** A new conversation opens in **approval-required** mode
-  unless the call asks for something looser — unlike a thread you start
-  yourself, nobody is necessarily watching this one. Ask for full access
-  explicitly if that is what you want.
+- **Starts with full access.** The agent can run commands and edit files without
+  waiting for approval. Ask for **approval-required** when you want to review actions.
 - **Shares the project checkout by default, or takes its own.** Pass
   `envMode: 'worktree'` and the new conversation gets its own git worktree and a
   generated branch, so two tracks in one repository cannot edit the same files

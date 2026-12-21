@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   CommandId,
+  DEFAULT_RUNTIME_MODE,
   MessageId,
   ThreadId,
   type ModelSelection,
@@ -172,7 +173,7 @@ const startDelegate = Effect.fn("delegation.start")(function* (
     threadId,
     modelSelection,
     createdAt,
-    runtimeMode: "approval-required" as const,
+    runtimeMode: DEFAULT_RUNTIME_MODE,
     interactionMode: parent.interactionMode,
   };
   yield* startup

@@ -2540,11 +2540,11 @@ it.effect("creates a new conversation and starts it, keeping control of what it 
         worktreePath: null,
         // The project has no default model, so it inherits the orchestrator's.
         modelSelection: { model: "claude-opus-5" },
-        // Supervised unless the caller asks otherwise.
-        runtimeMode: "approval-required",
+        runtimeMode: "full-access",
       });
       expect(turn).toMatchObject({
         type: "thread.turn.start",
+        runtimeMode: "full-access",
         threadId: (create as { threadId: string }).threadId,
         message: {
           text: "Remove the v1 importer and its cron entry. The v2 path landed last week.",
@@ -2746,13 +2746,16 @@ it.effect("honours the requested runtime mode and access on a new conversation",
         projectTitle: "DEALJOURNEY",
         title: "Spike the webhook retry",
         message: "Try the retry-with-backoff approach we discussed.",
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         access: "watch",
       });
       expect(result.isError).toBe(false);
       const created = result.structuredContent as Record<string, unknown>;
       expect(created.orchestratorAccess).toBe("watch");
-      expect(dispatched[0]).toMatchObject({ runtimeMode: "full-access" });
+      expect(dispatched[0]).toMatchObject({ runtimeMode: "approval-required" });
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({ type: "thread.turn.start", runtimeMode: "approval-required" }),
+      );
       expect(threadAccess[created.threadId as string]).toBe("watch");
 
       resetAccess();

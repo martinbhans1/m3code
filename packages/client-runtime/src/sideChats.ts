@@ -13,6 +13,7 @@
  */
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
   type ClientOrchestrationCommand,
   type CommandId,
   type MessageId,
@@ -70,8 +71,8 @@ export interface SideChatParent {
 /**
  * The one command that creates a side chat and sends its first message. One
  * command, so a failure cannot leave an empty side chat behind. The side chat
- * works in the same checkout as its parent and starts on the same model and
- * permissions, unless the caller picked another model for it.
+ * uses the parent checkout and, unless overridden, its model. Permissions
+ * start at the app default independently of the parent.
  */
 export function buildSideChatStartCommand(input: {
   readonly parent: SideChatParent;
@@ -100,14 +101,14 @@ export function buildSideChatStartCommand(input: {
     },
     modelSelection,
     titleSeed: title,
-    runtimeMode: parent.runtimeMode,
+    runtimeMode: DEFAULT_RUNTIME_MODE,
     interactionMode,
     bootstrap: {
       createThread: {
         projectId: parent.projectId,
         title,
         modelSelection,
-        runtimeMode: parent.runtimeMode,
+        runtimeMode: DEFAULT_RUNTIME_MODE,
         interactionMode,
         branch: parent.branch,
         worktreePath: parent.worktreePath,

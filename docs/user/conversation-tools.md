@@ -10,7 +10,7 @@ In a regular project conversation, type `/council` followed by your question. Fo
 
 To choose exactly who participates, open **Model council** beside the composer, select two to four distinct models, and add them to the draft. Save a named panel here or in **Settings > Providers > Manage councils**. Panels stay on this device. Check quota before sending. Models with a known exhausted window are unavailable until it resets. Missing quota data does not guarantee capacity.
 
-The current agent prepares a brief and asks independent models in supervised side chats. By default M3 prefers different providers and uses two or three models. You can name two to four distinct models. The parent collects the answers, compares the evidence and recommends a course of action. Open **Agents** in the header to inspect the answers and respond to requests for approval. New assignments can start a follow-up turn when the parent is idle and the work finishes or needs input. This can consume additional quota.
+The current agent prepares a brief and asks independent models in full-access side chats. By default M3 prefers different providers and uses two or three models. You can name two to four distinct models. The parent collects the answers, compares the evidence and recommends a course of action. Open **Agents** in the header to inspect the answers and respond to requests for approval. New assignments can start a follow-up turn when the parent is idle and the work finishes or needs input. This can consume additional quota.
 
 ## Delegate one task
 

@@ -169,7 +169,7 @@ const fixture = (available = providers, gitFails = false) => {
 };
 
 it.effect(
-  "asks the same question in independent supervised side chats and reads only their first answers",
+  "asks the same question in independent full-access side chats and reads only their first answers",
   () => {
     const { commands, read, layer, call } = fixture();
     return Effect.gen(function* () {
@@ -179,11 +179,14 @@ it.effect(
       const turns = commands.filter((c) => c.type === "thread.turn.start");
       expect(created).toHaveLength(2);
       expect(turns).toHaveLength(2);
+      for (const turn of turns) {
+        expect(turn.runtimeMode).toBe("full-access");
+      }
       for (const command of created) {
         expect(command).toMatchObject({
           sideChatOf: parentId,
           projectId,
-          runtimeMode: "approval-required",
+          runtimeMode: "full-access",
           worktreePath: "/work/feature",
         });
       }

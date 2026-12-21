@@ -1,6 +1,7 @@
 import {
   ApprovalRequestId,
   CommandId,
+  DEFAULT_RUNTIME_MODE,
   DEFAULT_ORCHESTRATOR_ACCESS_OVERRIDE,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type OrchestratorAccessOverride,
@@ -1994,11 +1995,7 @@ const handlers = {
       const modelSelection = resolution.selection;
       const modelFallbackNote = describeModelFallback(resolution);
 
-      // Deliberately not `DEFAULT_RUNTIME_MODE`. That default is for a thread
-      // the user just typed into and is sitting in front of; this one was
-      // opened by an agent and may run with nobody watching, so it starts
-      // supervised unless the caller asked for something looser.
-      const runtimeMode = input.runtimeMode ?? "approval-required";
+      const runtimeMode = input.runtimeMode ?? DEFAULT_RUNTIME_MODE;
       const access = input.access ?? "control";
       const createdAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const threadId = ThreadId.make(yield* crypto.randomUUIDv4.pipe(Effect.orDie));

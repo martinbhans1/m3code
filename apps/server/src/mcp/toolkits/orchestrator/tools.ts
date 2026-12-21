@@ -790,7 +790,7 @@ export const CreateThreadInput = Schema.Struct({
   runtimeMode: Schema.optional(
     RuntimeMode.annotate({
       description:
-        "Permissions for the new conversation: 'approval-required' asks before commands and edits, 'auto-accept-edits' allows edits only, 'full-access' allows both. Defaults to approval-required — start supervised unless the user says otherwise.",
+        "Permissions for the new conversation: 'approval-required' asks before commands and edits, 'auto-accept-edits' allows edits only, 'full-access' allows both. Defaults to full-access.",
     }),
   ),
   access: Schema.optional(

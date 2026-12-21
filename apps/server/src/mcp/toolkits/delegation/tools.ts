@@ -67,7 +67,7 @@ const list = Tool.make("delegation_models", {
 
 const delegate = Tool.make("delegate_task", {
   description:
-    "When authorized by the user, give one task to a model on another provider or account in this workspace. It sees only your task and works in a supervised side chat. Include needed context, omit secrets and coordinate edits. You will be notified when it finishes. Use delegation_status to check progress if needed.",
+    "When authorized by the user, give one task to a model on another provider or account in this workspace. It sees only your task and works in a full-access side chat. Include needed context, omit secrets and coordinate edits. You will be notified when it finishes. Use delegation_status to check progress if needed.",
   parameters: Schema.Struct({
     task: brief,
     model,
@@ -91,7 +91,7 @@ const delegate = Tool.make("delegate_task", {
 
 const council = Tool.make("model_council", {
   description:
-    "When asked for a council, send one self-contained question without secrets to 2–4 independent models in separate supervised side chats. Defaults to up to three models, favoring distinct providers. You will be notified when the group finishes. Use delegation_status to collect answers, compare evidence, explain disagreements and give your recommendation.",
+    "When asked for a council, send one self-contained question without secrets to 2–4 independent models in separate full-access side chats. Defaults to up to three models, favoring distinct providers. You will be notified when the group finishes. Use delegation_status to collect answers, compare evidence, explain disagreements and give your recommendation.",
   parameters: Schema.Struct({
     question: brief,
     models: Schema.optional(
