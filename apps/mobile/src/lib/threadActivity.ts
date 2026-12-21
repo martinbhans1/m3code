@@ -237,7 +237,11 @@ function resolvePendingUserInputAnswer(
 
 function deriveWorkLogEntries(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
-): WorkLogEntry[] {
+): ReadonlyArray<WorkLogEntry> {
+  const cached = workLogEntriesCache.get(activities);
+  if (cached !== undefined) {
+    return cached;
+  }
   const ordered = Arr.sort(activities, activityOrder);
   const entries: DerivedWorkLogEntry[] = [];
   for (const activity of ordered) {
@@ -257,9 +261,87 @@ function deriveWorkLogEntries(
     if (isPlanBoundaryToolActivity(activity)) continue;
     entries.push(toDerivedWorkLogEntry(activity));
   }
-  return collapseDerivedWorkLogEntries(entries).map(
+  const result = collapseDerivedWorkLogEntries(entries).map(
     ({ activityKind: _activityKind, collapseKey: _collapseKey, ...entry }) => entry,
   );
+  workLogEntriesCache.set(activities, result);
+  return result;
+}
+
+const workLogEntriesCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  ReadonlyArray<WorkLogEntry>
+>();
+
+const activityRawFeedEntriesCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  ReadonlyArray<Extract<RawThreadFeedEntry, { type: "activity" }>>
+>();
+
+const pendingApprovalsCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  PendingApproval[]
+>();
+
+const pendingUserInputsCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  PendingUserInput[]
+>();
+
+function parseTimestampMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function sortByCreatedAt<T extends { readonly createdAt: string }>(items: ReadonlyArray<T>): T[] {
+  if (items.length <= 1) {
+    return [...items];
+  }
+  const keyed = items.map((item) => ({ item, ms: parseTimestampMs(item.createdAt) }));
+  keyed.sort((a, b) => a.ms - b.ms);
+  return keyed.map((entry) => entry.item);
+}
+
+function deriveActivityRawFeedEntries(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+): ReadonlyArray<Extract<RawThreadFeedEntry, { type: "activity" }>> {
+  const cached = activityRawFeedEntriesCache.get(activities);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const result = deriveWorkLogEntries(activities).map<
+    Extract<RawThreadFeedEntry, { type: "activity" }>
+  >((entry) => {
+    const summary = workEntryHeading(entry);
+    const detail = workEntryPreview(entry);
+    const normalizedFullDetail = entry.detail ? unwrapKnownShellCommandWrapper(entry.detail) : null;
+    const fullDetail =
+      normalizedFullDetail && normalizedFullDetail !== detail ? normalizedFullDetail : null;
+    return {
+      type: "activity",
+      id: entry.id,
+      createdAt: entry.createdAt,
+      turnId: entry.turnId,
+      activity: {
+        id: entry.id,
+        createdAt: entry.createdAt,
+        turnId: entry.turnId,
+        summary,
+        detail,
+        fullDetail,
+        copyText: [summary, detail, fullDetail]
+          .filter((value, index, values): value is string => {
+            return Boolean(value) && values.indexOf(value) === index;
+          })
+          .join("\n"),
+        toolLike: workLogEntryIsToolLike(entry),
+        status: workEntryStatus(entry),
+        ...(entry.deferred ? { deferred: true } : {}),
+      },
+    };
+  });
+  activityRawFeedEntriesCache.set(activities, result);
+  return result;
 }
 
 function isPlanBoundaryToolActivity(activity: OrchestrationThreadActivity): boolean {
@@ -896,6 +978,7 @@ function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
 
 function groupAdjacentActivities(entries: ReadonlyArray<RawThreadFeedEntry>): ThreadFeedEntry[] {
   const grouped: ThreadFeedEntry[] = [];
+  let currentGroupActivities: ThreadFeedActivity[] | null = null;
 
   for (const entry of entries) {
     // Skip empty messages so they don't break activity grouping.
@@ -904,25 +987,28 @@ function groupAdjacentActivities(entries: ReadonlyArray<RawThreadFeedEntry>): Th
     }
 
     if (entry.type !== "activity") {
+      currentGroupActivities = null;
       grouped.push(entry);
       continue;
     }
 
     const previous = grouped.at(-1);
-    if (previous?.type === "activity-group" && previous.turnId === entry.turnId) {
-      grouped[grouped.length - 1] = {
-        ...previous,
-        activities: [...previous.activities, entry.activity],
-      };
+    if (
+      previous?.type === "activity-group" &&
+      previous.turnId === entry.turnId &&
+      currentGroupActivities !== null
+    ) {
+      currentGroupActivities.push(entry.activity);
       continue;
     }
 
+    currentGroupActivities = [entry.activity];
     grouped.push({
       type: "activity-group",
       id: entry.id,
       createdAt: entry.createdAt,
       turnId: entry.turnId,
-      activities: [entry.activity],
+      activities: currentGroupActivities,
     });
   }
 
@@ -1128,6 +1214,10 @@ export function deriveDeferredTurnIds(feed: ReadonlyArray<ThreadFeedEntry>): Rea
 export function derivePendingApprovals(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingApproval[] {
+  const cached = pendingApprovalsCache.get(activities);
+  if (cached !== undefined) {
+    return cached;
+  }
   const openByRequestId = new Map<ApprovalRequestId, PendingApproval>();
   const ordered = Arr.sort(activities, activityOrder);
 
@@ -1169,12 +1259,18 @@ export function derivePendingApprovals(
     }
   }
 
-  return Arr.sortWith([...openByRequestId.values()], (s) => new Date(s.createdAt), Order.Date);
+  const result = sortByCreatedAt([...openByRequestId.values()]);
+  pendingApprovalsCache.set(activities, result);
+  return result;
 }
 
 export function derivePendingUserInputs(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingUserInput[] {
+  const cached = pendingUserInputsCache.get(activities);
+  if (cached !== undefined) {
+    return cached;
+  }
   const openByRequestId = new Map<ApprovalRequestId, PendingUserInput>();
   const ordered = Arr.sort(activities, activityOrder);
 
@@ -1213,7 +1309,9 @@ export function derivePendingUserInputs(
     }
   }
 
-  return Arr.sortWith(openByRequestId.values(), (s) => new Date(s.createdAt), Order.Date);
+  const result = sortByCreatedAt([...openByRequestId.values()]);
+  pendingUserInputsCache.set(activities, result);
+  return result;
 }
 
 export function setPendingUserInputCustomAnswer(
@@ -1256,66 +1354,36 @@ export function buildThreadFeed(
   const loadedMessages = options?.loadedMessages ?? thread.messages;
   const oldestLoadedMessageCreatedAt =
     options?.loadedMessages !== undefined ? (loadedMessages[0]?.createdAt ?? null) : null;
-  const workLogEntries = deriveWorkLogEntries(thread.activities);
-  const entries = Arr.sortWith(
-    [
-      ...loadedMessages.map<RawThreadFeedEntry>((message) => ({
-        type: "message",
-        id: message.id,
-        createdAt: message.createdAt,
-        message,
-      })),
-      ...queuedMessages.map<RawThreadFeedEntry>((queuedMessage) => ({
-        type: "queued-message",
-        id: queuedMessage.messageId,
-        createdAt: queuedMessage.createdAt,
-        queuedMessage,
-        sending: queuedMessage.messageId === dispatchingQueuedMessageId,
-      })),
-      ...workLogEntries
-        .filter((entry) => {
-          if (options?.loadedMessages === undefined) {
-            return true;
-          }
-          return (
-            oldestLoadedMessageCreatedAt === null || entry.createdAt >= oldestLoadedMessageCreatedAt
-          );
-        })
-        .map<RawThreadFeedEntry>((entry) => {
-          const summary = workEntryHeading(entry);
-          const detail = workEntryPreview(entry);
-          const normalizedFullDetail = entry.detail
-            ? unwrapKnownShellCommandWrapper(entry.detail)
-            : null;
-          const fullDetail =
-            normalizedFullDetail && normalizedFullDetail !== detail ? normalizedFullDetail : null;
-          return {
-            type: "activity",
-            id: entry.id,
-            createdAt: entry.createdAt,
-            turnId: entry.turnId,
-            activity: {
-              id: entry.id,
-              createdAt: entry.createdAt,
-              turnId: entry.turnId,
-              summary,
-              detail,
-              fullDetail,
-              copyText: [summary, detail, fullDetail]
-                .filter((value, index, values): value is string => {
-                  return Boolean(value) && values.indexOf(value) === index;
-                })
-                .join("\n"),
-              toolLike: workLogEntryIsToolLike(entry),
-              status: workEntryStatus(entry),
-              ...(entry.deferred ? { deferred: true } : {}),
-            },
-          };
-        }),
-    ],
-    (s) => new Date(s.createdAt),
-    Order.Date,
-  );
+  const activityEntries = deriveActivityRawFeedEntries(thread.activities);
+  const rawEntries: RawThreadFeedEntry[] = [];
 
-  return groupAdjacentActivities(entries);
+  for (const message of loadedMessages) {
+    rawEntries.push({
+      type: "message",
+      id: message.id,
+      createdAt: message.createdAt,
+      message,
+    });
+  }
+  for (const queuedMessage of queuedMessages) {
+    rawEntries.push({
+      type: "queued-message",
+      id: queuedMessage.messageId,
+      createdAt: queuedMessage.createdAt,
+      queuedMessage,
+      sending: queuedMessage.messageId === dispatchingQueuedMessageId,
+    });
+  }
+  for (const entry of activityEntries) {
+    if (
+      options?.loadedMessages !== undefined &&
+      oldestLoadedMessageCreatedAt !== null &&
+      entry.createdAt < oldestLoadedMessageCreatedAt
+    ) {
+      continue;
+    }
+    rawEntries.push(entry);
+  }
+
+  return groupAdjacentActivities(sortByCreatedAt(rawEntries));
 }

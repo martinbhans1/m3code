@@ -1,6 +1,10 @@
 import { approvedThreadTags } from "@t3tools/shared/threadTags";
+import type {
+  EnvironmentScopedThreadShell,
+  ScopedThreadSearchResult,
+} from "@t3tools/client-runtime";
 import { Stack, useRouter } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Text as RNText, View } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
 
@@ -8,6 +12,7 @@ import { buildThreadRoutePath } from "../lib/routes";
 import { scopedProjectKey } from "../lib/scopedEntities";
 import { useRemoteCatalog } from "../state/use-remote-catalog";
 import { useRemoteEnvironmentState } from "../state/use-remote-environment-registry";
+import { prefetchThreadDetail } from "../state/use-thread-detail";
 import { HomeScreen } from "../features/home/HomeScreen";
 import { searchHistoryStore, useSearchHistory } from "../features/home/searchHistory";
 import { useThemeColor } from "../lib/useThemeColor";
@@ -34,14 +39,39 @@ export default function HomeRouteScreen() {
   const { savedConnectionsById } = useRemoteEnvironmentState();
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const [searchFocused, setSearchFocused] = useState(false);
   const searchBarRef = useRef<SearchBarCommands>(null);
   const recentSearches = useSearchHistory();
-  const rememberSearch = () => searchHistoryStore.remember(searchQuery);
-  const pickRecentSearch = (query: string) => {
+  const rememberSearch = useCallback(() => searchHistoryStore.remember(searchQueryRef.current), []);
+  const pickRecentSearch = useCallback((query: string) => {
     searchBarRef.current?.setText(query);
     setSearchQuery(query);
-  };
+  }, []);
+  const handleAddConnection = useCallback(() => router.push("/connections/new"), [router]);
+  const handleSelectThread = useCallback(
+    (thread: EnvironmentScopedThreadShell) => {
+      rememberSearch();
+      prefetchThreadDetail({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      router.push(buildThreadRoutePath(thread));
+    },
+    [rememberSearch, router],
+  );
+  const handleSelectSearchResult = useCallback(
+    (result: ScopedThreadSearchResult) => {
+      rememberSearch();
+      prefetchThreadDetail({
+        environmentId: result.environmentId,
+        threadId: result.threadId,
+      });
+      router.push(buildThreadRoutePath(result));
+    },
+    [rememberSearch, router],
+  );
   const [hideCompleted, setHideCompleted] = useState(true);
   const [selectedTagsByProject, setSelectedTagsByProject] = useState<
     Readonly<Record<string, ReadonlyArray<string>>>
@@ -208,15 +238,9 @@ export default function HomeRouteScreen() {
         hideCompleted={hideCompleted}
         selectedTagsByProject={selectedTagsByProject}
         orchestratorProjectKeys={orchestratorProjectKeys}
-        onAddConnection={() => router.push("/connections/new")}
-        onSelectThread={(thread) => {
-          rememberSearch();
-          router.push(buildThreadRoutePath(thread));
-        }}
-        onSelectSearchResult={(result) => {
-          rememberSearch();
-          router.push(buildThreadRoutePath(result));
-        }}
+        onAddConnection={handleAddConnection}
+        onSelectThread={handleSelectThread}
+        onSelectSearchResult={handleSelectSearchResult}
         recentSearches={
           searchFocused && searchQuery.trim() === ""
             ? {

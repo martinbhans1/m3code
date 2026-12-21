@@ -3,7 +3,13 @@ import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SecureStore from "expo-secure-store";
-import { EnvironmentId, OrchestrationShellSnapshot, ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestrationShellSnapshot,
+  OrchestrationThread,
+  ServerConfig,
+  type ThreadId,
+} from "@t3tools/contracts";
 
 import {
   isRelayManagedConnection,
@@ -315,6 +321,223 @@ export async function clearCachedServerConfig(environmentId: EnvironmentId): Pro
   try {
     const file = await getServerConfigCacheFile(environmentId);
     if (file.exists) file.delete();
+  } catch {
+    // Ignore cache cleanup failures.
+  }
+}
+
+// Recently viewed conversations, kept locally so tapping a thread renders
+// immediately while the live WebSocket snapshot catches up in the background.
+const THREAD_DETAIL_CACHE_SCHEMA_VERSION = 1;
+const THREAD_DETAIL_CACHE_DIRECTORY = "thread-details";
+const THREAD_DETAIL_CACHE_INDEX_FILE = "_index.json";
+const MAX_CACHED_THREAD_DETAILS = 25;
+
+interface CachedThreadDetail {
+  readonly schemaVersion: typeof THREAD_DETAIL_CACHE_SCHEMA_VERSION;
+  readonly environmentId: EnvironmentId;
+  readonly savedAt: string;
+  readonly thread: OrchestrationThread;
+}
+
+interface CachedThreadDetailIndexEntry {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly fileName: string;
+  readonly savedAtMs: number;
+}
+
+const CachedThreadDetailSchema = Schema.Struct({
+  schemaVersion: Schema.Literal(THREAD_DETAIL_CACHE_SCHEMA_VERSION),
+  environmentId: EnvironmentId,
+  savedAt: Schema.String,
+  thread: OrchestrationThread,
+});
+const decodeCachedThreadDetail = Schema.decodeUnknownOption(CachedThreadDetailSchema);
+const encodeCachedThreadDetail = Schema.encodeSync(CachedThreadDetailSchema);
+
+function cachedThreadDetailKey(environmentId: EnvironmentId, threadId: ThreadId): string {
+  return `${environmentId}:${threadId}`;
+}
+
+function cachedThreadDetailFileName(environmentId: EnvironmentId, threadId: ThreadId): string {
+  return `${encodeURIComponent(environmentId)}__${encodeURIComponent(threadId)}.json`;
+}
+
+async function getThreadDetailCacheDirectory() {
+  const { Directory, Paths } = await import("expo-file-system");
+  const directory = new Directory(Paths.document, THREAD_DETAIL_CACHE_DIRECTORY);
+  directory.create({ idempotent: true, intermediates: true });
+  return directory;
+}
+
+async function readThreadDetailCacheIndex(): Promise<CachedThreadDetailIndexEntry[]> {
+  try {
+    const { File } = await import("expo-file-system");
+    const directory = await getThreadDetailCacheDirectory();
+    const indexFile = new File(directory, THREAD_DETAIL_CACHE_INDEX_FILE);
+    if (!indexFile.exists) {
+      return [];
+    }
+    const parsed = JSON.parse(await indexFile.text()) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (entry): entry is CachedThreadDetailIndexEntry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as CachedThreadDetailIndexEntry).key === "string" &&
+        typeof (entry as CachedThreadDetailIndexEntry).environmentId === "string" &&
+        typeof (entry as CachedThreadDetailIndexEntry).threadId === "string" &&
+        typeof (entry as CachedThreadDetailIndexEntry).fileName === "string" &&
+        typeof (entry as CachedThreadDetailIndexEntry).savedAtMs === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function writeThreadDetailCacheIndex(
+  entries: ReadonlyArray<CachedThreadDetailIndexEntry>,
+): Promise<void> {
+  const { File } = await import("expo-file-system");
+  const directory = await getThreadDetailCacheDirectory();
+  const indexFile = new File(directory, THREAD_DETAIL_CACHE_INDEX_FILE);
+  if (!indexFile.exists) {
+    indexFile.create({ intermediates: true, overwrite: true });
+  }
+  indexFile.write(JSON.stringify(entries));
+}
+
+function normalizeCachedThreadDetail(thread: OrchestrationThread): OrchestrationThread {
+  const hasStreamingMessage = thread.messages.some((message) => message.streaming);
+  if (!hasStreamingMessage) {
+    return thread;
+  }
+  return {
+    ...thread,
+    messages: thread.messages.map((message) =>
+      message.streaming ? { ...message, streaming: false } : message,
+    ),
+  };
+}
+
+export async function loadCachedThreadDetail(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<OrchestrationThread | null> {
+  try {
+    const { File } = await import("expo-file-system");
+    const directory = await getThreadDetailCacheDirectory();
+    const file = new File(directory, cachedThreadDetailFileName(environmentId, threadId));
+    if (!file.exists) {
+      return null;
+    }
+    const decoded = decodeCachedThreadDetail(JSON.parse(await file.text()) as unknown);
+    if (
+      Option.isNone(decoded) ||
+      decoded.value.environmentId !== environmentId ||
+      decoded.value.thread.id !== threadId
+    ) {
+      return null;
+    }
+    return normalizeCachedThreadDetail(decoded.value.thread);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedThreadDetail(
+  environmentId: EnvironmentId,
+  thread: OrchestrationThread,
+): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const directory = await getThreadDetailCacheDirectory();
+    const fileName = cachedThreadDetailFileName(environmentId, thread.id);
+    const file = new File(directory, fileName);
+    const document: CachedThreadDetail = {
+      schemaVersion: THREAD_DETAIL_CACHE_SCHEMA_VERSION,
+      environmentId,
+      savedAt: new Date().toISOString(),
+      thread,
+    };
+    if (!file.exists) {
+      file.create({ intermediates: true, overwrite: true });
+    }
+    file.write(JSON.stringify(encodeCachedThreadDetail(document)));
+
+    const key = cachedThreadDetailKey(environmentId, thread.id);
+    const existing = await readThreadDetailCacheIndex();
+    const next: CachedThreadDetailIndexEntry[] = [
+      {
+        key,
+        environmentId,
+        threadId: thread.id,
+        fileName,
+        savedAtMs: Date.now(),
+      },
+      ...existing.filter((entry) => entry.key !== key),
+    ];
+
+    const evicted = next.slice(MAX_CACHED_THREAD_DETAILS);
+    for (const stale of evicted) {
+      const staleFile = new File(directory, stale.fileName);
+      if (staleFile.exists) {
+        staleFile.delete();
+      }
+    }
+    await writeThreadDetailCacheIndex(next.slice(0, MAX_CACHED_THREAD_DETAILS));
+  } catch {
+    // Cache persistence is best-effort and should never block live data.
+  }
+}
+
+export async function clearCachedThreadDetail(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const directory = await getThreadDetailCacheDirectory();
+    const file = new File(directory, cachedThreadDetailFileName(environmentId, threadId));
+    if (file.exists) {
+      file.delete();
+    }
+    const key = cachedThreadDetailKey(environmentId, threadId);
+    const existing = await readThreadDetailCacheIndex();
+    const next = existing.filter((entry) => entry.key !== key);
+    if (next.length !== existing.length) {
+      await writeThreadDetailCacheIndex(next);
+    }
+  } catch {
+    // Ignore cache cleanup failures.
+  }
+}
+
+export async function clearCachedThreadDetailsForEnvironment(
+  environmentId: EnvironmentId,
+): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const directory = await getThreadDetailCacheDirectory();
+    const existing = await readThreadDetailCacheIndex();
+    const remaining: CachedThreadDetailIndexEntry[] = [];
+    for (const entry of existing) {
+      if (entry.environmentId === environmentId) {
+        const file = new File(directory, entry.fileName);
+        if (file.exists) {
+          file.delete();
+        }
+      } else {
+        remaining.push(entry);
+      }
+    }
+    if (remaining.length !== existing.length) {
+      await writeThreadDetailCacheIndex(remaining);
+    }
   } catch {
     // Ignore cache cleanup failures.
   }

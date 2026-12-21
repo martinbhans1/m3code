@@ -199,6 +199,30 @@ function resolveLifecycleHandlers(
   };
 }
 
+const PONG_FRAME_MAX_LENGTH = 64;
+
+/**
+ * Detect Effect RPC heartbeat Pong frames without running `JSON.parse` on
+ * every large snapshot or streaming payload arriving over the WebSocket.
+ */
+export function isHeartbeatPongFrame(data: unknown): boolean {
+  if (typeof data !== "string" || data.length === 0 || data.length > PONG_FRAME_MAX_LENGTH) {
+    return false;
+  }
+  if (data === '{"_tag":"Pong"}') {
+    return true;
+  }
+  if (!data.includes('"Pong"')) {
+    return false;
+  }
+  try {
+    const message = JSON.parse(data) as { readonly _tag?: string };
+    return message._tag === "Pong";
+  } catch {
+    return false;
+  }
+}
+
 export function createWsRpcProtocolLayer(
   url: WsRpcProtocolSocketUrlProvider,
   handlers?: WsProtocolLifecycleHandlers,
@@ -252,13 +276,8 @@ export function createWsRpcProtocolLayer(
         { once: true },
       );
       socket.addEventListener("message", (event) => {
-        try {
-          const message = JSON.parse(String(event.data)) as { readonly _tag?: string };
-          if (message._tag === "Pong") {
-            lifecycle.onHeartbeatPong();
-          }
-        } catch {
-          // Ignore malformed messages here; the Effect RPC parser still owns protocol errors.
+        if (isHeartbeatPongFrame(event.data)) {
+          lifecycle.onHeartbeatPong();
         }
       });
       socket.addEventListener(

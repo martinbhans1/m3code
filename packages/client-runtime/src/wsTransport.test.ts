@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createWsRpcProtocolLayer } from "./wsRpcProtocol.ts";
+import { createWsRpcProtocolLayer, isHeartbeatPongFrame } from "./wsRpcProtocol.ts";
 import { WsTransport } from "./wsTransport.ts";
 
 type WsEventType = "open" | "message" | "close" | "error";
@@ -1253,5 +1253,23 @@ describe("WsTransport", () => {
     });
 
     expect(callOrder).toEqual(["close:start", "close:done", "runtime:dispose"]);
+  });
+
+  it("detects heartbeat Pong frames without JSON.parsing large snapshot payloads", () => {
+    const parseSpy = vi.spyOn(JSON, "parse");
+    try {
+      expect(isHeartbeatPongFrame('{"_tag":"Pong"}')).toBe(true);
+      expect(isHeartbeatPongFrame('{"_tag":"Chunk","values":["' + "x".repeat(10_000) + '"]}')).toBe(
+        false,
+      );
+      expect(isHeartbeatPongFrame(new Uint8Array([1, 2, 3]))).toBe(false);
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      expect(isHeartbeatPongFrame('{ "_tag": "Pong" }')).toBe(true);
+      expect(isHeartbeatPongFrame('{"_tag":"NotPong"}')).toBe(false);
+      expect(isHeartbeatPongFrame("{invalid Pong")).toBe(false);
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 });

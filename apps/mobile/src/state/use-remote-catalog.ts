@@ -9,6 +9,7 @@ import {
   scopeProjectShell,
   scopeThreadShell,
   withoutSideChats,
+  type ShellSnapshotState,
 } from "@t3tools/client-runtime";
 
 import { threadActivityMs } from "../lib/threadSnooze";
@@ -87,6 +88,76 @@ export interface RemoteCatalogState {
   readonly latestCachedSnapshotReceivedAt: string | null;
 }
 
+interface CatalogDerivedCache {
+  readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
+  readonly snapshotDataByEnvironmentId: ReadonlyMap<string, unknown>;
+  readonly projects: ReadonlyArray<EnvironmentScopedProjectShell>;
+  readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
+  readonly listedThreads: ReadonlyArray<EnvironmentScopedThreadShell>;
+}
+
+let lastCatalogDerivedCache: CatalogDerivedCache | null = null;
+
+function deriveCatalogCollections(
+  savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>,
+  shellSnapshotStates: Readonly<Record<string, ShellSnapshotState>>,
+): Pick<CatalogDerivedCache, "projects" | "threads" | "listedThreads"> {
+  if (
+    lastCatalogDerivedCache &&
+    lastCatalogDerivedCache.savedConnectionsById === savedConnectionsById
+  ) {
+    let matches = true;
+    const connectionValues = Object.values(savedConnectionsById);
+    if (lastCatalogDerivedCache.snapshotDataByEnvironmentId.size !== connectionValues.length) {
+      matches = false;
+    } else {
+      for (const connection of connectionValues) {
+        if (
+          lastCatalogDerivedCache.snapshotDataByEnvironmentId.get(connection.environmentId) !==
+          (shellSnapshotStates[connection.environmentId]?.data ?? null)
+        ) {
+          matches = false;
+          break;
+        }
+      }
+    }
+    if (matches) {
+      return lastCatalogDerivedCache;
+    }
+  }
+
+  const snapshotDataByEnvironmentId = new Map<string, unknown>();
+  const scopedProjects: EnvironmentScopedProjectShell[] = [];
+  const scopedThreads: EnvironmentScopedThreadShell[] = [];
+
+  for (const connection of Object.values(savedConnectionsById)) {
+    const data = shellSnapshotStates[connection.environmentId]?.data ?? null;
+    snapshotDataByEnvironmentId.set(connection.environmentId, data);
+    if (!data) {
+      continue;
+    }
+    for (const project of data.projects) {
+      scopedProjects.push(scopeProjectShell(connection.environmentId, project));
+    }
+    for (const thread of data.threads) {
+      scopedThreads.push(scopeThreadShell(connection.environmentId, thread));
+    }
+  }
+
+  const projects = Arr.sort(scopedProjects, projectsSortOrder);
+  const threads = Arr.sort(scopedThreads, threadsSortOrder);
+  const listedThreads = withoutSideChats(threads);
+
+  lastCatalogDerivedCache = {
+    savedConnectionsById,
+    snapshotDataByEnvironmentId,
+    projects,
+    threads,
+    listedThreads,
+  };
+  return lastCatalogDerivedCache;
+}
+
 export function useRemoteCatalog() {
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
   const { environmentStateById, isLoadingSavedConnection, savedConnectionsById } =
@@ -98,32 +169,10 @@ export function useRemoteCatalog() {
   const shellSnapshotStates = useShellSnapshotStates(catalogEnvironmentIds);
   const cachedShellSnapshotMetadata = useCachedShellSnapshotMetadata();
 
-  const projects = useMemo(() => {
-    const scopedProjects: EnvironmentScopedProjectShell[] = [];
-    for (const connection of Object.values(savedConnectionsById)) {
-      const projects = shellSnapshotStates[connection.environmentId]?.data?.projects ?? [];
-      for (const project of projects) {
-        scopedProjects.push(scopeProjectShell(connection.environmentId, project));
-      }
-    }
-    return Arr.sort(scopedProjects, projectsSortOrder);
-  }, [savedConnectionsById, shellSnapshotStates]);
-
-  const threads = useMemo(() => {
-    const scopedThreads: EnvironmentScopedThreadShell[] = [];
-    for (const connection of Object.values(savedConnectionsById)) {
-      const threads = shellSnapshotStates[connection.environmentId]?.data?.threads ?? [];
-      for (const thread of threads) {
-        scopedThreads.push(scopeThreadShell(connection.environmentId, thread));
-      }
-    }
-    return Arr.sort(scopedThreads, threadsSortOrder);
-  }, [savedConnectionsById, shellSnapshotStates]);
-
-  // What a conversation list shows. A side chat lives beside its conversation,
-  // so it is reachable from there and never listed on its own; `threads` keeps
-  // it for everything that looks a thread up by id.
-  const listedThreads = useMemo(() => withoutSideChats(threads), [threads]);
+  const { projects, threads, listedThreads } = useMemo(
+    () => deriveCatalogCollections(savedConnectionsById, shellSnapshotStates),
+    [savedConnectionsById, shellSnapshotStates],
+  );
 
   const serverConfigByEnvironmentId = useMemo(
     () =>

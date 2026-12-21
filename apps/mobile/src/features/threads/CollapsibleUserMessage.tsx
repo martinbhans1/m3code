@@ -1,11 +1,18 @@
-import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type ColorValue } from "react-native";
+import { memo, useCallback, useState, type ReactNode } from "react";
+import {
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ColorValue,
+  type LayoutChangeEvent,
+} from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText } from "../../components/AppText";
 
 const PREVIEW_LINES = 5;
 
-export function CollapsibleUserMessage(props: {
+export const CollapsibleUserMessage = memo(function CollapsibleUserMessage(props: {
   readonly children: ReactNode;
   readonly backgroundColor: ColorValue;
   readonly lineHeight: number;
@@ -17,15 +24,16 @@ export function CollapsibleUserMessage(props: {
   const previewHeight = PREVIEW_LINES * lineHeight;
   const canCollapse = contentHeight > previewHeight + 1;
   const collapsed = !expanded;
+  const handleBodyLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    setContentHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
+  }, []);
 
   return (
     <View>
       <View style={[styles.viewport, collapsed && { maxHeight: previewHeight }]}>
         {/* Measure the full body even while its parent clips the preview. */}
-        <View
-          style={styles.body}
-          onLayout={(event) => setContentHeight(event.nativeEvent.layout.height)}
-        >
+        <View style={styles.body} onLayout={handleBodyLayout}>
           {props.children}
         </View>
         {canCollapse && collapsed ? (
@@ -61,7 +69,7 @@ export function CollapsibleUserMessage(props: {
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   viewport: { overflow: "hidden" },

@@ -8,7 +8,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { threadMatchesListFilter } from "@t3tools/shared/threadTags";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -22,6 +22,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { splitHomeThreads, threadActivityMs } from "../../lib/threadSnooze";
 import { relativeTime } from "../../lib/time";
 import type { RemoteCatalogState } from "../../state/use-remote-catalog";
+import { primeThreadDetailFromCache } from "../../state/use-thread-detail";
 import { useThreadMessageSearch } from "../../state/use-thread-message-search";
 import { useVcsStatus } from "../../state/use-vcs-status";
 import { threadStatusTone } from "../threads/threadPresentation";
@@ -170,17 +171,22 @@ function deriveEmptyState(props: {
 
 /* ─── Project group header ───────────────────────────────────────────── */
 
-function ProjectGroupLabel(props: {
+const ProjectGroupLabel = memo(function ProjectGroupLabel(props: {
+  readonly groupKey: string;
   readonly project: EnvironmentScopedProjectShell;
   readonly kind: ProjectGroupKind;
   readonly totalThreadCount: number;
   readonly httpBaseUrl: string | null;
   readonly bearerToken: string | null;
   readonly isExpanded: boolean;
-  readonly onToggleExpand: () => void;
+  readonly onToggleExpand: (groupKey: string) => void;
 }) {
   const iconSubtleColor = useThemeColor("--color-icon-subtle");
   const hiddenCount = props.totalThreadCount - collapsedLimit(props.kind);
+  const handleToggle = useCallback(
+    () => props.onToggleExpand(props.groupKey),
+    [props.groupKey, props.onToggleExpand],
+  );
 
   return (
     <View className="flex-row items-center gap-2.5 px-1 pb-2">
@@ -204,7 +210,7 @@ function ProjectGroupLabel(props: {
       ) : null}
 
       {hiddenCount > 0 ? (
-        <Pressable onPress={props.onToggleExpand} hitSlop={8}>
+        <Pressable onPress={handleToggle} hitSlop={8}>
           <Text
             className="text-[12px] font-t3-medium text-foreground-muted"
             style={{ letterSpacing: 0.4 }}
@@ -215,7 +221,7 @@ function ProjectGroupLabel(props: {
       ) : null}
     </View>
   );
-}
+});
 
 /* ─── Git summary line ──────────────────────────────────────────────── */
 
@@ -234,11 +240,11 @@ function gitSummaryParts(gitStatus: VcsStatusState): ReadonlyArray<string> {
 
 /* ─── Thread row ─────────────────────────────────────────────────────── */
 
-function ThreadRow(props: {
+const ThreadRow = memo(function ThreadRow(props: {
   readonly thread: EnvironmentScopedThreadShell;
   readonly projectCwd: string | null;
-  readonly onPress: () => void;
-  readonly onLongPress: () => void;
+  readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
+  readonly onLongPressThread: (thread: EnvironmentScopedThreadShell) => void;
   readonly isLast: boolean;
 }) {
   const separatorColor = useThemeColor("--color-separator");
@@ -247,6 +253,20 @@ function ThreadRow(props: {
   const tone = threadStatusTone(props.thread);
   const timestamp = relativeTime(props.thread.updatedAt ?? props.thread.createdAt);
   const branch = props.thread.branch;
+  const handlePressIn = useCallback(() => {
+    primeThreadDetailFromCache({
+      environmentId: props.thread.environmentId,
+      threadId: props.thread.id,
+    });
+  }, [props.thread.environmentId, props.thread.id]);
+  const handlePress = useCallback(
+    () => props.onSelectThread(props.thread),
+    [props.onSelectThread, props.thread],
+  );
+  const handleLongPress = useCallback(
+    () => props.onLongPressThread(props.thread),
+    [props.onLongPressThread, props.thread],
+  );
 
   // Subscribe to live git status — only when thread has a branch set.
   // Threads sharing the same cwd share one WS subscription via ref-counting.
@@ -259,8 +279,9 @@ function ThreadRow(props: {
 
   return (
     <Pressable
-      onPress={props.onPress}
-      onLongPress={props.onLongPress}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      onLongPress={handleLongPress}
       style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
     >
       <View
@@ -344,13 +365,13 @@ function ThreadRow(props: {
       </View>
     </Pressable>
   );
-}
+});
 
 /* ─── Message search hit ─────────────────────────────────────────────── */
 
-function MessageHitRow(props: {
+const MessageHitRow = memo(function MessageHitRow(props: {
   readonly result: ScopedThreadSearchResult;
-  readonly onPress: () => void;
+  readonly onSelectResult: (result: ScopedThreadSearchResult) => void;
   readonly isLast: boolean;
 }) {
   const separatorColor = useThemeColor("--color-separator");
@@ -359,9 +380,23 @@ function MessageHitRow(props: {
   const snippet = result.snippet
     ? `${result.matchedRole === "user" ? "You: " : ""}${result.snippet}`
     : null;
+  const handlePressIn = useCallback(() => {
+    primeThreadDetailFromCache({
+      environmentId: result.environmentId,
+      threadId: result.threadId,
+    });
+  }, [result.environmentId, result.threadId]);
+  const handlePress = useCallback(
+    () => props.onSelectResult(result),
+    [props.onSelectResult, result],
+  );
 
   return (
-    <Pressable onPress={props.onPress} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+    <Pressable
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+    >
       <View
         style={{
           paddingHorizontal: 16,
@@ -396,7 +431,7 @@ function MessageHitRow(props: {
       </View>
     </Pressable>
   );
-}
+});
 
 function RecentSearches(props: RecentSearchesProps) {
   const separatorColor = useThemeColor("--color-separator");
@@ -483,7 +518,7 @@ function threadKey(environmentId: EnvironmentId, threadId: string): string {
 
 /* ─── Snoozed section ────────────────────────────────────────────────── */
 
-function SnoozedSection(props: {
+const SnoozedSection = memo(function SnoozedSection(props: {
   readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
   readonly nowMs: number;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
@@ -535,6 +570,12 @@ function SnoozedSection(props: {
               }}
             >
               <Pressable
+                onPressIn={() =>
+                  primeThreadDetailFromCache({
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  })
+                }
                 onPress={() => props.onSelectThread(thread)}
                 onLongPress={() => props.onLongPressThread(thread)}
                 style={({ pressed }) => ({
@@ -578,7 +619,7 @@ function SnoozedSection(props: {
       ) : null}
     </View>
   );
-}
+});
 
 /* ─── Main screen ────────────────────────────────────────────────────── */
 
@@ -632,6 +673,7 @@ export function HomeScreen(props: HomeScreenProps) {
   /* Snoozed conversations leave the list until they wake; woken ones count as fresh activity */
   const snoozeNowMs = useSnoozeNowMs(props.threads);
   const [snoozeTarget, setSnoozeTarget] = useState<SnoozeTarget | null>(null);
+  const handleCloseSnoozeSheet = useCallback(() => setSnoozeTarget(null), []);
   const searching = props.searchQuery.trim().length > 0;
   const { listedThreads, snoozedThreads } = useMemo(() => {
     const { listed, snoozed } = splitHomeThreads(filteredThreads, {
@@ -792,13 +834,14 @@ export function HomeScreen(props: HomeScreenProps) {
           return (
             <View key={group.key}>
               <ProjectGroupLabel
+                groupKey={group.key}
                 project={group.project}
                 kind={group.kind}
                 totalThreadCount={group.threads.length}
                 httpBaseUrl={connection?.httpBaseUrl ?? null}
                 bearerToken={connection?.bearerToken ?? null}
                 isExpanded={isExpanded}
-                onToggleExpand={() => toggleExpanded(group.key)}
+                onToggleExpand={toggleExpanded}
               />
               <View
                 className="overflow-hidden rounded-[20px] bg-card"
@@ -809,8 +852,8 @@ export function HomeScreen(props: HomeScreenProps) {
                     key={`${thread.environmentId}:${thread.id}`}
                     thread={thread}
                     projectCwd={group.project.workspaceRoot}
-                    onPress={() => props.onSelectThread(thread)}
-                    onLongPress={() => setSnoozeTarget(thread)}
+                    onSelectThread={props.onSelectThread}
+                    onLongPressThread={setSnoozeTarget}
                     isLast={i === visibleThreads.length - 1}
                   />
                 ))}
@@ -848,7 +891,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 <MessageHitRow
                   key={threadKey(result.environmentId, result.threadId)}
                   result={result}
-                  onPress={() => props.onSelectSearchResult(result)}
+                  onSelectResult={props.onSelectSearchResult}
                   isLast={i === messageHits.length - 1}
                 />
               ))}
@@ -864,7 +907,7 @@ export function HomeScreen(props: HomeScreenProps) {
           )}
         </View>
       ) : null}
-      <ThreadSnoozeSheet target={snoozeTarget} onClose={() => setSnoozeTarget(null)} />
+      <ThreadSnoozeSheet target={snoozeTarget} onClose={handleCloseSnoozeSheet} />
     </ScrollView>
   );
 }

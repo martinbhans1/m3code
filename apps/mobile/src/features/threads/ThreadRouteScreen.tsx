@@ -1,5 +1,6 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useHeaderHeight } from "expo-router/build/react-navigation/elements";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { pipe } from "effect/Function";
@@ -12,6 +13,7 @@ import {
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import {
   ActionSheetIOS,
+  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -19,9 +21,14 @@ import {
   Text as RNText,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useThemeColor } from "../../lib/useThemeColor";
 import { useVcsStatus } from "../../state/use-vcs-status";
-import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
+import {
+  dismissGitActionResult,
+  useGitActionProgress,
+  useVcsActionState,
+} from "../../state/use-vcs-action-state";
 
 import { EmptyState } from "../../components/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
@@ -43,7 +50,7 @@ import {
   useRemoteEnvironmentState,
 } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
-import { useSelectedThreadDetail } from "../../state/use-thread-detail";
+import { prefetchThreadDetail, useSelectedThreadDetail } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
@@ -58,13 +65,18 @@ import {
 import { terminalDebugLog } from "../terminal/terminalDebugLog";
 import { ThreadDetailScreen } from "./ThreadDetailScreen";
 import { ThreadGitControls } from "./ThreadGitControls";
+import { ThreadGoalBar } from "./ThreadGoalBar";
 import { ThreadNavigationDrawer } from "./ThreadNavigationDrawer";
+import { ThreadSideChatBar } from "./ThreadSideChats";
 import { ThreadSnoozeSheet, wakeThread, type SnoozeTarget } from "./ThreadSnoozeSheet";
-import { formatSnoozeWake, isThreadSnoozed } from "@t3tools/client-runtime";
+import {
+  formatSnoozeWake,
+  isThreadSnoozed,
+  type EnvironmentScopedThreadShell,
+} from "@t3tools/client-runtime";
 import { useSelectedThreadCommands } from "../../state/use-selected-thread-commands";
 import { useSelectedThreadFollowups } from "../../state/use-selected-thread-followups";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
-import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
@@ -98,18 +110,129 @@ function OpeningThreadLoadingScreen() {
   return <LoadingScreen message="Opening thread…" messagePlacement="above-spinner" />;
 }
 
+const ThreadFeedSkeleton = memo(function ThreadFeedSkeleton(props: {
+  readonly goal: string | null;
+  readonly isCompleted: boolean;
+  readonly onSetThreadGoal: (goal: string) => void;
+  readonly onSetThreadCompleted: (completed: boolean) => void;
+  readonly sideChatOf: {
+    readonly parentTitle: string;
+    readonly canAddToChat: boolean;
+    readonly onOpenParent: () => void;
+    readonly onAddToChat: () => void;
+  } | null;
+}) {
+  const headerHeight = useHeaderHeight();
+  const insets = useSafeAreaInsets();
+  const mutedColor = useThemeColor("--color-icon-muted");
+
+  return (
+    <View className="flex-1">
+      {props.sideChatOf ? (
+        <ThreadSideChatBar
+          parentTitle={props.sideChatOf.parentTitle}
+          canAddToChat={props.sideChatOf.canAddToChat}
+          top={headerHeight}
+          onOpenParent={props.sideChatOf.onOpenParent}
+          onAddToChat={props.sideChatOf.onAddToChat}
+        />
+      ) : (
+        <ThreadGoalBar
+          goal={props.goal}
+          isCompleted={props.isCompleted}
+          top={headerHeight}
+          onSetGoal={props.onSetThreadGoal}
+          onSetCompleted={props.onSetThreadCompleted}
+        />
+      )}
+
+      <View
+        className="flex-1 justify-end gap-4 px-4"
+        style={{
+          paddingTop: headerHeight + 56,
+          paddingBottom: Math.max(insets.bottom, 16) + 76,
+        }}
+      >
+        <View className="items-end">
+          <View className="h-11 w-[62%] rounded-[20px] bg-subtle opacity-70" />
+        </View>
+        <View className="gap-2 px-1">
+          <View className="h-3.5 w-[88%] rounded-full bg-subtle opacity-75" />
+          <View className="h-3.5 w-[74%] rounded-full bg-subtle opacity-60" />
+          <View className="h-3.5 w-[52%] rounded-full bg-subtle opacity-45" />
+        </View>
+        <View className="items-end">
+          <View className="h-10 w-[48%] rounded-[20px] bg-subtle opacity-60" />
+        </View>
+        <View className="flex-row items-center gap-2.5 px-1 pt-1">
+          <ActivityIndicator size="small" color={mutedColor} />
+          <View className="h-3 w-[38%] rounded-full bg-subtle opacity-55" />
+        </View>
+      </View>
+    </View>
+  );
+});
+
+const DRAWER_CLOSE_UNMOUNT_MS = 260;
+
+const ThreadNavigationDrawerCatalogContent = memo(
+  function ThreadNavigationDrawerCatalogContent(props: {
+    readonly visible: boolean;
+    readonly selectedThreadKey: string | null;
+    readonly onClose: () => void;
+    readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
+    readonly onStartNewTask: () => void;
+  }) {
+    const { projects, listedThreads } = useRemoteCatalog();
+    return (
+      <ThreadNavigationDrawer
+        visible={props.visible}
+        projects={projects}
+        threads={listedThreads}
+        selectedThreadKey={props.selectedThreadKey}
+        onClose={props.onClose}
+        onSelectThread={props.onSelectThread}
+        onStartNewTask={props.onStartNewTask}
+      />
+    );
+  },
+);
+
+const ThreadNavigationDrawerHost = memo(function ThreadNavigationDrawerHost(props: {
+  readonly visible: boolean;
+  readonly selectedThreadKey: string | null;
+  readonly onClose: () => void;
+  readonly onSelectThread: (thread: EnvironmentScopedThreadShell) => void;
+  readonly onStartNewTask: () => void;
+}) {
+  const [mounted, setMounted] = useState(props.visible);
+
+  useEffect(() => {
+    if (props.visible) {
+      setMounted(true);
+      return;
+    }
+    const timer = setTimeout(() => setMounted(false), DRAWER_CLOSE_UNMOUNT_MS);
+    return () => clearTimeout(timer);
+  }, [props.visible]);
+
+  if (!mounted && !props.visible) {
+    return null;
+  }
+
+  return <ThreadNavigationDrawerCatalogContent {...props} />;
+});
+
 export function ThreadRouteScreen() {
   const { isLoadingSavedConnection, environmentStateById, pendingConnectionError } =
     useRemoteEnvironmentState();
   const { connectionState, connectionError: aggregateConnectionError } =
     useRemoteConnectionStatus();
-  const { projects, listedThreads } = useRemoteCatalog();
   const { selectedThread, selectedThreadProject, selectedEnvironmentConnection } =
     useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const composer = useThreadComposerState();
-  const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
   const { followups } = useSelectedThreadFollowups();
@@ -170,6 +293,7 @@ export function ThreadRouteScreen() {
     }),
     [selectedThread?.environmentId, selectedThreadCwd],
   );
+  const gitActionState = useVcsActionState(gitActionProgressTarget);
   const gitActionProgress = useGitActionProgress(gitActionProgressTarget);
 
   const handleOpenDrawer = useCallback(() => {
@@ -283,6 +407,10 @@ export function ThreadRouteScreen() {
   const openThread = useCallback(
     (targetThreadId: ThreadId) => {
       if (!selectedThread) return;
+      prefetchThreadDetail({
+        environmentId: selectedThread.environmentId,
+        threadId: targetThreadId,
+      });
       void router.push(
         buildThreadRoutePath({
           environmentId: selectedThread.environmentId,
@@ -388,6 +516,10 @@ export function ThreadRouteScreen() {
   const parentThreadId = sideChats.parentThreadId;
   const openParentThread = useCallback(() => {
     if (!selectedThread || parentThreadId === null) return;
+    prefetchThreadDetail({
+      environmentId: selectedThread.environmentId,
+      threadId: parentThreadId,
+    });
     // Back to the conversation if it is where the side chat was opened from;
     // otherwise this screen becomes it.
     router.dismissTo(
@@ -419,6 +551,108 @@ export function ThreadRouteScreen() {
       sideChats.isSideChat,
       sideChats.parentThread?.title,
     ],
+  );
+
+  const handleOpenFollowups = useCallback(() => {
+    if (!selectedThread) return;
+    router.push(buildThreadFollowupsRoutePath(selectedThread));
+  }, [router, selectedThread]);
+  const handleSetThreadGoal = useCallback(
+    (text: string) => void commands.onSetThreadGoal(text),
+    [commands],
+  );
+  const handleSetThreadCompleted = useCallback(
+    (completed: boolean) => void commands.onSetThreadCompleted(completed),
+    [commands],
+  );
+  const handleCloseDrawer = useCallback(() => setDrawerVisible(false), []);
+  const handleSelectDrawerThread = useCallback(
+    (thread: EnvironmentScopedThreadShell) => {
+      prefetchThreadDetail({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      router.replace(buildThreadRoutePath(thread));
+    },
+    [router],
+  );
+  const handleStartNewTask = useCallback(() => router.push("/new"), [router]);
+  const handleCloseSnooze = useCallback(() => setSnoozeTarget(null), []);
+
+  const headerTitleText = selectedThreadDetail?.title ?? selectedThread?.title ?? "";
+  const isCompleted = (selectedThreadDetail?.doneAt ?? selectedThread?.doneAt ?? null) !== null;
+  const goal = selectedThreadDetail?.goal ?? selectedThread?.goal ?? null;
+  const isSnoozed = selectedThread ? isThreadSnoozed(selectedThread, Date.now()) : false;
+  const headerSubtitle = useMemo(
+    () =>
+      selectedThread
+        ? [
+            isSnoozed && selectedThread.snoozedUntil
+              ? `Snoozed · wakes ${formatSnoozeWake(selectedThread.snoozedUntil, { now: Date.now() })}`
+              : null,
+            selectedThreadProject?.title ?? null,
+            selectedEnvironmentConnection?.environmentLabel ?? null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "",
+    [
+      isSnoozed,
+      selectedEnvironmentConnection?.environmentLabel,
+      selectedThread,
+      selectedThreadProject?.title,
+    ],
+  );
+
+  const openThreadActionsRef = useRef<() => void>(() => {});
+  const handleHeaderLongPress = useCallback(() => {
+    openThreadActionsRef.current();
+  }, []);
+  const renderHeaderTitle = useCallback(
+    () => (
+      <Pressable
+        style={{ alignItems: "center", maxWidth: 200 }}
+        onLongPress={handleHeaderLongPress}
+      >
+        <RNText
+          numberOfLines={1}
+          style={{
+            fontFamily: "DMSans_700Bold",
+            fontSize: 18,
+            fontWeight: "900",
+            color: foregroundColor,
+            letterSpacing: -0.4,
+          }}
+        >
+          {headerTitleText}
+        </RNText>
+        <RNText
+          numberOfLines={1}
+          style={{
+            fontFamily: "DMSans_700Bold",
+            fontSize: 12,
+            fontWeight: "700",
+            color: secondaryFg,
+            letterSpacing: 0.3,
+          }}
+        >
+          {headerSubtitle}
+        </RNText>
+      </Pressable>
+    ),
+    [foregroundColor, handleHeaderLongPress, headerSubtitle, headerTitleText, secondaryFg],
+  );
+  const headerScreenOptions = useMemo(
+    () => ({
+      headerShown: true,
+      headerTransparent: true,
+      headerStyle: { backgroundColor: "transparent" },
+      headerShadowVisible: false,
+      headerTintColor: iconColor,
+      headerBackTitle: "",
+      headerTitle: renderHeaderTitle,
+    }),
+    [iconColor, renderHeaderTitle],
   );
 
   if (!environmentId || !threadId) {
@@ -455,10 +689,6 @@ export function ThreadRouteScreen() {
     );
   }
 
-  if (!selectedThreadDetail) {
-    return <OpeningThreadLoadingScreen />;
-  }
-
   const selectedThreadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const serverConfig =
     routeEnvironmentRuntime?.serverConfig ??
@@ -469,9 +699,6 @@ export function ThreadRouteScreen() {
       Option.getOrNull,
     );
 
-  const isCompleted = selectedThreadDetail.doneAt !== null;
-  const goal = selectedThreadDetail.goal;
-  const isSnoozed = isThreadSnoozed(selectedThread, Date.now());
   // Snoozed: wake it straight away. Awake: choose how long in the snooze sheet.
   const snoozeLabel = isSnoozed ? "Wake now" : "Snooze…";
   const snoozeOrWake = () => {
@@ -480,7 +707,7 @@ export function ThreadRouteScreen() {
   };
   // Long-press on the title: everything about the conversation itself, as
   // opposed to the git and terminal controls in the toolbar below.
-  const openThreadActions = () => {
+  openThreadActionsRef.current = () => {
     const editGoal = () =>
       Alert.prompt(
         "Goal",
@@ -495,7 +722,7 @@ export function ThreadRouteScreen() {
         undefined,
         (text) => void commands.onRenameThread(text),
         "plain-text",
-        selectedThreadDetail.title,
+        headerTitleText,
       );
     const offersSideChat = !sideChats.isSideChat;
     if (Platform.OS !== "ios") {
@@ -503,7 +730,7 @@ export function ThreadRouteScreen() {
       // Android alerts show at most three buttons, so when a side chat is on
       // offer it takes Cancel's place; tapping outside the alert still cancels.
       Alert.alert(
-        selectedThreadDetail.title,
+        headerTitleText,
         goal ? `Goal: ${goal}` : "No goal yet",
         [
           {
@@ -529,7 +756,7 @@ export function ThreadRouteScreen() {
     ];
     ActionSheetIOS.showActionSheetWithOptions(
       {
-        title: selectedThreadDetail.title,
+        title: headerTitleText,
         message: goal ? `Goal: ${goal}` : "No goal yet",
         options,
         cancelButtonIndex: options.length - 1,
@@ -544,64 +771,14 @@ export function ThreadRouteScreen() {
     );
   };
 
-  const headerSubtitle = [
-    isSnoozed
-      ? `Snoozed · wakes ${formatSnoozeWake(selectedThread.snoozedUntil!, { now: Date.now() })}`
-      : null,
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          headerTransparent: true,
-          headerStyle: { backgroundColor: "transparent" },
-          headerShadowVisible: false,
-          headerTintColor: iconColor,
-          headerBackTitle: "",
-          headerTitle: () => (
-            <Pressable
-              style={{ alignItems: "center", maxWidth: 200 }}
-              onLongPress={openThreadActions}
-            >
-              <RNText
-                numberOfLines={1}
-                style={{
-                  fontFamily: "DMSans_700Bold",
-                  fontSize: 18,
-                  fontWeight: "900",
-                  color: foregroundColor,
-                  letterSpacing: -0.4,
-                }}
-              >
-                {selectedThreadDetail.title}
-              </RNText>
-              <RNText
-                numberOfLines={1}
-                style={{
-                  fontFamily: "DMSans_700Bold",
-                  fontSize: 12,
-                  fontWeight: "700",
-                  color: secondaryFg,
-                  letterSpacing: 0.3,
-                }}
-              >
-                {headerSubtitle}
-              </RNText>
-            </Pressable>
-          ),
-        }}
-      />
+      <Stack.Screen options={headerScreenOptions} />
 
       <ThreadGitControls
-        currentBranch={selectedThreadDetail.branch}
+        currentBranch={selectedThreadDetail?.branch ?? selectedThread.branch}
         gitStatus={gitStatus.data}
-        gitOperationLabel={gitState.gitOperationLabel}
+        gitOperationLabel={gitActionState.currentLabel}
         canOpenTerminal={Boolean(selectedThreadProject?.workspaceRoot)}
         projectScripts={selectedThreadProject?.scripts ?? []}
         terminalSessions={terminalMenuSessions}
@@ -615,71 +792,77 @@ export function ThreadRouteScreen() {
       <GitActionProgressOverlay progress={gitActionProgress} onDismiss={dismissGitActionResult} />
 
       <View className="flex-1 bg-screen">
-        <ThreadDetailScreen
-          selectedThread={selectedThreadDetail}
-          screenTone={connectionTone(routeConnectionState)}
-          connectionError={routeConnectionError}
-          httpBaseUrl={selectedEnvironmentConnection?.httpBaseUrl ?? null}
-          bearerToken={selectedEnvironmentConnection?.bearerToken ?? null}
-          selectedThreadFeed={composer.selectedThreadFeed}
-          activeWorkStartedAt={composer.activeWorkStartedAt}
-          activePendingApproval={requests.activePendingApproval}
-          respondingApprovalId={requests.respondingApprovalId}
-          activePendingUserInput={requests.activePendingUserInput}
-          activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
-          activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
-          respondingUserInputId={requests.respondingUserInputId}
-          pendingSecretRequests={requests.pendingSecretRequests}
-          draftMessage={composer.draftMessage}
-          draftAttachments={composer.draftAttachments}
-          connectionStateLabel={routeConnectionState}
-          activeThreadBusy={composer.activeThreadBusy}
-          environmentId={selectedThread.environmentId}
-          projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
-          selectedThreadQueueCount={composer.selectedThreadQueueCount}
-          pendingFollowupCount={followups.length}
-          onOpenFollowups={() => router.push(buildThreadFollowupsRoutePath(selectedThread))}
-          isCompleted={isCompleted}
-          onSetThreadGoal={(text) => void commands.onSetThreadGoal(text)}
-          onSetThreadCompleted={(completed) => void commands.onSetThreadCompleted(completed)}
-          onOpenDrawer={handleOpenDrawer}
-          onOpenConnectionEditor={handleOpenConnectionEditor}
-          onChangeDraftMessage={composer.onChangeDraftMessage}
-          onPickDraftImages={composer.onPickDraftImages}
-          onNativePasteImages={composer.onNativePasteImages}
-          onRemoveDraftImage={composer.onRemoveDraftImage}
-          serverConfig={serverConfig}
-          onStopThread={commands.onStopThread}
-          onSendMessage={handleSendMessage}
-          onSteerMessage={handleSteerMessage}
-          onSteerQueuedMessage={composer.onSteerQueuedMessage}
-          onUpdateThreadModelSelection={commands.onUpdateThreadModelSelection}
-          onUpdateThreadRuntimeMode={commands.onUpdateThreadRuntimeMode}
-          onUpdateThreadInteractionMode={commands.onUpdateThreadInteractionMode}
-          onRespondToApproval={requests.onRespondToApproval}
-          onSelectUserInputOption={requests.onSelectUserInputOption}
-          onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmitUserInput={requests.onSubmitUserInput}
-          sideChats={sideChats.sideChats}
-          offersSideChat={!sideChats.isSideChat}
-          onOpenSideChat={openThread}
-          onNewSideChat={handleNewSideChat}
-          sideChatOf={sideChatOf}
-        />
+        {selectedThreadDetail ? (
+          <ThreadDetailScreen
+            selectedThread={selectedThreadDetail}
+            screenTone={connectionTone(routeConnectionState)}
+            connectionError={routeConnectionError}
+            httpBaseUrl={selectedEnvironmentConnection?.httpBaseUrl ?? null}
+            bearerToken={selectedEnvironmentConnection?.bearerToken ?? null}
+            selectedThreadFeed={composer.selectedThreadFeed}
+            activeWorkStartedAt={composer.activeWorkStartedAt}
+            activePendingApproval={requests.activePendingApproval}
+            respondingApprovalId={requests.respondingApprovalId}
+            activePendingUserInput={requests.activePendingUserInput}
+            activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
+            activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
+            respondingUserInputId={requests.respondingUserInputId}
+            pendingSecretRequests={requests.pendingSecretRequests}
+            draftMessage={composer.draftMessage}
+            draftAttachments={composer.draftAttachments}
+            connectionStateLabel={routeConnectionState}
+            activeThreadBusy={composer.activeThreadBusy}
+            environmentId={selectedThread.environmentId}
+            projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
+            selectedThreadQueueCount={composer.selectedThreadQueueCount}
+            pendingFollowupCount={followups.length}
+            onOpenFollowups={handleOpenFollowups}
+            isCompleted={isCompleted}
+            onSetThreadGoal={handleSetThreadGoal}
+            onSetThreadCompleted={handleSetThreadCompleted}
+            onOpenDrawer={handleOpenDrawer}
+            onOpenConnectionEditor={handleOpenConnectionEditor}
+            onChangeDraftMessage={composer.onChangeDraftMessage}
+            onPickDraftImages={composer.onPickDraftImages}
+            onNativePasteImages={composer.onNativePasteImages}
+            onRemoveDraftImage={composer.onRemoveDraftImage}
+            serverConfig={serverConfig}
+            onStopThread={commands.onStopThread}
+            onSendMessage={handleSendMessage}
+            onSteerMessage={handleSteerMessage}
+            onSteerQueuedMessage={composer.onSteerQueuedMessage}
+            onUpdateThreadModelSelection={commands.onUpdateThreadModelSelection}
+            onUpdateThreadRuntimeMode={commands.onUpdateThreadRuntimeMode}
+            onUpdateThreadInteractionMode={commands.onUpdateThreadInteractionMode}
+            onRespondToApproval={requests.onRespondToApproval}
+            onSelectUserInputOption={requests.onSelectUserInputOption}
+            onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
+            onSubmitUserInput={requests.onSubmitUserInput}
+            sideChats={sideChats.sideChats}
+            offersSideChat={!sideChats.isSideChat}
+            onOpenSideChat={openThread}
+            onNewSideChat={handleNewSideChat}
+            sideChatOf={sideChatOf}
+          />
+        ) : (
+          <ThreadFeedSkeleton
+            goal={goal}
+            isCompleted={isCompleted}
+            onSetThreadGoal={handleSetThreadGoal}
+            onSetThreadCompleted={handleSetThreadCompleted}
+            sideChatOf={sideChatOf}
+          />
+        )}
 
-        <ThreadNavigationDrawer
+        <ThreadNavigationDrawerHost
           visible={drawerVisible}
-          projects={projects}
-          threads={listedThreads}
           selectedThreadKey={selectedThreadKey}
-          onClose={() => setDrawerVisible(false)}
-          onSelectThread={(thread) => {
-            router.replace(buildThreadRoutePath(thread));
-          }}
-          onStartNewTask={() => router.push("/new")}
+          onClose={handleCloseDrawer}
+          onSelectThread={handleSelectDrawerThread}
+          onStartNewTask={handleStartNewTask}
         />
 
-        <ThreadSnoozeSheet target={snoozeTarget} onClose={() => setSnoozeTarget(null)} />
+        <ThreadSnoozeSheet target={snoozeTarget} onClose={handleCloseSnooze} />
       </View>
     </>
   );

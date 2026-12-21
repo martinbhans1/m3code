@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Image, ScrollView, Text, useColorScheme, View } from "react-native";
 import type { MarkdownNode } from "react-native-nitro-markdown/headless";
 
@@ -39,17 +39,13 @@ function documentFor(node: MarkdownNode): MarkdownNode {
   return node.type === "document" ? node : { type: "document", children: [node] };
 }
 
-function SelectableNode(props: {
+const SelectableNode = memo(function SelectableNode(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
-  return (
-    <NativeMarkdownSelectableText
-      runs={nativeMarkdownDocumentRuns(documentFor(props.node))}
-      textStyle={props.textStyle}
-    />
-  );
-}
+  const runs = useMemo(() => nativeMarkdownDocumentRuns(documentFor(props.node)), [props.node]);
+  return <NativeMarkdownSelectableText runs={runs} textStyle={props.textStyle} />;
+});
 
 function codeHighlightCacheKey(
   code: string,
@@ -123,7 +119,9 @@ function useHighlightedCode(
     const cached = highlightedCodeCache.get(key);
     if (cached) {
       cacheHighlightedCode(key, cached);
-      setHighlighted({ key, tokens: cached });
+      setHighlighted((current) =>
+        current.key === key && current.tokens === cached ? current : { key, tokens: cached },
+      );
       return () => {
         active = false;
       };
@@ -148,12 +146,36 @@ function useHighlightedCode(
   return highlighted.key === key ? highlighted.tokens : null;
 }
 
-function HighlightedCodeText(props: {
+const HighlightedCodeText = memo(function HighlightedCodeText(props: {
   readonly content: string;
   readonly highlighted: HighlightedCode | null;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
-  if (!props.highlighted) {
+  const keyedLines = useMemo(() => {
+    if (!props.highlighted) {
+      return null;
+    }
+    let sourceOffset = 0;
+    const keyOccurrences = new Map<string, number>();
+    return props.highlighted.map((line) => {
+      const lineStart = sourceOffset;
+      const tokens = line.map((token) => {
+        const start = sourceOffset;
+        sourceOffset += token.content.length;
+        const signature = `${start}:${token.content}:${token.color ?? ""}:${token.fontStyle ?? ""}`;
+        const occurrence = keyOccurrences.get(signature) ?? 0;
+        keyOccurrences.set(signature, occurrence + 1);
+        return { key: `${signature}:${occurrence}`, token };
+      });
+      sourceOffset += 1;
+      return {
+        key: `line:${lineStart}:${line.map((token) => token.content).join("")}`,
+        tokens,
+      };
+    });
+  }, [props.highlighted]);
+
+  if (!keyedLines) {
     return (
       <MarkdownTextPrimitive
         uiTextView
@@ -169,25 +191,6 @@ function HighlightedCodeText(props: {
       </MarkdownTextPrimitive>
     );
   }
-  const highlighted = props.highlighted;
-  let sourceOffset = 0;
-  const keyOccurrences = new Map<string, number>();
-  const keyedLines = highlighted.map((line) => {
-    const lineStart = sourceOffset;
-    const tokens = line.map((token) => {
-      const start = sourceOffset;
-      sourceOffset += token.content.length;
-      const signature = `${start}:${token.content}:${token.color ?? ""}:${token.fontStyle ?? ""}`;
-      const occurrence = keyOccurrences.get(signature) ?? 0;
-      keyOccurrences.set(signature, occurrence + 1);
-      return { key: `${signature}:${occurrence}`, token };
-    });
-    sourceOffset += 1;
-    return {
-      key: `line:${lineStart}:${line.map((token) => token.content).join("")}`,
-      tokens,
-    };
-  });
 
   return (
     <MarkdownTextPrimitive
@@ -221,9 +224,9 @@ function HighlightedCodeText(props: {
       ))}
     </MarkdownTextPrimitive>
   );
-}
+});
 
-function NativeCodeBlock(props: {
+const NativeCodeBlock = memo(function NativeCodeBlock(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly highlightCode: MarkdownCodeHighlighter;
@@ -294,7 +297,7 @@ function NativeCodeBlock(props: {
       </ScrollView>
     </View>
   );
-}
+});
 
 function collectTableRows(node: MarkdownNode): MarkdownNode[] {
   const rows: MarkdownNode[] = [];
@@ -325,7 +328,7 @@ function tableDataFor(rows: ReadonlyArray<MarkdownNode>): MarkdownTableData {
   };
 }
 
-function NativeTable(props: {
+const NativeTable = memo(function NativeTable(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
@@ -340,9 +343,9 @@ function NativeTable(props: {
       <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>{actions}</View>
     </View>
   );
-}
+});
 
-function NativeTableGrid(props: {
+const NativeTableGrid = memo(function NativeTableGrid(props: {
   readonly rows: ReadonlyArray<MarkdownNode>;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
@@ -392,9 +395,9 @@ function NativeTableGrid(props: {
       </View>
     </ScrollView>
   );
-}
+});
 
-function NativeMarkdownImage(props: {
+const NativeMarkdownImage = memo(function NativeMarkdownImage(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
@@ -436,7 +439,7 @@ function NativeMarkdownImage(props: {
       ) : null}
     </View>
   );
-}
+});
 
 function inlineGroups(nodes: ReadonlyArray<MarkdownNode>): MarkdownNode[] {
   const groups: MarkdownNode[] = [];
@@ -461,7 +464,7 @@ function inlineGroups(nodes: ReadonlyArray<MarkdownNode>): MarkdownNode[] {
   return groups;
 }
 
-function NativeMixedParagraph(props: {
+const NativeMixedParagraph = memo(function NativeMixedParagraph(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
 }) {
@@ -480,9 +483,9 @@ function NativeMixedParagraph(props: {
       )}
     </View>
   );
-}
+});
 
-function NativeList(props: {
+const NativeList = memo(function NativeList(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly highlightCode: MarkdownCodeHighlighter;
@@ -556,9 +559,9 @@ function NativeList(props: {
       })}
     </View>
   );
-}
+});
 
-export function NativeMarkdownBlock(props: {
+export const NativeMarkdownBlock = memo(function NativeMarkdownBlock(props: {
   readonly node: MarkdownNode;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly highlightCode: MarkdownCodeHighlighter;
@@ -682,4 +685,4 @@ export function NativeMarkdownBlock(props: {
     default:
       return <SelectableNode node={props.node} textStyle={props.textStyle} />;
   }
-}
+});

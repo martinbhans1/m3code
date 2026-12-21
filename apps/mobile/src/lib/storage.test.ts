@@ -1,7 +1,11 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  MessageId,
   ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationThread,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -75,9 +79,13 @@ vi.mock("./runtime", () => ({
 }));
 
 import {
+  clearCachedThreadDetail,
+  clearCachedThreadDetailsForEnvironment,
   loadCachedServerConfig,
+  loadCachedThreadDetail,
   loadSavedConnections,
   saveCachedServerConfig,
+  saveCachedThreadDetail,
   saveConnection,
   clearSavedConnection,
   updateDeviceCredential,
@@ -206,5 +214,80 @@ describe("cached server config", () => {
     const loaded = await loadCachedServerConfig(environmentId);
 
     expect(loaded?.settings.orchestratorProjectId).toBe(orchestratorProjectId);
+  });
+});
+
+describe("cached thread detail", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const makeThread = (id: string, streaming = false): OrchestrationThread => ({
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("project-1"),
+    title: `Thread ${id}`,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    latestTurn: null,
+    createdAt: "2026-04-01T00:00:00.000Z",
+    updatedAt: "2026-04-01T00:00:00.000Z",
+    archivedAt: null,
+    pinnedAt: null,
+    doneAt: null,
+    attention: null,
+    goal: null,
+    tags: [],
+    deletedAt: null,
+    messages: [
+      {
+        id: MessageId.make(`msg-${id}`),
+        role: "assistant",
+        text: "Hello cached world",
+        turnId: null,
+        replyToMessageId: null,
+        streaming,
+        createdAt: "2026-04-01T00:00:01.000Z",
+        updatedAt: "2026-04-01T00:00:01.000Z",
+      },
+    ],
+    proposedPlans: [],
+    activities: [],
+    checkpoints: [],
+    session: null,
+    handoffThreadId: null,
+    sourceThreadId: null,
+    sideChat: false,
+  });
+
+  it("reads back a saved thread and clears stale streaming flags", async () => {
+    files.clear();
+    const thread = makeThread("thread-1", true);
+
+    await saveCachedThreadDetail(environmentId, thread);
+    const loaded = await loadCachedThreadDetail(environmentId, thread.id);
+
+    expect(loaded?.id).toBe(thread.id);
+    expect(loaded?.messages[0]?.text).toBe("Hello cached world");
+    expect(loaded?.messages[0]?.streaming).toBe(false);
+  });
+
+  it("clears individual threads and environment caches", async () => {
+    files.clear();
+    const otherEnvironmentId = EnvironmentId.make("environment-2");
+    const t1 = makeThread("thread-1");
+    const t2 = makeThread("thread-2");
+    const t3 = makeThread("thread-3");
+
+    await saveCachedThreadDetail(environmentId, t1);
+    await saveCachedThreadDetail(environmentId, t2);
+    await saveCachedThreadDetail(otherEnvironmentId, t3);
+
+    await clearCachedThreadDetail(environmentId, t1.id);
+    expect(await loadCachedThreadDetail(environmentId, t1.id)).toBeNull();
+    expect(await loadCachedThreadDetail(environmentId, t2.id)).not.toBeNull();
+
+    await clearCachedThreadDetailsForEnvironment(environmentId);
+    expect(await loadCachedThreadDetail(environmentId, t2.id)).toBeNull();
+    expect(await loadCachedThreadDetail(otherEnvironmentId, t3.id)).not.toBeNull();
   });
 });

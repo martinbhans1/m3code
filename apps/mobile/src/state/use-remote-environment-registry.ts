@@ -37,6 +37,7 @@ import { terminalDebugLog } from "../features/terminal/terminalDebugLog";
 import {
   clearCachedServerConfig,
   clearCachedShellSnapshot,
+  clearCachedThreadDetailsForEnvironment,
   clearSavedConnection,
   loadCachedServerConfig,
   loadCachedShellSnapshot,
@@ -107,6 +108,13 @@ const savedConnectionsByIdAtom = Atom.make<Record<EnvironmentId, SavedRemoteConn
   Atom.keepAlive,
   Atom.withLabel("mobile:saved-connections"),
 );
+
+export function useSavedConnection(
+  environmentId: EnvironmentId | null,
+): SavedRemoteConnection | null {
+  const savedConnectionsById = useAtomValue(savedConnectionsByIdAtom);
+  return environmentId !== null ? (savedConnectionsById[environmentId] ?? null) : null;
+}
 
 function getSavedConnectionsById(): Record<EnvironmentId, SavedRemoteConnection> {
   return appAtomRegistry.get(savedConnectionsByIdAtom);
@@ -272,8 +280,9 @@ export function disconnectEnvironment(
           fromPromise(() => clearSavedConnection(environmentId)),
           fromPromise(() => clearCachedShellSnapshot(environmentId)),
           fromPromise(() => clearCachedServerConfig(environmentId)),
+          fromPromise(() => clearCachedThreadDetailsForEnvironment(environmentId)),
         ],
-        { concurrency: 3 },
+        { concurrency: 4 },
       );
       clearCachedShellSnapshotMetadata(environmentId);
       removeSavedConnection(environmentId);

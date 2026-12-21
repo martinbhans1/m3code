@@ -84,13 +84,34 @@ export function useSelectedThreadGitActions() {
     [selectedThread, selectedThreadCwd, selectedThreadProject],
   );
 
+  const selectedEnvironmentId = selectedThread?.environmentId ?? null;
   useEffect(() => {
-    if (!selectedThread || !selectedThreadProject) {
+    if (!selectedEnvironmentId || !selectedThreadCwd) {
+      return;
+    }
+    // Live VCS status is already streamed via `useVcsStatus` (`onStatus`).
+    // Only trigger a quiet one-shot refresh if no status has arrived yet.
+    const existing = vcsStatusManager.getSnapshot({
+      environmentId: selectedEnvironmentId,
+      cwd: selectedThreadCwd,
+    });
+    if (existing.data !== null) {
       return;
     }
 
-    void refreshSelectedThreadGitStatus({ quiet: true });
-  }, [refreshSelectedThreadGitStatus, selectedThread, selectedThreadProject]);
+    const client = getEnvironmentClient(selectedEnvironmentId);
+    if (!client) {
+      return;
+    }
+
+    void vcsActionManager
+      .refreshStatus(
+        { environmentId: selectedEnvironmentId, cwd: selectedThreadCwd },
+        { ...client.vcs, runChangeRequest: client.git.runStackedAction },
+        { quiet: true },
+      )
+      .catch(() => undefined);
+  }, [selectedEnvironmentId, selectedThreadCwd]);
 
   const runSelectedThreadGitMutation = useCallback(
     async <T>(

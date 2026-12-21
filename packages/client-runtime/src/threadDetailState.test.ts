@@ -370,4 +370,74 @@ describe("createThreadDetailManager", () => {
     expect(getTurnActivities).toHaveBeenCalledTimes(1);
     expect(manager.getSnapshot(TARGET).data?.activities).toEqual([step]);
   });
+
+  it("hydrates from cache without clobbering live snapshots or deletions", () => {
+    const mock = createMockClient();
+    const onSnapshot = vi.fn();
+    const onThreadUpdated = vi.fn();
+    const onThreadDeleted = vi.fn();
+    const manager = createThreadDetailManager({
+      getRegistry: () => atomRegistry,
+      getClient: () => mock.client,
+      onSnapshot,
+      onThreadUpdated,
+      onThreadDeleted,
+    });
+
+    const cachedThread: OrchestrationThread = {
+      ...BASE_THREAD,
+      title: "Cached Title",
+    };
+    const release = manager.watch(TARGET);
+
+    manager.hydrate(TARGET, cachedThread);
+    expect(manager.getSnapshot(TARGET)).toEqual({
+      data: cachedThread,
+      error: null,
+      isPending: true,
+      isDeleted: false,
+    });
+
+    const liveThread: OrchestrationThread = {
+      ...BASE_THREAD,
+      title: "Live Title",
+    };
+    mock.emit({
+      kind: "snapshot",
+      snapshot: {
+        snapshotSequence: 1,
+        thread: liveThread,
+      },
+    });
+    expect(onSnapshot).toHaveBeenCalledWith(TARGET, liveThread);
+    expect(manager.getSnapshot(TARGET).data?.title).toBe("Live Title");
+
+    // A late cache hydration must not overwrite live data.
+    manager.hydrate(TARGET, cachedThread);
+    expect(manager.getSnapshot(TARGET).data?.title).toBe("Live Title");
+
+    mock.emit({
+      kind: "event",
+      event: {
+        ...baseEventFields,
+        sequence: 2,
+        occurredAt: "2026-04-01T01:10:00.000Z",
+        aggregateKind: "thread",
+        aggregateId: ThreadId.make("thread-1"),
+        type: "thread.deleted",
+        payload: {
+          threadId: ThreadId.make("thread-1"),
+          deletedAt: "2026-04-01T01:10:00.000Z",
+        },
+      } as any,
+    });
+    expect(onThreadDeleted).toHaveBeenCalledWith(TARGET);
+
+    // Must not resurrect a deleted thread either.
+    manager.hydrate(TARGET, cachedThread);
+    expect(manager.getSnapshot(TARGET).isDeleted).toBe(true);
+    expect(manager.getSnapshot(TARGET).data).toBeNull();
+
+    release();
+  });
 });

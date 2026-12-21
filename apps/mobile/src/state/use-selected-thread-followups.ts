@@ -19,7 +19,8 @@ import { makeTurnCommandMetadata } from "../lib/commandMetadata";
 import type { FollowupProjectChoice } from "../lib/followupMenu";
 import { uuidv4 } from "../lib/uuid";
 import { getEnvironmentClient } from "./environment-session-registry";
-import { useRemoteCatalog } from "./use-remote-catalog";
+import { useEnvironmentRuntime } from "./use-environment-runtime";
+import { useShellSnapshot } from "./use-shell-snapshot";
 import { useSelectedThreadDetail } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 
@@ -28,31 +29,32 @@ const NO_PROJECT_CHOICES: ReadonlyArray<FollowupProjectChoice> = [];
 export function useSelectedThreadFollowups() {
   const { selectedThread: selectedThreadShell, selectedThreadProject } = useThreadSelection();
   const selectedThread = useSelectedThreadDetail();
-  const { projects, serverConfigByEnvironmentId } = useRemoteCatalog();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const environmentId = selectedThreadShell?.environmentId ?? null;
-  const orchestratorProjectId = environmentId
-    ? (serverConfigByEnvironmentId[environmentId]?.settings.orchestratorProjectId ?? null)
-    : null;
+  const environmentRuntime = useEnvironmentRuntime(environmentId);
+  const shellSnapshot = useShellSnapshot(environmentId);
+  const orchestratorProjectId =
+    environmentRuntime.serverConfig?.settings.orchestratorProjectId ?? null;
 
+  const selectedThreadActivities = selectedThread?.activities ?? null;
   const followups = useMemo(
-    () => (selectedThread ? derivePendingFollowups(selectedThread.activities) : []),
-    [selectedThread],
+    () => (selectedThreadActivities ? derivePendingFollowups(selectedThreadActivities) : []),
+    [selectedThreadActivities],
   );
 
+  const environmentProjects = shellSnapshot.data?.projects ?? null;
   const projectChoices = useMemo(
     () =>
-      orchestratorProjectId === null || selectedThreadProject?.id !== orchestratorProjectId
+      orchestratorProjectId === null ||
+      selectedThreadProject?.id !== orchestratorProjectId ||
+      !environmentProjects
         ? NO_PROJECT_CHOICES
-        : projects
-            .filter(
-              (project) =>
-                project.environmentId === environmentId && project.id !== orchestratorProjectId,
-            )
+        : environmentProjects
+            .filter((project) => project.id !== orchestratorProjectId)
             .map((project) => ({ id: project.id, title: project.title }))
             .toSorted((left, right) => left.title.localeCompare(right.title)),
-    [environmentId, orchestratorProjectId, projects, selectedThreadProject?.id],
+    [environmentProjects, orchestratorProjectId, selectedThreadProject?.id],
   );
 
   const threadBusy =

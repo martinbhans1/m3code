@@ -1,5 +1,5 @@
 import { SymbolView } from "expo-symbols";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -19,6 +19,7 @@ import { groupProjectsByRepository } from "../../lib/repositoryGroups";
 import { threadActivityMs } from "../../lib/threadSnooze";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
+import { primeThreadDetailFromCache } from "../../state/use-thread-detail";
 import { threadStatusTone } from "./threadPresentation";
 import {
   EnvironmentScopedProjectShell,
@@ -37,7 +38,7 @@ const threadActivityOrder = Order.mapInput(
   }),
 );
 
-export function ThreadNavigationDrawer(props: {
+export const ThreadNavigationDrawer = memo(function ThreadNavigationDrawer(props: {
   readonly visible: boolean;
   readonly projects: ReadonlyArray<EnvironmentScopedProjectShell>;
   readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
@@ -59,29 +60,34 @@ export function ThreadNavigationDrawer(props: {
   const primaryForeground = useThemeColor("--color-primary-foreground");
   const borderSubtleColor = useThemeColor("--color-border-subtle");
 
+  const isActive = mounted || props.visible;
   // Snoozed conversations stay out of the quick switcher until they wake.
   const repositoryGroups = useMemo(() => {
+    if (!isActive) {
+      return [];
+    }
     const nowMs = Date.now();
     return groupProjectsByRepository({
       projects: props.projects,
       threads: props.threads.filter((thread) => !isThreadSnoozed(thread, nowMs)),
     });
-  }, [props.projects, props.threads]);
-  const groupedThreads = useMemo(
-    () =>
-      repositoryGroups.map((group) => {
-        const threads: EnvironmentScopedThreadShell[] = [];
-        for (const projectGroup of group.projects) {
-          threads.push(...projectGroup.threads);
-        }
-        return {
-          key: group.key,
-          title: group.projects[0]?.project.title ?? group.title,
-          threads: Arr.sort(threads, threadActivityOrder),
-        };
-      }),
-    [repositoryGroups],
-  );
+  }, [isActive, props.projects, props.threads]);
+  const groupedThreads = useMemo(() => {
+    if (!isActive) {
+      return [];
+    }
+    return repositoryGroups.map((group) => {
+      const threads: EnvironmentScopedThreadShell[] = [];
+      for (const projectGroup of group.projects) {
+        threads.push(...projectGroup.threads);
+      }
+      return {
+        key: group.key,
+        title: group.projects[0]?.project.title ?? group.title,
+        threads: Arr.sort(threads, threadActivityOrder),
+      };
+    });
+  }, [isActive, repositoryGroups]);
 
   useEffect(() => {
     if (props.visible) {
@@ -224,6 +230,12 @@ export function ThreadNavigationDrawer(props: {
                         return (
                           <Pressable
                             key={threadKey}
+                            onPressIn={() =>
+                              primeThreadDetailFromCache({
+                                environmentId: thread.environmentId,
+                                threadId: thread.id,
+                              })
+                            }
                             onPress={() => {
                               props.onSelectThread(thread);
                               props.onClose();
@@ -264,4 +276,4 @@ export function ThreadNavigationDrawer(props: {
       </View>
     </Modal>
   );
-}
+});

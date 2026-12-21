@@ -93,6 +93,25 @@ import { localImagePathFromHref, useAssetUrl } from "../../lib/assetUrls";
 import { CollapsibleUserMessage } from "./CollapsibleUserMessage";
 
 const THREAD_FEED_END_THRESHOLD = 80;
+const ZERO_CONTENT_INSET = { top: 0, bottom: 0 } as const;
+const MAINTAIN_SCROLL_AT_END = {
+  animated: false,
+  on: {
+    dataChange: true,
+    itemLayout: true,
+    layout: true,
+  },
+} as const;
+const EMPTY_VIEWER_IMAGES: Array<{ uri: string }> = [];
+
+function feedKeyExtractor(entry: ThreadFeedEntry): string {
+  return `${entry.type}:${entry.id}`;
+}
+
+function feedGetItemType(entry: ThreadFeedEntry): string {
+  return entry.type === "message" ? `message:${entry.message.role}` : entry.type;
+}
+
 const MESSAGE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
@@ -894,170 +913,90 @@ function useMarkdownStyles(): MarkdownStyleSets {
   }, [colors, inlineChipBackground, inlineSkillBackground, inlineSkillForeground]);
 }
 
-function renderFeedEntry(
-  info: { item: ThreadFeedEntry; index: number },
-  props: Pick<
-    ThreadFeedProps,
-    "environmentId" | "httpBaseUrl" | "onSteerQueuedMessage" | "skills"
-  > & {
-    readonly copiedRowId: string | null;
-    readonly expandedWorkGroups: Record<string, boolean>;
-    readonly expandedWorkRows: Record<string, boolean>;
-    readonly terminalAssistantMessageIds: ReadonlySet<string>;
-    readonly unsettledTurnId: TurnId | null;
-    readonly onCopyWorkRow: (rowId: string, value: string) => void;
-    readonly onToggleWorkGroup: (groupId: string) => void;
-    readonly onToggleWorkRow: (rowId: string) => void;
-    readonly onToggleTurnFold: (turnId: TurnId) => void;
-    readonly onPressImage: (uri: string) => void;
-    readonly onOpenAttachment: (attachment: FeedFileAttachment) => void;
-    readonly iconSubtleColor: string | import("react-native").ColorValue;
-    readonly userBubbleColor: string | import("react-native").ColorValue;
-    readonly markdownStyles: MarkdownStyleSets;
-    readonly reviewCommentColors: ReviewCommentColors;
-    readonly reviewCommentBubbleWidth: number;
-  },
-) {
-  const entry = info.item;
-  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+const TurnFoldFeedItem = memo(function TurnFoldFeedItem(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "turn-fold" }>;
+  readonly iconSubtleColor: ColorValue;
+  readonly onToggleTurnFold: (turnId: TurnId) => void;
+}) {
+  const { entry } = props;
+  const handlePress = useCallback(
+    () => props.onToggleTurnFold(entry.turnId),
+    [entry.turnId, props.onToggleTurnFold],
+  );
 
-  if (entry.type === "turn-fold") {
-    // A stopped turn that never reached a tool call has nothing behind the row.
-    if (!entry.expandable) {
-      return (
-        <View className="mb-3 min-h-11 flex-row items-center gap-2 border-b border-neutral-200/80 px-2 dark:border-white/[0.08]">
-          <Text className="font-t3-medium text-sm tabular-nums text-foreground-muted">
-            {entry.label}
-          </Text>
-        </View>
-      );
-    }
-
+  // A stopped turn that never reached a tool call has nothing behind the row.
+  if (!entry.expandable) {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: entry.expanded }}
-        onPress={() => props.onToggleTurnFold(entry.turnId)}
-        hitSlop={4}
-        className="mb-3 min-h-11 flex-row items-center gap-2 border-b border-neutral-200/80 px-2 dark:border-white/[0.08]"
-      >
+      <View className="mb-3 min-h-11 flex-row items-center gap-2 border-b border-neutral-200/80 px-2 dark:border-white/[0.08]">
         <Text className="font-t3-medium text-sm tabular-nums text-foreground-muted">
           {entry.label}
         </Text>
-        <SymbolView
-          name={entry.expanded ? "chevron.down" : "chevron.right"}
-          size={15}
-          tintColor={iconSubtleColor}
-          type="monochrome"
-        />
-      </Pressable>
+      </View>
     );
   }
 
-  if (entry.type === "message") {
-    const { message } = entry;
-    const isUser = message.role === "user";
-    const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
-    const timestampLabel = formatMessageTime(isUser ? message.createdAt : message.updatedAt);
-    const attachments = message.attachments ?? [];
-    const hasReviewCommentContext = message.text.includes("<review_comment");
-    const assistantTurnStillInProgress =
-      message.role === "assistant" &&
-      props.unsettledTurnId !== null &&
-      message.turnId === props.unsettledTurnId;
-    const showAssistantMeta =
-      message.role === "assistant" &&
-      props.terminalAssistantMessageIds.has(message.id) &&
-      !assistantTurnStillInProgress &&
-      !message.streaming;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: entry.expanded }}
+      onPress={handlePress}
+      hitSlop={4}
+      className="mb-3 min-h-11 flex-row items-center gap-2 border-b border-neutral-200/80 px-2 dark:border-white/[0.08]"
+    >
+      <Text className="font-t3-medium text-sm tabular-nums text-foreground-muted">
+        {entry.label}
+      </Text>
+      <SymbolView
+        name={entry.expanded ? "chevron.down" : "chevron.right"}
+        size={15}
+        tintColor={props.iconSubtleColor}
+        type="monochrome"
+      />
+    </Pressable>
+  );
+});
 
-    if (isUser) {
-      return (
-        <View className="mb-5 items-end">
-          <View
-            className="max-w-[85%] gap-2 rounded-[20px] px-3.5 py-2.5"
-            style={{
-              backgroundColor: userBubbleColor,
-              ...(hasReviewCommentContext ? { width: props.reviewCommentBubbleWidth } : null),
-            }}
+const UserMessageFeedItem = memo(function UserMessageFeedItem(props: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+  readonly environmentId: EnvironmentId;
+  readonly httpBaseUrl: string | null;
+  readonly styles: MarkdownStyleSet;
+  readonly iconSubtleColor: ColorValue;
+  readonly userBubbleColor: ColorValue;
+  readonly reviewCommentColors: ReviewCommentColors;
+  readonly reviewCommentBubbleWidth: number;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  readonly onPressImage: (uri: string) => void;
+  readonly onOpenAttachment: (attachment: FeedFileAttachment) => void;
+}) {
+  const { message, styles } = props;
+  const timestampLabel = formatMessageTime(message.createdAt);
+  const attachments = message.attachments ?? [];
+  const hasReviewCommentContext = message.text.includes("<review_comment");
+  const hasText = message.text.trim().length > 0;
+
+  return (
+    <View className="mb-5 items-end">
+      <View
+        className="max-w-[85%] gap-2 rounded-[20px] px-3.5 py-2.5"
+        style={{
+          backgroundColor: props.userBubbleColor,
+          ...(hasReviewCommentContext ? { width: props.reviewCommentBubbleWidth } : null),
+        }}
+      >
+        {hasText ? (
+          <CollapsibleUserMessage
+            key={message.id}
+            backgroundColor={props.userBubbleColor}
+            lineHeight={styles.nativeTextStyle.lineHeight}
           >
-            {message.text.trim().length > 0 ? (
-              <CollapsibleUserMessage
-                key={message.id}
-                backgroundColor={userBubbleColor}
-                lineHeight={styles.nativeTextStyle.lineHeight}
-              >
-                <UserMessageContent
-                  text={message.text}
-                  markdownStyles={styles}
-                  reviewCommentColors={props.reviewCommentColors}
-                  skills={props.skills}
-                />
-              </CollapsibleUserMessage>
-            ) : null}
-            {attachments.map((attachment) =>
-              attachmentShowsInline(attachment) ? (
-                <ThreadAttachmentImage
-                  key={attachment.id}
-                  environmentId={props.environmentId}
-                  httpBaseUrl={props.httpBaseUrl}
-                  attachmentId={attachment.id}
-                  className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
-                  onPressImage={props.onPressImage}
-                />
-              ) : (
-                <ThreadAttachmentFileChip
-                  key={attachment.id}
-                  attachment={attachment}
-                  inUserBubble
-                  onOpen={props.onOpenAttachment}
-                />
-              ),
-            )}
-          </View>
-          <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
-            <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
-              {timestampLabel}
-            </Text>
-            {message.text.trim().length > 0 ? (
-              <CopyTextButton
-                accessibilityLabel="Copy message"
-                text={message.text}
-                tintColor={iconSubtleColor}
-                buttonSize={28}
-                iconSize={13}
-              />
-            ) : null}
-          </View>
-        </View>
-      );
-    }
-
-    // Skip empty assistant messages (no text, no attachments) — they would
-    // render as an orphaned timestamp and break adjacent activity-group merging.
-    if (message.text.trim().length === 0 && attachments.length === 0) {
-      return null;
-    }
-
-    return (
-      <View className={cn(showAssistantMeta ? "mb-5 px-1" : "mb-2 px-1")}>
-        {message.text.trim().length > 0 ? (
-          hasNativeSelectableMarkdownText() ? (
-            <SelectableMarkdownText
-              markdown={promoteLocalImageLinks(message.text)}
+            <UserMessageContent
+              text={message.text}
+              markdownStyles={styles}
+              reviewCommentColors={props.reviewCommentColors}
               skills={props.skills}
-              textStyle={styles.nativeTextStyle}
             />
-          ) : (
-            <Markdown
-              options={{ gfm: true }}
-              renderers={styles.renderers}
-              styles={styles.styles}
-              theme={styles.theme}
-            >
-              {promoteLocalImageLinks(message.text)}
-            </Markdown>
-          )
+          </CollapsibleUserMessage>
         ) : null}
         {attachments.map((attachment) =>
           attachmentShowsInline(attachment) ? (
@@ -1066,79 +1005,194 @@ function renderFeedEntry(
               environmentId={props.environmentId}
               httpBaseUrl={props.httpBaseUrl}
               attachmentId={attachment.id}
-              wrapperClassName="mt-1.5"
-              className="aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
+              className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
               onPressImage={props.onPressImage}
             />
           ) : (
             <ThreadAttachmentFileChip
               key={attachment.id}
               attachment={attachment}
-              inUserBubble={false}
+              inUserBubble
               onOpen={props.onOpenAttachment}
             />
           ),
         )}
-        {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
-            <CopyTextButton
-              accessibilityLabel="Copy message"
-              text={message.text}
-              tintColor={iconSubtleColor}
-              buttonSize={28}
-              iconSize={13}
-            />
-            <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
-              {timestampLabel}
-            </Text>
-          </View>
+      </View>
+      <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+        <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
+          {timestampLabel}
+        </Text>
+        {hasText ? (
+          <CopyTextButton
+            accessibilityLabel="Copy message"
+            text={message.text}
+            tintColor={props.iconSubtleColor}
+            buttonSize={28}
+            iconSize={13}
+          />
         ) : null}
       </View>
-    );
-  }
-
-  if (entry.type === "queued-message") {
-    return (
-      <View className="mb-5 items-end">
-        <View
-          className="max-w-[85%] gap-2 rounded-[22px] rounded-br-[6px] px-3.5 py-2.5 opacity-60"
-          style={{ backgroundColor: userBubbleColor }}
-        >
-          <Text className="font-sans text-[15px] leading-[22px] text-white">
-            {entry.queuedMessage.text}
-          </Text>
-          {entry.queuedMessage.attachments.length > 0 ? (
-            <Text className="font-t3-medium text-xs text-white/75">
-              {attachmentCountLabel(entry.queuedMessage.attachments.length)}
-            </Text>
-          ) : null}
-        </View>
-        <View className="mt-1.5 flex-row items-center gap-2 px-1">
-          <Text className="text-right font-t3-medium text-xs text-neutral-600 dark:text-neutral-400">
-            {entry.sending ? "dispatching" : `${relativeTime(entry.createdAt)} • pending`}
-          </Text>
-          {!entry.sending && props.onSteerQueuedMessage ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Steer now"
-              hitSlop={8}
-              onPress={() => props.onSteerQueuedMessage?.(entry.queuedMessage.messageId)}
-            >
-              <Text className="font-t3-bold text-xs text-foreground">Steer now</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-    );
-  }
-
-  const rows = buildActivityRows(entry.activities).filter(
-    (activity) => !(activity.toolLike && activity.status === "neutral"),
+    </View>
   );
+});
+
+const AssistantMessageFeedItem = memo(function AssistantMessageFeedItem(props: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+  readonly showMeta: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly httpBaseUrl: string | null;
+  readonly styles: MarkdownStyleSet;
+  readonly iconSubtleColor: ColorValue;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  readonly onPressImage: (uri: string) => void;
+  readonly onOpenAttachment: (attachment: FeedFileAttachment) => void;
+}) {
+  const { message, styles } = props;
+  const attachments = message.attachments ?? [];
+  const hasText = message.text.trim().length > 0;
+  const promotedMarkdown = useMemo(
+    () => (hasText ? promoteLocalImageLinks(message.text) : ""),
+    [hasText, message.text],
+  );
+
+  // Skip empty assistant messages (no text, no attachments) — they would
+  // render as an orphaned timestamp and break adjacent activity-group merging.
+  if (!hasText && attachments.length === 0) {
+    return null;
+  }
+
+  const timestampLabel = props.showMeta ? formatMessageTime(message.updatedAt) : "";
+
+  return (
+    <View className={cn(props.showMeta ? "mb-5 px-1" : "mb-2 px-1")}>
+      {hasText ? (
+        hasNativeSelectableMarkdownText() ? (
+          <SelectableMarkdownText
+            markdown={promotedMarkdown}
+            skills={props.skills}
+            textStyle={styles.nativeTextStyle}
+          />
+        ) : (
+          <Markdown
+            options={{ gfm: true }}
+            renderers={styles.renderers}
+            styles={styles.styles}
+            theme={styles.theme}
+          >
+            {promotedMarkdown}
+          </Markdown>
+        )
+      ) : null}
+      {attachments.map((attachment) =>
+        attachmentShowsInline(attachment) ? (
+          <ThreadAttachmentImage
+            key={attachment.id}
+            environmentId={props.environmentId}
+            httpBaseUrl={props.httpBaseUrl}
+            attachmentId={attachment.id}
+            wrapperClassName="mt-1.5"
+            className="aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
+            onPressImage={props.onPressImage}
+          />
+        ) : (
+          <ThreadAttachmentFileChip
+            key={attachment.id}
+            attachment={attachment}
+            inUserBubble={false}
+            onOpen={props.onOpenAttachment}
+          />
+        ),
+      )}
+      {props.showMeta ? (
+        <View className="mt-1 flex-row items-center gap-1">
+          <CopyTextButton
+            accessibilityLabel="Copy message"
+            text={message.text}
+            tintColor={props.iconSubtleColor}
+            buttonSize={28}
+            iconSize={13}
+          />
+          <Text className="font-t3-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
+            {timestampLabel}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const QueuedMessageFeedItem = memo(function QueuedMessageFeedItem(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "queued-message" }>;
+  readonly userBubbleColor: ColorValue;
+  readonly onSteerQueuedMessage?: (messageId: MessageId) => void;
+}) {
+  const { entry } = props;
+  const handleSteer = useCallback(
+    () => props.onSteerQueuedMessage?.(entry.queuedMessage.messageId),
+    [entry.queuedMessage.messageId, props.onSteerQueuedMessage],
+  );
+
+  return (
+    <View className="mb-5 items-end">
+      <View
+        className="max-w-[85%] gap-2 rounded-[22px] rounded-br-[6px] px-3.5 py-2.5 opacity-60"
+        style={{ backgroundColor: props.userBubbleColor }}
+      >
+        <Text className="font-sans text-[15px] leading-[22px] text-white">
+          {entry.queuedMessage.text}
+        </Text>
+        {entry.queuedMessage.attachments.length > 0 ? (
+          <Text className="font-t3-medium text-xs text-white/75">
+            {attachmentCountLabel(entry.queuedMessage.attachments.length)}
+          </Text>
+        ) : null}
+      </View>
+      <View className="mt-1.5 flex-row items-center gap-2 px-1">
+        <Text className="text-right font-t3-medium text-xs text-neutral-600 dark:text-neutral-400">
+          {entry.sending ? "dispatching" : `${relativeTime(entry.createdAt)} • pending`}
+        </Text>
+        {!entry.sending && props.onSteerQueuedMessage ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Steer now"
+            hitSlop={8}
+            onPress={handleSteer}
+          >
+            <Text className="font-t3-bold text-xs text-foreground">Steer now</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+const ActivityGroupFeedItem = memo(function ActivityGroupFeedItem(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
+  readonly isExpanded: boolean;
+  readonly expandedWorkRows: Record<string, boolean>;
+  readonly copiedRowId: string | null;
+  readonly iconSubtleColor: ColorValue;
+  readonly onToggleWorkGroup: (groupId: string) => void;
+  readonly onToggleWorkRow: (rowId: string) => void;
+  readonly onCopyWorkRow: (rowId: string, value: string) => void;
+}) {
+  const { entry, isExpanded, iconSubtleColor } = props;
+  const rows = useMemo(
+    () =>
+      buildActivityRows(entry.activities).filter(
+        (activity) => !(activity.toolLike && activity.status === "neutral"),
+      ),
+    [entry.activities],
+  );
+  const handleToggleGroup = useCallback(
+    () => props.onToggleWorkGroup(entry.id),
+    [entry.id, props.onToggleWorkGroup],
+  );
+
   if (rows.length === 0) {
     return null;
   }
-  const isExpanded = props.expandedWorkGroups[entry.id] ?? false;
+
   const hasOverflow = rows.length > MAX_VISIBLE_WORK_LOG_ENTRIES;
   const visibleRows = hasOverflow && !isExpanded ? rows.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES) : rows;
   const hiddenCount = rows.length - visibleRows.length;
@@ -1157,7 +1211,7 @@ function renderFeedEntry(
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: isExpanded }}
-            onPress={() => props.onToggleWorkGroup(entry.id)}
+            onPress={handleToggleGroup}
             className="flex-row items-center gap-1"
           >
             <Text className="font-t3-medium text-xs text-foreground-muted">
@@ -1250,15 +1304,117 @@ function renderFeedEntry(
       ))}
     </View>
   );
+});
+
+function renderFeedEntry(
+  info: { item: ThreadFeedEntry; index: number },
+  props: Pick<
+    ThreadFeedProps,
+    "environmentId" | "httpBaseUrl" | "onSteerQueuedMessage" | "skills"
+  > & {
+    readonly copiedRowId: string | null;
+    readonly expandedWorkGroups: Record<string, boolean>;
+    readonly expandedWorkRows: Record<string, boolean>;
+    readonly terminalAssistantMessageIds: ReadonlySet<string>;
+    readonly unsettledTurnId: TurnId | null;
+    readonly onCopyWorkRow: (rowId: string, value: string) => void;
+    readonly onToggleWorkGroup: (groupId: string) => void;
+    readonly onToggleWorkRow: (rowId: string) => void;
+    readonly onToggleTurnFold: (turnId: TurnId) => void;
+    readonly onPressImage: (uri: string) => void;
+    readonly onOpenAttachment: (attachment: FeedFileAttachment) => void;
+    readonly iconSubtleColor: ColorValue;
+    readonly userBubbleColor: ColorValue;
+    readonly markdownStyles: MarkdownStyleSets;
+    readonly reviewCommentColors: ReviewCommentColors;
+    readonly reviewCommentBubbleWidth: number;
+  },
+) {
+  const entry = info.item;
+
+  if (entry.type === "turn-fold") {
+    return (
+      <TurnFoldFeedItem
+        entry={entry}
+        iconSubtleColor={props.iconSubtleColor}
+        onToggleTurnFold={props.onToggleTurnFold}
+      />
+    );
+  }
+
+  if (entry.type === "message") {
+    const { message } = entry;
+    if (message.role === "user") {
+      return (
+        <UserMessageFeedItem
+          message={message}
+          environmentId={props.environmentId}
+          httpBaseUrl={props.httpBaseUrl}
+          styles={props.markdownStyles.user}
+          iconSubtleColor={props.iconSubtleColor}
+          userBubbleColor={props.userBubbleColor}
+          reviewCommentColors={props.reviewCommentColors}
+          reviewCommentBubbleWidth={props.reviewCommentBubbleWidth}
+          skills={props.skills}
+          onPressImage={props.onPressImage}
+          onOpenAttachment={props.onOpenAttachment}
+        />
+      );
+    }
+
+    const assistantTurnStillInProgress =
+      props.unsettledTurnId !== null && message.turnId === props.unsettledTurnId;
+    const showAssistantMeta =
+      props.terminalAssistantMessageIds.has(message.id) &&
+      !assistantTurnStillInProgress &&
+      !message.streaming;
+
+    return (
+      <AssistantMessageFeedItem
+        message={message}
+        showMeta={showAssistantMeta}
+        environmentId={props.environmentId}
+        httpBaseUrl={props.httpBaseUrl}
+        styles={props.markdownStyles.assistant}
+        iconSubtleColor={props.iconSubtleColor}
+        skills={props.skills}
+        onPressImage={props.onPressImage}
+        onOpenAttachment={props.onOpenAttachment}
+      />
+    );
+  }
+
+  if (entry.type === "queued-message") {
+    return (
+      <QueuedMessageFeedItem
+        entry={entry}
+        userBubbleColor={props.userBubbleColor}
+        onSteerQueuedMessage={props.onSteerQueuedMessage}
+      />
+    );
+  }
+
+  return (
+    <ActivityGroupFeedItem
+      entry={entry}
+      isExpanded={props.expandedWorkGroups[entry.id] ?? false}
+      expandedWorkRows={props.expandedWorkRows}
+      copiedRowId={props.copiedRowId}
+      iconSubtleColor={props.iconSubtleColor}
+      onToggleWorkGroup={props.onToggleWorkGroup}
+      onToggleWorkRow={props.onToggleWorkRow}
+      onCopyWorkRow={props.onCopyWorkRow}
+    />
+  );
 }
 
-function UserMessageContent(props: {
+const UserMessageContent = memo(function UserMessageContent(props: {
   readonly text: string;
   readonly markdownStyles: MarkdownStyleSet;
   readonly reviewCommentColors: ReviewCommentColors;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
 }) {
-  const segments = parseReviewCommentMessageSegments(props.text);
+  const segments = useMemo(() => parseReviewCommentMessageSegments(props.text), [props.text]);
   const hasReviewComment = segments.some((segment) => segment.kind === "review-comment");
   if (!hasReviewComment) {
     if (hasNativeSelectableMarkdownText()) {
@@ -1321,7 +1477,7 @@ function UserMessageContent(props: {
       })}
     </View>
   );
-}
+});
 
 const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   readonly comment: ReviewInlineComment;
@@ -1837,6 +1993,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ],
   );
 
+  const scrollIndicatorInsets = useMemo(
+    () => ({ top: topContentInset, bottom: 0 }),
+    [topContentInset],
+  );
+  const listHeaderComponent = useMemo(
+    () => <View style={{ height: topContentInset }} />,
+    [topContentInset],
+  );
+  const listContentContainerStyle = useMemo(
+    () => ({
+      paddingTop: 12,
+      paddingBottom: bottomContentInset,
+      paddingHorizontal: horizontalPadding,
+    }),
+    [bottomContentInset, horizontalPadding],
+  );
+  const expandedImages = useMemo(
+    () => (expandedImage ? [{ uri: expandedImage }] : EMPTY_VIEWER_IMAGES),
+    [expandedImage],
+  );
+  const handleCloseImageViewer = useCallback(() => setExpandedImage(null), []);
+
   if (props.feed.length === 0) {
     return (
       <ScrollView
@@ -1869,24 +2047,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 key={props.threadId}
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={false}
-                contentInset={{ top: 0, bottom: 0 }}
-                scrollIndicatorInsets={{ top: topContentInset, bottom: 0 }}
+                contentInset={ZERO_CONTENT_INSET}
+                scrollIndicatorInsets={scrollIndicatorInsets}
                 alignItemsAtEnd
-                maintainScrollAtEnd={{
-                  animated: false,
-                  on: {
-                    dataChange: true,
-                    itemLayout: true,
-                    layout: true,
-                  },
-                }}
+                maintainScrollAtEnd={MAINTAIN_SCROLL_AT_END}
                 data={presentedFeed}
                 extraData={listAppearanceData}
                 renderItem={renderItem}
-                keyExtractor={(entry) => `${entry.type}:${entry.id}`}
-                getItemType={(entry) =>
-                  entry.type === "message" ? `message:${entry.message.role}` : entry.type
-                }
+                keyExtractor={feedKeyExtractor}
+                getItemType={feedGetItemType}
                 keyboardShouldPersistTaps="always"
                 keyboardDismissMode="none"
                 estimatedItemSize={180}
@@ -1895,20 +2064,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 onLoad={onListLoad}
                 onScroll={onListScroll}
                 scrollEventThrottle={16}
-                ListHeaderComponent={<View style={{ height: topContentInset }} />}
-                contentContainerStyle={{
-                  paddingTop: 12,
-                  paddingBottom: bottomContentInset,
-                  paddingHorizontal: horizontalPadding,
-                }}
+                ListHeaderComponent={listHeaderComponent}
+                contentContainerStyle={listContentContainerStyle}
               />
             </View>
 
             <ImageViewing
-              images={expandedImage ? [{ uri: expandedImage }] : []}
+              images={expandedImages}
               imageIndex={0}
               visible={expandedImage !== null}
-              onRequestClose={() => setExpandedImage(null)}
+              onRequestClose={handleCloseImageViewer}
               swipeToCloseEnabled
               doubleTapToZoomEnabled
             />
