@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => {
     refreshCloudEnvironmentConnection: vi.fn(),
     bootstrapRemoteConnection: vi.fn(),
     clearCachedShellSnapshot: vi.fn(() => Promise.resolve()),
+    clearCachedThreadDetailsForEnvironment: vi.fn(() => Promise.resolve()),
     clearSavedConnection: vi.fn(() => Promise.resolve()),
     saveConnection: vi.fn((_connection?: unknown) => Promise.resolve()),
     saveCachedShellSnapshot: vi.fn(() => Promise.resolve()),
@@ -101,6 +102,7 @@ vi.mock("../features/cloud/linkEnvironment", () => ({
 vi.mock("../lib/storage", () => ({
   clearCachedServerConfig: vi.fn(() => Promise.resolve()),
   clearCachedShellSnapshot: mocks.clearCachedShellSnapshot,
+  clearCachedThreadDetailsForEnvironment: mocks.clearCachedThreadDetailsForEnvironment,
   clearSavedConnection: mocks.clearSavedConnection,
   loadCachedServerConfig: vi.fn(() => Promise.resolve(null)),
   loadCachedShellSnapshot: vi.fn(() => Promise.resolve(null)),
@@ -519,6 +521,9 @@ describe("mobile remote environment registry effects", () => {
       );
       expect(mocks.clearSavedConnection).toHaveBeenCalledWith(connection.environmentId);
       expect(mocks.clearCachedShellSnapshot).toHaveBeenCalledWith(connection.environmentId);
+      expect(mocks.clearCachedThreadDetailsForEnvironment).toHaveBeenCalledWith(
+        connection.environmentId,
+      );
       expect(mocks.clearCachedShellSnapshotMetadata).toHaveBeenCalledWith(connection.environmentId);
     }),
   );

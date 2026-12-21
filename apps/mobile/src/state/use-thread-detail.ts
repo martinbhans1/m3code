@@ -11,9 +11,14 @@ import {
   type ThreadDetailState,
   type ThreadDetailTarget,
 } from "@t3tools/client-runtime";
-import type { TurnId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationThread, ThreadId, TurnId } from "@t3tools/contracts";
 import { useEffect, useMemo } from "react";
 
+import {
+  clearCachedThreadDetail,
+  loadCachedThreadDetail,
+  saveCachedThreadDetail,
+} from "../lib/storage";
 import { derivePendingApprovals, derivePendingUserInputs } from "../lib/threadActivity";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -21,6 +26,55 @@ import {
   subscribeEnvironmentConnections,
 } from "./environment-session-registry";
 import { useThreadSelection } from "./use-thread-selection";
+
+const THREAD_CACHE_PERSIST_DEBOUNCE_MS = 1_500;
+const THREAD_PREFETCH_HOLD_MS = 8_000;
+
+const cachePersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const cacheHydrationInFlight = new Set<string>();
+const cacheKnownMisses = new Set<string>();
+const prefetchHolds = new Map<
+  string,
+  {
+    readonly release: () => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+
+function isThreadActivelyStreaming(thread: OrchestrationThread): boolean {
+  for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
+    if (thread.messages[index]?.streaming) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cancelScheduledPersist(targetKey: string): void {
+  const timer = cachePersistTimers.get(targetKey);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    cachePersistTimers.delete(targetKey);
+  }
+}
+
+function schedulePersistThreadDetail(
+  target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  thread: OrchestrationThread,
+): void {
+  const targetKey = getThreadDetailTargetKey(target);
+  if (targetKey === null || isThreadActivelyStreaming(thread)) {
+    return;
+  }
+
+  cancelScheduledPersist(targetKey);
+  const timer = setTimeout(() => {
+    cachePersistTimers.delete(targetKey);
+    cacheKnownMisses.delete(targetKey);
+    void saveCachedThreadDetail(target.environmentId, thread);
+  }, THREAD_CACHE_PERSIST_DEBOUNCE_MS);
+  cachePersistTimers.set(targetKey, timer);
+}
 
 function shouldKeepThreadDetailWarm(state: ThreadDetailState): boolean {
   const thread = state.data;
@@ -59,7 +113,85 @@ const threadDetailManager = createThreadDetailManager({
     maxRetainedEntries: 24,
     shouldKeepWarm: (_target, state) => shouldKeepThreadDetailWarm(state),
   },
+  onSnapshot: (target, thread) => {
+    schedulePersistThreadDetail(target, thread);
+  },
+  onThreadUpdated: (target, thread) => {
+    schedulePersistThreadDetail(target, thread);
+  },
+  onThreadDeleted: (target) => {
+    const targetKey = getThreadDetailTargetKey(target);
+    if (targetKey !== null) {
+      cancelScheduledPersist(targetKey);
+      cacheKnownMisses.add(targetKey);
+    }
+    void clearCachedThreadDetail(target.environmentId, target.threadId);
+  },
 });
+
+/**
+ * Hydrate a thread from the local disk cache if it is not already in memory.
+ * Zero network cost — safe to call on press-in before navigation starts.
+ */
+export function primeThreadDetailFromCache(target: ThreadDetailTarget): void {
+  const { environmentId, threadId } = target;
+  const targetKey = getThreadDetailTargetKey(target);
+  if (targetKey === null || environmentId === null || threadId === null) {
+    return;
+  }
+
+  const current = threadDetailManager.getSnapshot(target);
+  if (current.data !== null || current.isDeleted) {
+    return;
+  }
+
+  if (cacheHydrationInFlight.has(targetKey) || cacheKnownMisses.has(targetKey)) {
+    return;
+  }
+
+  cacheHydrationInFlight.add(targetKey);
+  void loadCachedThreadDetail(environmentId, threadId)
+    .then((cached) => {
+      if (cached) {
+        threadDetailManager.hydrate(target, cached);
+      } else {
+        cacheKnownMisses.add(targetKey);
+      }
+    })
+    .finally(() => {
+      cacheHydrationInFlight.delete(targetKey);
+    });
+}
+
+/**
+ * Start both local cache hydration and the live WebSocket thread subscription
+ * ahead of navigation so the RPC overlaps with the screen transition.
+ */
+export function prefetchThreadDetail(target: ThreadDetailTarget): void {
+  const targetKey = getThreadDetailTargetKey(target);
+  if (targetKey === null) {
+    return;
+  }
+
+  primeThreadDetailFromCache(target);
+
+  const existing = prefetchHolds.get(targetKey);
+  if (existing) {
+    clearTimeout(existing.timer);
+    existing.timer = setTimeout(() => {
+      prefetchHolds.delete(targetKey);
+      existing.release();
+    }, THREAD_PREFETCH_HOLD_MS);
+    return;
+  }
+
+  const release = threadDetailManager.retain(target);
+  const timer = setTimeout(() => {
+    prefetchHolds.delete(targetKey);
+    release();
+  }, THREAD_PREFETCH_HOLD_MS);
+  prefetchHolds.set(targetKey, { release, timer });
+}
 
 /** Fetch the steps of an older turn the reader opened. */
 export async function loadTurnActivities(
@@ -78,13 +210,11 @@ export function useThreadDetail(target: ThreadDetailTarget): ThreadDetailState {
   const targetKey = getThreadDetailTargetKey(target);
   const pending = usePendingThreadCreations().find((entry) => entry.key === targetKey);
 
-  useEffect(
-    () =>
-      pending?.status === "sending"
-        ? undefined
-        : threadDetailManager.watch({ environmentId, threadId }),
-    [environmentId, threadId, pending?.status],
-  );
+  useEffect(() => {
+    if (pending?.status === "sending") return;
+    primeThreadDetailFromCache({ environmentId, threadId });
+    return threadDetailManager.watch({ environmentId, threadId });
+  }, [environmentId, threadId, pending?.status]);
 
   const state = useAtomValue(
     targetKey !== null ? threadDetailStateAtom(targetKey) : EMPTY_THREAD_DETAIL_ATOM,
@@ -134,6 +264,7 @@ export function retryThreadDetail(target: ThreadDetailTarget): void {
 
 // Fetch only the conversation the user is touching, using the existing bounded
 // five-minute detail cache. Releasing a cancelled tap leaves no active watcher.
-export function prefetchThreadDetail(target: ThreadDetailTarget): () => void {
+export function retainTouchedThread(target: ThreadDetailTarget): () => void {
+  primeThreadDetailFromCache(target);
   return threadDetailManager.retain(target);
 }

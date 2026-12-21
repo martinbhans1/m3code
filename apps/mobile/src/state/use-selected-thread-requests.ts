@@ -63,22 +63,24 @@ export function useSelectedThreadRequests() {
     null,
   );
 
+  const selectedThreadActivities = selectedThread?.activities ?? null;
+  const selectedThreadLatestTurn = selectedThread?.latestTurn ?? null;
   const activePendingApprovals = useMemo(
-    () => (selectedThread ? derivePendingApprovals(selectedThread.activities) : []),
-    [selectedThread],
+    () => (selectedThreadActivities ? derivePendingApprovals(selectedThreadActivities) : []),
+    [selectedThreadActivities],
   );
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = useMemo(
-    () => (selectedThread ? derivePendingUserInputs(selectedThread.activities) : []),
-    [selectedThread],
+    () => (selectedThreadActivities ? derivePendingUserInputs(selectedThreadActivities) : []),
+    [selectedThreadActivities],
   );
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
   const pendingSecretRequests = useMemo(
     () =>
-      selectedThread
-        ? derivePendingSecretRequests(selectedThread.activities, selectedThread.latestTurn)
+      selectedThreadActivities
+        ? derivePendingSecretRequests(selectedThreadActivities, selectedThreadLatestTurn)
         : [],
-    [selectedThread],
+    [selectedThreadActivities, selectedThreadLatestTurn],
   );
   const activePendingUserInputDrafts =
     activePendingUserInput && selectedThreadShell

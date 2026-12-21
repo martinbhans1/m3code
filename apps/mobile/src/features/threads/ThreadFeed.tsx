@@ -907,7 +907,7 @@ export function useMarkdownStyles(): MarkdownStyleSets {
 }
 
 function renderFeedEntry(
-  info: { item: ThreadFeedEntry; index: number },
+  info: { item: ThreadFeedEntry },
   props: Pick<
     ThreadFeedProps,
     | "environmentId"
@@ -1593,6 +1593,12 @@ function compactFileName(filePath: string): string {
   return lastSlashIndex >= 0 ? normalized.slice(lastSlashIndex + 1) : normalized;
 }
 
+const FeedItem = memo(function FeedItem({
+  item,
+  ...props
+}: Parameters<typeof renderFeedEntry>[1] & { item: ThreadFeedEntry }) {
+  return renderFeedEntry({ item }, props);
+});
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const listRef = useRef<LegendListRef>(null);
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1915,34 +1921,38 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
 
   const renderItem = useCallback(
-    (info: { item: ThreadFeedEntry; index: number }) =>
-      renderFeedEntry(info, {
-        environmentId: props.environmentId,
-        onOpenPlan: props.onOpenPlan,
-        onMessageActions: props.onMessageActions,
-        onOpenReplies: props.onOpenReplies,
-        replyCounts: props.replyCounts,
-        attachmentPreviewUris: props.attachmentPreviewUris,
-        bearerToken: props.bearerToken,
-        copiedRowId,
-        httpBaseUrl: props.httpBaseUrl,
-        onSteerQueuedMessage: props.onSteerQueuedMessage,
-        expandedWorkGroups,
-        expandedWorkRows,
-        terminalAssistantMessageIds,
-        unsettledTurnId,
-        onCopyWorkRow,
-        onToggleWorkGroup,
-        onToggleWorkRow,
-        onToggleTurnFold,
-        onPressImage,
-        onOpenAttachment: openAttachment,
-        iconSubtleColor,
-        userBubbleColor,
-        markdownStyles,
-        reviewCommentColors,
-        skills: props.skills,
-      }),
+    (info: { item: ThreadFeedEntry }) => (
+      <FeedItem
+        item={info.item}
+        {...{
+          environmentId: props.environmentId,
+          onOpenPlan: props.onOpenPlan,
+          onMessageActions: props.onMessageActions,
+          onOpenReplies: props.onOpenReplies,
+          replyCounts: props.replyCounts,
+          attachmentPreviewUris: props.attachmentPreviewUris,
+          bearerToken: props.bearerToken,
+          copiedRowId,
+          httpBaseUrl: props.httpBaseUrl,
+          onSteerQueuedMessage: props.onSteerQueuedMessage,
+          expandedWorkGroups,
+          expandedWorkRows,
+          terminalAssistantMessageIds,
+          unsettledTurnId,
+          onCopyWorkRow,
+          onToggleWorkGroup,
+          onToggleWorkRow,
+          onToggleTurnFold,
+          onPressImage,
+          onOpenAttachment: openAttachment,
+          iconSubtleColor,
+          userBubbleColor,
+          markdownStyles,
+          reviewCommentColors,
+          skills: props.skills,
+        }}
+      />
+    ),
     [
       copiedRowId,
       expandedWorkGroups,

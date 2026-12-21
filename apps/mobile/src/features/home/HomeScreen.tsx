@@ -1,5 +1,5 @@
 import { showChatActions } from "../threads/chatActions";
-import { prefetchThreadDetail } from "../../state/use-thread-detail";
+import { retainTouchedThread } from "../../state/use-thread-detail";
 import {
   formatSnoozeWake,
   withSnoozeWake,
@@ -8,7 +8,7 @@ import {
   type ScopedThreadSearchResult,
 } from "@t3tools/client-runtime";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { threadMatchesListFilter } from "@t3tools/shared/threadTags";
@@ -145,7 +145,7 @@ function deriveEmptyState(props: {
 
 /* ─── Project group header ───────────────────────────────────────────── */
 
-function ProjectGroupLabel(props: {
+const ProjectGroupLabel = memo(function ProjectGroupLabel(props: {
   readonly project: EnvironmentScopedProjectShell;
   readonly totalThreadCount: number;
   readonly httpBaseUrl: string | null;
@@ -194,9 +194,9 @@ function ProjectGroupLabel(props: {
       ) : null}
     </View>
   );
-}
+});
 
-function ThreadRow(props: {
+const ThreadRow = memo(function ThreadRow(props: {
   readonly thread: EnvironmentScopedThreadShell;
   readonly onPress: () => void;
   readonly onSnooze: () => void;
@@ -212,7 +212,7 @@ function ThreadRow(props: {
     <Pressable
       onPressIn={() => {
         prefetchRelease.current?.();
-        prefetchRelease.current = prefetchThreadDetail({
+        prefetchRelease.current = retainTouchedThread({
           environmentId: props.thread.environmentId,
           threadId: props.thread.id,
         });
@@ -259,11 +259,11 @@ function ThreadRow(props: {
       </View>
     </Pressable>
   );
-}
+});
 
 /* ─── Message search hit ─────────────────────────────────────────────── */
 
-function MessageHitRow(props: {
+const MessageHitRow = memo(function MessageHitRow(props: {
   readonly result: ScopedThreadSearchResult;
   readonly onPress: () => void;
   readonly isLast: boolean;
@@ -311,7 +311,7 @@ function MessageHitRow(props: {
       </View>
     </Pressable>
   );
-}
+});
 
 function RecentSearches(props: RecentSearchesProps) {
   const separatorColor = useThemeColor("--color-separator");
@@ -398,7 +398,7 @@ function threadKey(environmentId: EnvironmentId, threadId: string): string {
 
 /* ─── Snoozed section ────────────────────────────────────────────────── */
 
-function SnoozedSection(props: {
+const SnoozedSection = memo(function SnoozedSection(props: {
   readonly threads: ReadonlyArray<EnvironmentScopedThreadShell>;
   readonly nowMs: number;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
@@ -493,7 +493,7 @@ function SnoozedSection(props: {
       ) : null}
     </View>
   );
-}
+});
 
 /* ─── Main screen ────────────────────────────────────────────────────── */
 

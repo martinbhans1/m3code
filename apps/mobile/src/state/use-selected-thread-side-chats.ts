@@ -5,6 +5,7 @@ import {
   buildSideChatStartCommand,
   isSideChat,
   listSideChats,
+  scopeThreadShell,
   type EnvironmentScopedThreadShell,
 } from "@t3tools/client-runtime";
 import { CommandId, MessageId, ThreadId, type UploadChatAttachment } from "@t3tools/contracts";
@@ -14,7 +15,7 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { getEnvironmentClient } from "./environment-session-registry";
 import { composerDraftsAtom, setComposerDraftText } from "./use-composer-drafts";
-import { useRemoteCatalog } from "./use-remote-catalog";
+import { useShellSnapshot } from "./use-shell-snapshot";
 import { useThreadSelection } from "./use-thread-selection";
 
 const NO_SIDE_CHATS: ReadonlyArray<EnvironmentScopedThreadShell> = [];
@@ -24,31 +25,34 @@ const NO_SIDE_CHATS: ReadonlyArray<EnvironmentScopedThreadShell> = [];
  * itself a side chat, the conversation it hangs off.
  */
 export function useSelectedThreadSideChats() {
-  const { threads } = useRemoteCatalog();
   const { selectedThread } = useThreadSelection();
   const environmentId = selectedThread?.environmentId ?? null;
+  const shellSnapshot = useShellSnapshot(environmentId);
+  const environmentThreads = shellSnapshot.data?.threads ?? null;
   const selectedIsSideChat = selectedThread !== null && isSideChat(selectedThread);
 
   const sideChats = useMemo(() => {
-    if (!selectedThread || selectedIsSideChat) return NO_SIDE_CHATS;
-    return listSideChats(
-      threads.filter((thread) => thread.environmentId === selectedThread.environmentId),
-      selectedThread.id,
+    if (!selectedThread || !environmentId || selectedIsSideChat || !environmentThreads) {
+      return NO_SIDE_CHATS;
+    }
+    return listSideChats(environmentThreads, selectedThread.id).map((thread) =>
+      scopeThreadShell(environmentId, thread),
     );
-  }, [selectedIsSideChat, selectedThread, threads]);
+  }, [environmentId, environmentThreads, selectedIsSideChat, selectedThread]);
 
   const parentThread = useMemo(() => {
-    if (!selectedThread || !selectedIsSideChat || selectedThread.sourceThreadId === null) {
+    if (
+      !selectedThread ||
+      !environmentId ||
+      !selectedIsSideChat ||
+      selectedThread.sourceThreadId === null ||
+      !environmentThreads
+    ) {
       return null;
     }
-    return (
-      threads.find(
-        (thread) =>
-          thread.environmentId === selectedThread.environmentId &&
-          thread.id === selectedThread.sourceThreadId,
-      ) ?? null
-    );
-  }, [selectedIsSideChat, selectedThread, threads]);
+    const found = environmentThreads.find((thread) => thread.id === selectedThread.sourceThreadId);
+    return found ? scopeThreadShell(environmentId, found) : null;
+  }, [environmentId, environmentThreads, selectedIsSideChat, selectedThread]);
 
   /**
    * Creates a side chat of the selected conversation and sends it `prompt`, in

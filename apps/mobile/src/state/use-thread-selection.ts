@@ -1,9 +1,13 @@
+import { usePendingThreadCreations } from "./use-pending-thread-creations";
+import { optimisticShell } from "../lib/optimisticThreadCreation";
 import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import { useRemoteCatalog } from "./use-remote-catalog";
-import { useRemoteEnvironmentState } from "./use-remote-environment-registry";
+import { scopeProjectShell, scopeThreadShell } from "@t3tools/client-runtime";
+import { useEnvironmentRuntime } from "./use-environment-runtime";
+import { useSavedConnection } from "./use-remote-environment-registry";
+import { useShellSnapshot } from "./use-shell-snapshot";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   if (Array.isArray(value)) {
@@ -14,8 +18,6 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 export function useThreadSelection() {
-  const { projectsByKey, threadsByKey } = useRemoteCatalog();
-  const { environmentStateById, savedConnectionsById } = useRemoteEnvironmentState();
   const params = useLocalSearchParams<{
     environmentId?: string | string[];
     threadId?: string | string[];
@@ -32,29 +34,53 @@ export function useThreadSelection() {
       threadId: ThreadId.make(threadId),
     };
   }, [params.environmentId, params.threadId]);
+
+  const environmentId = selectedThreadRef?.environmentId ?? null;
+  const shellSnapshot = useShellSnapshot(environmentId);
+  const savedConnection = useSavedConnection(environmentId);
+  const environmentRuntime = useEnvironmentRuntime(environmentId);
+
+  const rawSelectedThread = useMemo(() => {
+    if (!selectedThreadRef || !shellSnapshot.data) {
+      return null;
+    }
+    return (
+      shellSnapshot.data.threads.find((thread) => thread.id === selectedThreadRef.threadId) ?? null
+    );
+  }, [selectedThreadRef, shellSnapshot.data]);
+
+  const pending = usePendingThreadCreations().find(
+    (e) => e.environmentId === environmentId && e.command.threadId === selectedThreadRef?.threadId,
+  );
   const selectedThread = useMemo(
     () =>
-      selectedThreadRef
-        ? (threadsByKey.get(`${selectedThreadRef.environmentId}:${selectedThreadRef.threadId}`) ??
-          null)
-        : null,
-    [selectedThreadRef, threadsByKey],
+      environmentId && rawSelectedThread
+        ? scopeThreadShell(environmentId, rawSelectedThread)
+        : environmentId && savedConnection && pending?.thread
+          ? optimisticShell(environmentId, pending.thread)
+          : null,
+    [environmentId, rawSelectedThread, savedConnection, pending],
   );
+
+  const rawSelectedProject = useMemo(() => {
+    if (!selectedThread || !shellSnapshot.data) {
+      return null;
+    }
+    return (
+      shellSnapshot.data.projects.find((project) => project.id === selectedThread.projectId) ?? null
+    );
+  }, [selectedThread, shellSnapshot.data]);
 
   const selectedThreadProject = useMemo(
     () =>
-      selectedThread
-        ? (projectsByKey.get(`${selectedThread.environmentId}:${selectedThread.projectId}`) ?? null)
+      environmentId && rawSelectedProject
+        ? scopeProjectShell(environmentId, rawSelectedProject)
         : null,
-    [projectsByKey, selectedThread],
+    [environmentId, rawSelectedProject],
   );
 
-  const selectedEnvironmentConnection = selectedThread
-    ? (savedConnectionsById[selectedThread.environmentId] ?? null)
-    : null;
-  const selectedEnvironmentRuntime = selectedThread
-    ? (environmentStateById[selectedThread.environmentId] ?? null)
-    : null;
+  const selectedEnvironmentConnection = selectedThread ? savedConnection : null;
+  const selectedEnvironmentRuntime = selectedThread ? environmentRuntime : null;
 
   return {
     selectedThreadRef,

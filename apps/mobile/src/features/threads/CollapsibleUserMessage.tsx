@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
@@ -12,7 +12,7 @@ import { AppText } from "../../components/AppText";
 
 const PREVIEW_LINES = 5;
 
-export function CollapsibleUserMessage(props: {
+export const CollapsibleUserMessage = memo(function CollapsibleUserMessage(props: {
   readonly children: ReactNode;
   readonly backgroundColor: ColorValue;
   readonly lineHeight: number;
@@ -35,7 +35,9 @@ export function CollapsibleUserMessage(props: {
           bounces={false}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.body}
-          onContentSizeChange={(_width, height) => setContentHeight(height)}
+          onContentSizeChange={(_width, height) =>
+            setContentHeight((current) => (Math.abs(current - height) > 1 ? height : current))
+          }
         >
           {props.children}
         </ScrollView>
@@ -75,7 +77,7 @@ export function CollapsibleUserMessage(props: {
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   viewport: { overflow: "hidden" },

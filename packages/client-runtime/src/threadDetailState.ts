@@ -114,6 +114,18 @@ export interface ThreadDetailManagerConfig {
   readonly subscribeClientChanges?: (listener: () => void) => () => void;
   readonly limits?: ThreadDetailRetentionLimits;
   readonly retention?: ThreadDetailRetentionPolicy;
+  readonly onSnapshot?: (
+    target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadIdType },
+    thread: OrchestrationThread,
+  ) => void;
+  readonly onThreadUpdated?: (
+    target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadIdType },
+    thread: OrchestrationThread,
+  ) => void;
+  readonly onThreadDeleted?: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadIdType;
+  }) => void;
 }
 
 export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
@@ -252,10 +264,11 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
   function applyStreamItem(
     targetKey: string,
     item: OrchestrationThreadStreamItem,
-    threadId: ThreadIdType,
+    target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadIdType },
   ): void {
     if (item.kind === "snapshot") {
       setData(targetKey, item.snapshot.thread);
+      config.onSnapshot?.(target, item.snapshot.thread);
       return;
     }
     // Live thoughts are opt-in and this store never asks for them.
@@ -263,14 +276,12 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
       return;
     }
 
-    const current = getSnapshot({
-      environmentId: entries.get(targetKey)?.target.environmentId ?? null,
-      threadId,
-    }).data;
+    const current = getSnapshot(target).data;
 
     if (current === null) {
       if (item.event.type === "thread.deleted") {
         setDeleted(targetKey);
+        config.onThreadDeleted?.(target);
       }
       return;
     }
@@ -283,11 +294,13 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
 
     if (result.kind === "updated") {
       setData(targetKey, result.thread);
+      config.onThreadUpdated?.(target, result.thread);
       return;
     }
 
     if (result.kind === "deleted") {
       setDeleted(targetKey);
+      config.onThreadDeleted?.(target);
     }
   }
 
@@ -299,7 +312,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     markPending(targetKey);
     return client.subscribeThread(
       { threadId: target.threadId, deferOlderTurnWork: true },
-      (item) => applyStreamItem(targetKey, item, target.threadId),
+      (item) => applyStreamItem(targetKey, item, target),
       {
         onResubscribe: () => markPending(targetKey),
         onError: (error) =>
@@ -457,6 +470,29 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
     }
   }
 
+  /**
+   * Seed a thread detail atom from a local cache without clobbering live data
+   * or a deletion that has already arrived.
+   */
+  function hydrate(target: ThreadDetailTarget, thread: OrchestrationThread): void {
+    const targetKey = getThreadDetailTargetKey(target);
+    if (targetKey === null) {
+      return;
+    }
+
+    const atom = threadDetailStateAtom(targetKey);
+    const current = config.getRegistry().get(atom);
+    if (current.data !== null || current.isDeleted) {
+      return;
+    }
+
+    config.getRegistry().set(atom, {
+      ...current,
+      data: thread,
+      error: null,
+    });
+  }
+
   function invalidate(target?: ThreadDetailTarget): void {
     if (target) {
       const targetKey = getThreadDetailTargetKey(target);
@@ -496,6 +532,7 @@ export function createThreadDetailManager(config: ThreadDetailManagerConfig) {
   return {
     watch,
     retain,
+    hydrate,
     getSnapshot,
     loadTurnActivities,
     retry,
