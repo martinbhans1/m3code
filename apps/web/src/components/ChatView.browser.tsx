@@ -7363,6 +7363,37 @@ describe("ChatView timeline estimator parity (full app)", () => {
     }
   });
 
+  it("sends normal chat while a pending question has its own draft", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotWithPendingUserInput(),
+      resolveRpc: (body) =>
+        body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand
+          ? { sequence: fixture.snapshot.snapshotSequence + 1 }
+          : undefined,
+    });
+    try {
+      await waitForAnswerOptionContainingText("Tight");
+      useComposerDraftStore.getState().setPrompt(THREAD_REF, "Change direction");
+      await waitForLayout();
+      await page.getByRole("textbox", { name: "Custom answer" }).fill("Own answer");
+      (await waitForAnswerOptionContainingText("Tight")).click();
+      await page.getByRole("button", { name: "Restore typed answer" }).click();
+      await expect
+        .element(page.getByRole("textbox", { name: "Custom answer" }))
+        .toHaveValue("Own answer");
+      (await waitForSendButton()).click();
+      await vi.waitFor(() =>
+        expect(wsRequests.some((request) => request.type === "thread.turn.start")).toBe(true),
+      );
+      expect(wsRequests.some((request) => request.type === "thread.user-input.respond")).toBe(
+        false,
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("keeps pending-question footer actions inside the composer after a real resize", async () => {
     const mounted = await mountChatView({
       viewport: WIDE_FOOTER_VIEWPORT,

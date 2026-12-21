@@ -24,6 +24,7 @@ import {
   requireThreadAbsent,
   requireThreadNotArchived,
 } from "./commandInvariants.ts";
+import { openAsyncQuestions, repeatedAsyncQuestion } from "./asyncUserInput.ts";
 import { projectEvent } from "./projector.ts";
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -902,28 +903,14 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
 
     case "thread.user-input.dismiss": {
       const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
-      const open = new Set<string>();
-      for (const activity of questionActivities ?? thread.activities) {
-        const payload = activity.payload;
-        if (
-          !payload ||
-          typeof payload !== "object" ||
-          !("requestId" in payload) ||
-          typeof payload.requestId !== "string"
-        )
-          continue;
-        if (activity.kind === "user-input.resolved") open.delete(payload.requestId);
-        if (activity.kind === "user-input.requested") {
-          // Never close a live provider callback without answering it.
-          if ("responseMode" in payload && payload.responseMode === "message")
-            open.add(payload.requestId);
-          else open.delete(payload.requestId);
-        }
-      }
+      const open = openAsyncQuestions(questionActivities ?? thread.activities);
       const createdAt = yield* nowIso;
       const events: PlannedOrchestrationEvent[] = [];
       for (const requestId of new Set(command.requestIds)) {
-        if (!open.has(requestId)) continue;
+        const pending = open.get(requestId);
+        if (!pending) continue;
+        const subject = pending.questions[0]?.question.trim().slice(0, 120);
+        const outcome = command.withdrawn ? "Question withdrawn" : "Question cancelled";
         const base = yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: thread.id,
@@ -940,8 +927,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
               id: base.eventId,
               kind: "user-input.resolved",
               tone: "info",
-              summary: "Question cancelled",
-              payload: { requestId, dismissed: true },
+              summary: subject ? outcome + " - " + subject : outcome,
+              payload: {
+                requestId,
+                dismissed: true,
+                ...(command.withdrawn ? { withdrawn: true } : {}),
+              },
               turnId: null,
               createdAt,
             },
@@ -1277,9 +1268,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
+      const activity = repeatedAsyncQuestion(
+        command.activity,
+        questionActivities ?? thread.activities,
+      )
+        ? {
+            ...command.activity,
+            kind: "user-input.duplicate",
+            summary: "Repeated question already pending",
+            payload: {},
+          }
+        : command.activity;
       // An approval or a question is the agent blocked on the user; hiding it
       // behind a snooze would stall the work until the wake time.
-      const wakeEvents = SNOOZE_WAKING_ACTIVITY_KINDS.has(command.activity.kind)
+      const wakeEvents = SNOOZE_WAKING_ACTIVITY_KINDS.has(activity.kind)
         ? yield* wakeSnoozedThreadOnActivity({
             thread,
             commandId: command.commandId,
@@ -1287,11 +1289,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           })
         : [];
       const requestId =
-        typeof command.activity.payload === "object" &&
-        command.activity.payload !== null &&
-        "requestId" in command.activity.payload &&
-        typeof (command.activity.payload as { requestId?: unknown }).requestId === "string"
-          ? ((command.activity.payload as { requestId: string })
+        typeof activity.payload === "object" &&
+        activity.payload !== null &&
+        "requestId" in activity.payload &&
+        typeof (activity.payload as { requestId?: unknown }).requestId === "string"
+          ? ((activity.payload as { requestId: string })
               .requestId as OrchestrationEvent["metadata"]["requestId"])
           : undefined;
       const activityEvent: PlannedOrchestrationEvent = {
@@ -1305,7 +1307,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         type: "thread.activity-appended",
         payload: {
           threadId: command.threadId,
-          activity: command.activity,
+          activity: activity,
         },
       };
       return wakeEvents.length === 0 ? activityEvent : [...wakeEvents, activityEvent];

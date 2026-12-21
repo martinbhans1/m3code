@@ -566,3 +566,20 @@ it.effect("tags only from the approved list, and records anything else as a prop
     }),
   ).pipe(Effect.provide(TestLayer)),
 );
+
+it.effect("limits withdrawing a question to the authenticated conversation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const result = yield* callTool("list_pending_questions", {});
+      expect(result.structuredContent).toEqual({ requests: [] });
+      const withdrawal = yield* callTool("withdraw_question", { requestId: "async-1" });
+      expect(withdrawal.isError).toBe(false);
+      expect(dispatched.at(-1)).toMatchObject({
+        type: "thread.user-input.dismiss",
+        threadId,
+        withdrawn: true,
+        requestIds: ["async-1"],
+      });
+    }),
+  ).pipe(Effect.provide(TestLayer)),
+);

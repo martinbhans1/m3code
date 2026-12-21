@@ -2429,7 +2429,7 @@ describe("ProviderCommandReactor", () => {
   it("dismisses only the selected async backlog without sending an answer", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
-    for (const id of ["first", "second", "live", "later"]) {
+    for (const id of ["first", "second", "live", "later", "repeat"]) {
       await runtime!.runPromise(
         harness.engine.dispatch({
           type: "thread.activity.append",
@@ -2446,7 +2446,14 @@ describe("ProviderCommandReactor", () => {
             payload: {
               requestId: id,
               responseMode: id === "live" ? "tool" : "message",
-              questions: [{ id: "q1", header: "Question", question: "Which fruit?", options: [] }],
+              questions: [
+                {
+                  id: "q1",
+                  header: "Question",
+                  question: id === "repeat" ? "first" : id,
+                  options: [],
+                },
+              ],
             },
           },
         }),
@@ -2472,6 +2479,7 @@ describe("ProviderCommandReactor", () => {
     const resolved = thread.activities
       .filter((a) => a.kind === "user-input.resolved")
       .map((a) => a.payload);
+    expect(thread.activities.filter((a) => a.kind === "user-input.duplicate")).toHaveLength(1);
     expect(resolved).toHaveLength(2);
     expect(resolved).toContainEqual({ requestId: "first", dismissed: true });
     expect(resolved).toContainEqual({ requestId: "second", dismissed: true });

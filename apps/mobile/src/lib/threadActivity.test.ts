@@ -11,7 +11,15 @@ import {
   type OrchestrationThreadActivity,
 } from "@t3tools/contracts";
 
-import { buildThreadFeed, deriveThreadFeedPresentation } from "./threadActivity";
+import {
+  togglePendingUserInputOptionSelection,
+  partialAnswers,
+} from "@t3tools/shared/pendingUserInput";
+import {
+  derivePendingUserInputs,
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+} from "./threadActivity";
 
 function makeActivity(
   input: Partial<OrchestrationThreadActivity> &
@@ -414,4 +422,54 @@ describe("buildThreadFeed", () => {
       activities: [{ status: "failure" }],
     });
   });
+});
+
+it("keeps free text, multi-select, skipped questions and remote resolution on Expo", () => {
+  const requested = makeActivity({
+    id: EventId.make("input"),
+    summary: "Question",
+    kind: "user-input.requested",
+    createdAt: "2026-12-21T12:00:00Z",
+    payload: {
+      requestId: "r",
+      responseMode: "message",
+      questions: [
+        { id: "text", header: "Write", question: "Why?", options: [] },
+        {
+          id: "pick",
+          header: "Choose",
+          question: "Which?",
+          multiSelect: true,
+          options: ["One", "Two"].map((label) => ({ label, description: "" })),
+        },
+      ],
+    },
+  });
+  const [request] = derivePendingUserInputs([requested]);
+  expect(request?.responseMode).toBe("message");
+  expect(request?.questions).toHaveLength(2);
+  const question = request!.questions[1]!;
+  const single = togglePendingUserInputOptionSelection(
+    question,
+    { customAnswer: "keep me" },
+    "One",
+  );
+  const both = togglePendingUserInputOptionSelection(question, single, "Two");
+  expect(both.savedCustomAnswer).toBe("keep me");
+  expect(partialAnswers(request!.questions, { pick: both })).toEqual({
+    text: expect.stringContaining("Skipped"),
+    pick: ["One", "Two"],
+  });
+  expect(
+    derivePendingUserInputs([
+      requested,
+      {
+        ...requested,
+        id: EventId.make("close"),
+        createdAt: "2026-12-21T12:01:00Z",
+        kind: "user-input.resolved",
+        payload: { requestId: "r", withdrawn: true },
+      },
+    ]),
+  ).toEqual([]);
 });

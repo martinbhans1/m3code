@@ -77,6 +77,7 @@ import { buildFollowupPrompt, buildFollowupThreadTitle } from "@t3tools/shared/f
 import { buildQuoteInsertion } from "../quoteSelection";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
+  partialAnswers,
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
   findFirstUnansweredPendingUserInputQuestionIndex,
@@ -2066,10 +2067,12 @@ function ChatViewContent(props: ChatViewProps) {
     () => derivePendingApprovals(threadActivities),
     [threadActivities],
   );
-  const pendingUserInputs = useMemo(
-    () => derivePendingUserInputs(threadActivities),
-    [threadActivities],
-  );
+  const queuedInputs = useMemo(() => derivePendingUserInputs(threadActivities), [threadActivities]);
+  const [pickedRequest, setPickedRequest] = useState<ApprovalRequestId | null>(null);
+  const pendingUserInputs = useMemo(() => {
+    const picked = queuedInputs.find((item) => item.requestId === pickedRequest);
+    return picked ? [picked, ...queuedInputs.filter((item) => item !== picked)] : queuedInputs;
+  }, [queuedInputs, pickedRequest]);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingDraft = selectPendingUserInputDraft(
     pendingUserInputDraftsByRequestId,
@@ -2621,16 +2624,19 @@ function ChatViewContent(props: ChatViewProps) {
     const instanceId = activeThread?.session?.providerInstanceId ?? activeProviderInstanceId;
     if (!instanceId) return activeProviderStatus;
     return providerStatuses.find((status) => status.instanceId === instanceId) ?? null;
-  }, [activeProviderInstanceId, activeProviderStatus, activeThread?.session?.providerInstanceId, providerStatuses]);
-  const { isSigningIn: isProviderSigningIn, signIn: signInToThreadProvider } =
-    useProviderSignIn();
+  }, [
+    activeProviderInstanceId,
+    activeProviderStatus,
+    activeThread?.session?.providerInstanceId,
+    providerStatuses,
+  ]);
+  const { isSigningIn: isProviderSigningIn, signIn: signInToThreadProvider } = useProviderSignIn();
   const threadErrorSignIn = useMemo(() => {
     const status = threadErrorProviderStatus;
     if (!status || !canSignInFromApp(status) || !looksLikeSignInFailure(activeThread?.error)) {
       return null;
     }
-    const displayName =
-      status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+    const displayName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
     return {
       label: `Sign in to ${displayName}`,
       busy: isProviderSigningIn(status.instanceId),
@@ -4275,10 +4281,7 @@ function ChatViewContent(props: ChatViewProps) {
       sendInFlightRef.current
     )
       return;
-    if (activePendingProgress) {
-      onAdvanceActivePendingUserInput();
-      return;
-    }
+
     const sendCtx = composerRef.current?.getSendContext();
     if (!sendCtx) return;
     const {
@@ -4759,15 +4762,17 @@ function ChatViewContent(props: ChatViewProps) {
   );
 
   const onDismissPendingInputs = useCallback(
-    async (requests: typeof pendingUserInputs) => {
+    async (requests: typeof pendingUserInputs, stop = false) => {
       const api = readEnvironmentApi(environmentId);
       const first = requests[0];
       if (!api || !activeThreadId || !first) return;
       const count = requests.reduce((sum, request) => sum + request.questions.length, 0);
       if (
-        count > 1 &&
+        (stop || count > 1) &&
         !(await readLocalApi()?.dialogs.confirm(
-          `Cancel ${count} questions in ${requests.length === 1 ? "this request" : "these " + requests.length + " requests"}? No answers will be sent. New requests and running work will continue.`,
+          stop
+            ? `Stop the current turn and cancel ${count} pending questions without sending answers? This cannot undo completed work.`
+            : `Cancel ${count} questions in ${requests.length === 1 ? "this request" : "these " + requests.length + " requests"}? No answers will be sent. New requests and running work will continue.`,
         ))
       )
         return;
@@ -4777,6 +4782,16 @@ function ChatViewContent(props: ChatViewProps) {
       ];
       setRespondingUserInputRequestIds((existing) => [...existing, ...requestIds]);
       try {
+        if (stop)
+          await api.orchestration.dispatchCommand({
+            type: "thread.turn.interrupt",
+            commandId: newCommandId(),
+            threadId: activeThreadId,
+            ...(activeThread?.session?.activeTurnId
+              ? { turnId: activeThread.session.activeTurnId }
+              : {}),
+            createdAt: new Date().toISOString(),
+          });
         await api.orchestration.dispatchCommand({
           type: "thread.user-input.dismiss",
           commandId: newCommandId(),
@@ -4795,7 +4810,13 @@ function ChatViewContent(props: ChatViewProps) {
         );
       }
     },
-    [activeThreadId, clearPendingUserInputDraft, environmentId, setThreadError],
+    [
+      activeThread?.session?.activeTurnId,
+      activeThreadId,
+      clearPendingUserInputDraft,
+      environmentId,
+      setThreadError,
+    ],
   );
 
   const onRespondToUserInput = useCallback(
@@ -4863,61 +4884,42 @@ function ChatViewContent(props: ChatViewProps) {
         (existing) => togglePendingUserInputOptionSelection(question, existing, optionLabel),
         activePendingQuestionIndex,
       );
-      promptRef.current = "";
-      composerRef.current?.resetCursorState({ cursor: 0 });
     },
     [
-      activePendingProgress?.activeQuestion,
-      activePendingQuestionIndex,
+      activePendingProgress,
       activePendingUserInput,
-      composerRef,
+      activePendingQuestionIndex,
       updatePendingUserInputDraftAnswer,
     ],
   );
-
   const onChangeActivePendingUserInputCustomAnswer = useCallback(
-    (
-      questionId: string,
-      value: string,
-      nextCursor: number,
-      expandedCursor: number,
-      _cursorAdjacentToMention: boolean,
-    ) => {
-      if (!activePendingUserInput) {
-        return;
-      }
-      promptRef.current = value;
-      // Pinning the on-screen index keeps the first keystroke from counting
-      // question 1 as answered and jumping to question 2.
-      updatePendingUserInputDraftAnswer(
-        activePendingUserInput.requestId,
-        questionId,
-        (existing) => setPendingUserInputCustomAnswer(existing, value),
-        activePendingQuestionIndex,
-      );
-      const snapshot = composerRef.current?.readSnapshot();
-      if (
-        snapshot?.value !== value ||
-        snapshot.cursor !== nextCursor ||
-        snapshot.expandedCursor !== expandedCursor
-      ) {
-        composerRef.current?.focusAt(nextCursor);
-      }
+    (questionId: string, value: string) => {
+      if (activePendingUserInput)
+        updatePendingUserInputDraftAnswer(
+          activePendingUserInput.requestId,
+          questionId,
+          (existing) => setPendingUserInputCustomAnswer(existing, value),
+          activePendingQuestionIndex,
+        );
     },
-    [
-      activePendingQuestionIndex,
-      activePendingUserInput,
-      composerRef,
-      updatePendingUserInputDraftAnswer,
-    ],
+    [activePendingUserInput, activePendingQuestionIndex, updatePendingUserInputDraftAnswer],
   );
-
+  const onPartialAnswers = async () => {
+    if (activePendingUserInput?.responseMode !== "message") return;
+    const answers = partialAnswers(activePendingUserInput.questions, activePendingDraftAnswers);
+    if (
+      answers &&
+      (await readLocalApi()?.dialogs.confirm(
+        "Send your answers and mark unanswered questions as skipped? This closes the request.",
+      ))
+    )
+      await onRespondToUserInput(activePendingUserInput.requestId, answers);
+  };
   const onAdvanceActivePendingUserInput = useCallback(() => {
     if (!activePendingUserInput || !activePendingProgress) {
       return;
     }
-    // Enter in an empty composer must never skip a question the user has not
-    // answered: moving on needs an explicit pick or a typed answer.
+    // Skipping is a separate action available only to asynchronous requests.
     if (!activePendingProgress.canAdvance) {
       return;
     }
@@ -6582,8 +6584,11 @@ function ChatViewContent(props: ChatViewProps) {
                       pendingApprovals={pendingApprovals}
                       pendingUserInputs={pendingUserInputs}
                       onDismissPendingInputs={onDismissPendingInputs}
-                      activePendingProgress={activePendingProgress}
-                      activePendingResolvedAnswers={activePendingResolvedAnswers}
+                      onBrowseRequest={setPickedRequest}
+                      onSkipQuestion={() =>
+                        setActivePendingUserInputQuestionIndex(activePendingQuestionIndex + 1)
+                      }
+                      onPartialAnswers={onPartialAnswers}
                       activePendingIsResponding={activePendingIsResponding}
                       activePendingDraftAnswers={activePendingDraftAnswers}
                       activePendingQuestionIndex={activePendingQuestionIndex}

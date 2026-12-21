@@ -797,6 +797,7 @@ function LoadedThreadRoute() {
           respondingApprovalId={requests.respondingApprovalId}
           activePendingUserInput={requests.activePendingUserInput}
           activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
+          questionQueue={requests.questionQueue}
           activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
           respondingUserInputId={requests.respondingUserInputId}
           pendingSecretRequests={requests.pendingSecretRequests}

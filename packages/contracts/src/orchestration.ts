@@ -1056,6 +1056,7 @@ const ThreadUserInputDismissCommand = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   requestIds: Schema.NonEmptyArray(ApprovalRequestId),
+  withdrawn: Schema.optional(Schema.Boolean),
 });
 
 const ThreadUserInputRespondCommand = Schema.Struct({

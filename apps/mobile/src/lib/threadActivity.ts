@@ -30,15 +30,13 @@ export interface PendingApproval {
 }
 
 export interface PendingUserInput {
+  readonly responseMode?: "message";
   readonly requestId: ApprovalRequestId;
   readonly createdAt: string;
   readonly questions: ReadonlyArray<UserInputQuestion>;
 }
 
-export interface PendingUserInputDraftAnswer {
-  readonly selectedOptionLabel?: string;
-  readonly customAnswer?: string;
-}
+export type { PendingUserInputDraftAnswer } from "@t3tools/shared/pendingUserInput";
 
 export interface QueuedThreadMessage {
   readonly environmentId: EnvironmentId;
@@ -215,9 +213,7 @@ function parseUserInputQuestions(
           };
         })
         .filter((option): option is UserInputQuestion["options"][number] => option !== null);
-      if (options.length === 0) {
-        return null;
-      }
+
       return {
         id: question.id,
         header: question.header,
@@ -229,24 +225,6 @@ function parseUserInputQuestions(
     .filter((question): question is UserInputQuestion => question !== null);
 
   return parsed.length > 0 ? parsed : null;
-}
-
-function normalizeDraftAnswer(value: string | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function resolvePendingUserInputAnswer(
-  draft: PendingUserInputDraftAnswer | undefined,
-): string | null {
-  const customAnswer = normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer) {
-    return customAnswer;
-  }
-  return normalizeDraftAnswer(draft?.selectedOptionLabel);
 }
 
 function deriveWorkLogEntries(
@@ -1305,6 +1283,7 @@ export function derivePendingUserInputs(
         requestId,
         createdAt: activity.createdAt,
         questions,
+        ...(payload?.responseMode === "message" ? { responseMode: "message" as const } : {}),
       });
       continue;
     }
@@ -1326,35 +1305,6 @@ export function derivePendingUserInputs(
   const result = sortByCreatedAt([...openByRequestId.values()]);
   pendingUserInputsCache.set(activities, result);
   return result;
-}
-
-export function setPendingUserInputCustomAnswer(
-  draft: PendingUserInputDraftAnswer | undefined,
-  customAnswer: string,
-): PendingUserInputDraftAnswer {
-  const selectedOptionLabel =
-    customAnswer.trim().length > 0 ? undefined : draft?.selectedOptionLabel;
-  return {
-    customAnswer,
-    ...(selectedOptionLabel ? { selectedOptionLabel } : {}),
-  };
-}
-
-export function buildPendingUserInputAnswers(
-  questions: ReadonlyArray<UserInputQuestion>,
-  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
-): Record<string, string> | null {
-  const answers: Record<string, string> = {};
-
-  for (const question of questions) {
-    const answer = resolvePendingUserInputAnswer(draftAnswers[question.id]);
-    if (!answer) {
-      return null;
-    }
-    answers[question.id] = answer;
-  }
-
-  return answers;
 }
 
 export function buildThreadFeed(

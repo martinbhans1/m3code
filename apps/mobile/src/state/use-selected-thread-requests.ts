@@ -1,3 +1,11 @@
+import { Alert } from "react-native";
+import {
+  buildPendingUserInputAnswers,
+  partialAnswers,
+  togglePendingUserInputOptionSelection,
+  setPendingUserInputCustomAnswer,
+} from "@t3tools/shared/pendingUserInput";
+import type { UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useMemo, useState } from "react";
 
@@ -7,10 +15,8 @@ import { Atom } from "effect/unstable/reactivity";
 
 import { scopedRequestKey } from "../lib/scopedEntities";
 import {
-  buildPendingUserInputAnswers,
   derivePendingApprovals,
   derivePendingUserInputs,
-  setPendingUserInputCustomAnswer,
   type PendingUserInputDraftAnswer,
 } from "../lib/threadActivity";
 import { uuidv4 } from "../lib/uuid";
@@ -23,15 +29,21 @@ const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:user-input-drafts"));
 
-function setUserInputDraftOption(requestKey: string, questionId: string, label: string): void {
+function setUserInputDraftOption(
+  requestKey: string,
+  question: UserInputQuestion,
+  label: string,
+): void {
   const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
   appAtomRegistry.set(userInputDraftsByRequestKeyAtom, {
     ...current,
     [requestKey]: {
       ...current[requestKey],
-      [questionId]: {
-        selectedOptionLabel: label,
-      },
+      [question.id]: togglePendingUserInputOptionSelection(
+        question,
+        current[requestKey]?.[question.id],
+        label,
+      ),
     },
   });
 }
@@ -74,7 +86,11 @@ export function useSelectedThreadRequests() {
     () => (selectedThreadActivities ? derivePendingUserInputs(selectedThreadActivities) : []),
     [selectedThreadActivities],
   );
-  const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const [picked, setPicked] = useState<ApprovalRequestId | null>(null);
+  const activePendingUserInput =
+    activePendingUserInputs.find((item) => item.requestId === picked) ??
+    activePendingUserInputs[0] ??
+    null;
   const pendingSecretRequests = useMemo(
     () =>
       selectedThreadActivities
@@ -99,9 +115,11 @@ export function useSelectedThreadRequests() {
       }
 
       const requestKey = scopedRequestKey(selectedThreadShell.environmentId, requestId);
-      setUserInputDraftOption(requestKey, questionId, label);
+      const question = activePendingUserInput?.questions.find((item) => item.id === questionId);
+      if (question && activePendingUserInput?.requestId === requestId)
+        setUserInputDraftOption(requestKey, question, label);
     },
-    [selectedThreadShell],
+    [selectedThreadShell, activePendingUserInput],
   );
 
   const onChangeUserInputCustomAnswer = useCallback(
@@ -144,34 +162,68 @@ export function useSelectedThreadRequests() {
     [selectedThreadShell],
   );
 
-  const onSubmitUserInput = useCallback(async () => {
-    if (!selectedThreadShell || !activePendingUserInput || !activePendingUserInputAnswers) {
-      return;
-    }
+  const onSubmitUserInput = useCallback(
+    async (partial = false) => {
+      const answers =
+        partial && activePendingUserInput?.responseMode === "message"
+          ? partialAnswers(activePendingUserInput.questions, activePendingUserInputDrafts)
+          : activePendingUserInputAnswers;
+      if (!selectedThreadShell || !activePendingUserInput || !answers) {
+        return;
+      }
 
+      const client = getEnvironmentClient(selectedThreadShell.environmentId);
+      if (!client) return Alert.alert("Reconnect to send answers");
+
+      setRespondingUserInputId(activePendingUserInput.requestId);
+      try {
+        await client.orchestration.dispatchCommand({
+          type: "thread.user-input.respond",
+          commandId: CommandId.make(uuidv4()),
+          threadId: selectedThreadShell.id,
+          requestId: activePendingUserInput.requestId,
+          answers,
+          createdAt: new Date().toISOString(),
+        });
+      } catch {
+        Alert.alert(
+          "Could not send answers",
+          "Your answers are still here. Reconnect and try again.",
+        );
+      } finally {
+        setRespondingUserInputId((current) =>
+          current === activePendingUserInput.requestId ? null : current,
+        );
+      }
+    },
+    [
+      activePendingUserInput,
+      activePendingUserInputAnswers,
+      activePendingUserInputDrafts,
+      selectedThreadShell,
+    ],
+  );
+
+  const dismiss = async (requestIds: [ApprovalRequestId, ...ApprovalRequestId[]]) => {
+    if (!selectedThreadShell || !activePendingUserInput) return;
     const client = getEnvironmentClient(selectedThreadShell.environmentId);
-    if (!client) {
-      return;
-    }
-
+    if (!client) return Alert.alert("Reconnect to cancel questions");
     setRespondingUserInputId(activePendingUserInput.requestId);
     try {
       await client.orchestration.dispatchCommand({
-        type: "thread.user-input.respond",
-        commandId: CommandId.make(uuidv4()),
+        type: "thread.user-input.dismiss",
         threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
-        createdAt: new Date().toISOString(),
+        commandId: CommandId.make(uuidv4()),
+        requestIds,
       });
+    } catch {
+      Alert.alert("Could not cancel questions", "Check your connection and try again.");
     } finally {
-      setRespondingUserInputId((current) =>
-        current === activePendingUserInput.requestId ? null : current,
-      );
+      setRespondingUserInputId(null);
     }
-  }, [activePendingUserInput, activePendingUserInputAnswers, selectedThreadShell]);
-
+  };
   return {
+    questionQueue: { items: activePendingUserInputs, pick: setPicked, dismiss },
     activePendingApproval,
     activePendingUserInput,
     activePendingUserInputDrafts,

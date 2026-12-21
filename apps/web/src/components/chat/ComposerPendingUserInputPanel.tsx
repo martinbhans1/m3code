@@ -8,9 +8,18 @@ import { CheckIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { ComposerPendingCollapseToggle } from "./ComposerPendingCollapseToggle";
 
-interface PendingUserInputPanelProps {
+interface QuestionActions {
+  running?: boolean;
+  onBrowse?: (id: PendingUserInput["requestId"]) => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  onPartial?: () => void;
+  onSkip?: () => void;
+  onCustom?: (id: string, value: string) => void;
+}
+interface PendingUserInputPanelProps extends QuestionActions {
   pendingUserInputs: PendingUserInput[];
-  onDismiss: (requests: PendingUserInput[]) => void;
+  onDismiss: (requests: PendingUserInput[], stop?: boolean) => void;
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -24,6 +33,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   answers,
   questionIndex,
   onToggleOption,
+  ...actions
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
@@ -32,6 +42,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   return (
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
+      actions={actions}
       prompt={activePrompt}
       queue={pendingUserInputs}
       onDismiss={onDismiss}
@@ -50,6 +61,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
  */
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   prompt,
+  actions,
   queue,
   onDismiss,
   isResponding,
@@ -58,6 +70,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onToggleOption,
 }: {
   prompt: PendingUserInput;
+  actions: QuestionActions;
   queue: PendingUserInput[];
   onDismiss: PendingUserInputPanelProps["onDismiss"];
   isResponding: boolean;
@@ -97,7 +110,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     const handler = (event: globalThis.KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
         return;
       }
       if (
@@ -136,6 +153,34 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {queue.length} {queue.length === 1 ? "request" : "requests"} &middot; {total}{" "}
           {total === 1 ? "question" : "questions"} pending
         </span>
+        {queue.length > 1 && actions.onBrowse && (
+          <select
+            aria-label="Browse pending requests"
+            className="min-w-0 max-w-44 rounded-md border bg-background p-1"
+            value={prompt.requestId}
+            onChange={(e) => actions.onBrowse?.(e.target.value as PendingUserInput["requestId"])}
+          >
+            {queue.map((item) => (
+              <option key={item.requestId} value={item.requestId}>
+                {new Date(item.createdAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                · {item.questions[0]?.question.slice(0, 100)}
+              </option>
+            ))}
+          </select>
+        )}
+        {actions.running && cancellable.length > 0 && (
+          <button
+            type="button"
+            disabled={isResponding}
+            className="py-1 hover:text-destructive"
+            onClick={() => onDismiss(cancellable, true)}
+          >
+            Stop and clear
+          </button>
+        )}
         {canCancel && (
           <button
             type="button"
@@ -160,7 +205,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </div>
       <div className={cn("flex items-center gap-3", isCollapsed ? "gap-2" : "mb-2")}>
         <span className="text-[11px] font-semibold tracking-widest text-muted-foreground/55 uppercase">
-          {activeQuestion.header}
+          {canCancel ? "Optional" : "Waiting for answer"} · {activeQuestion.header}
         </span>
         {prompt.questions.length > 1 ? (
           <span className="flex h-5 items-center rounded-md bg-muted/60 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground/60">
@@ -187,7 +232,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         id={optionsId}
         ref={optionsRef}
         hidden={isCollapsed}
-        className="max-h-[42dvh] overflow-y-auto overscroll-contain sm:max-h-[50dvh]"
+        className="max-h-[36dvh] overflow-y-auto overscroll-contain sm:max-h-[44dvh]"
       >
         <p className="text-sm text-foreground/90">{activeQuestion.question}</p>
         {activeQuestion.multiSelect ? (
@@ -258,6 +303,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 key={`${activeQuestion.id}:${option.label}`}
                 role={activeQuestion.multiSelect ? "checkbox" : "radio"}
                 aria-checked={isSelected}
+                onKeyDown={(event) => {
+                  if (!isResponding && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    handleOptionSelection(activeQuestion.id, option.label);
+                  }
+                }}
                 tabIndex={isResponding ? -1 : 0}
                 aria-disabled={isResponding}
                 onClick={() => {
@@ -271,7 +323,75 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             );
           })}
         </div>
+        {actions.onCustom && (
+          <div className="mt-2">
+            <textarea
+              aria-label="Custom answer"
+              rows={2}
+              disabled={isResponding}
+              value={progress.customAnswer}
+              placeholder={
+                activeQuestion.options.length ? "Or write your own answer…" : "Write your answer…"
+              }
+              className="block w-full resize-y rounded-lg border bg-background/60 px-3 py-2 text-sm outline-none focus:border-primary"
+              onChange={(e) => actions.onCustom?.(activeQuestion.id, e.target.value)}
+              onKeyDown={(event) => event.stopPropagation()}
+            />
+            {progress.activeDraft?.savedCustomAnswer && (
+              <button
+                type="button"
+                disabled={isResponding}
+                className="text-xs text-primary"
+                onClick={() =>
+                  actions.onCustom?.(
+                    activeQuestion.id,
+                    progress.activeDraft?.savedCustomAnswer ?? "",
+                  )
+                }
+              >
+                Restore typed answer
+              </button>
+            )}
+          </div>
+        )}
       </div>
+      {!isCollapsed && actions.onNext && (
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-3 text-xs">
+          <span className="mr-auto text-muted-foreground">
+            {progress.answeredQuestionCount} of {prompt.questions.length} answered
+          </span>
+          {questionIndex > 0 && (
+            <button type="button" disabled={isResponding} onClick={actions.onPrevious}>
+              Previous
+            </button>
+          )}
+          {canCancel && !progress.isLastQuestion && !progress.canAdvance && (
+            <button type="button" disabled={isResponding} onClick={actions.onSkip}>
+              Skip question
+            </button>
+          )}
+          {canCancel && !progress.isComplete && progress.answeredQuestionCount > 0 && (
+            <button type="button" disabled={isResponding} onClick={actions.onPartial}>
+              Send partial answers
+            </button>
+          )}
+          <button
+            type="button"
+            className="rounded-full bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50"
+            disabled={
+              isResponding ||
+              (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance)
+            }
+            onClick={actions.onNext}
+          >
+            {isResponding
+              ? "Updating…"
+              : progress.isLastQuestion
+                ? "Submit answers"
+                : "Next question"}
+          </button>
+        </div>
+      )}
     </div>
   );
 });

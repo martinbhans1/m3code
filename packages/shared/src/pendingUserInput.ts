@@ -1,0 +1,200 @@
+import type { UserInputQuestion } from "@t3tools/contracts";
+
+export interface PendingUserInputDraftAnswer {
+  savedCustomAnswer?: string;
+  selectedOptionLabels?: string[];
+  customAnswer?: string;
+}
+
+export interface PendingUserInputProgress {
+  questionIndex: number;
+  activeQuestion: UserInputQuestion | null;
+  activeDraft: PendingUserInputDraftAnswer | undefined;
+  selectedOptionLabels: string[];
+  customAnswer: string;
+  resolvedAnswer: string | string[] | null;
+  usingCustomAnswer: boolean;
+  answeredQuestionCount: number;
+  isLastQuestion: boolean;
+  isComplete: boolean;
+  canAdvance: boolean;
+}
+
+function normalizeDraftAnswer(value: string | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeSelectedOptionLabels(value: string[] | undefined): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (trimmed.length > 0) {
+      normalized.push(trimmed);
+    }
+  }
+
+  return Array.from(new Set(normalized));
+}
+
+export function resolvePendingUserInputAnswer(
+  question: UserInputQuestion,
+  draft: PendingUserInputDraftAnswer | undefined,
+): string | string[] | null {
+  const customAnswer = normalizeDraftAnswer(draft?.customAnswer);
+  if (customAnswer) {
+    return customAnswer;
+  }
+
+  const selectedOptionLabels = normalizeSelectedOptionLabels(draft?.selectedOptionLabels);
+  if (question.multiSelect) {
+    return selectedOptionLabels.length > 0 ? selectedOptionLabels : null;
+  }
+
+  // Only an explicit pick counts. There is no default to fall back to.
+  return selectedOptionLabels[0] ?? null;
+}
+
+export function setPendingUserInputCustomAnswer(
+  draft: PendingUserInputDraftAnswer | undefined,
+  customAnswer: string,
+): PendingUserInputDraftAnswer {
+  const selectedOptionLabels =
+    customAnswer.trim().length > 0
+      ? undefined
+      : normalizeSelectedOptionLabels(draft?.selectedOptionLabels);
+
+  return {
+    customAnswer,
+    ...(selectedOptionLabels && selectedOptionLabels.length > 0 ? { selectedOptionLabels } : {}),
+  };
+}
+
+export function togglePendingUserInputOptionSelection(
+  question: UserInputQuestion,
+  draft: PendingUserInputDraftAnswer | undefined,
+  optionLabel: string,
+): PendingUserInputDraftAnswer {
+  const saved = draft?.customAnswer?.trim() ? draft.customAnswer : draft?.savedCustomAnswer;
+  const backup = saved ? { savedCustomAnswer: saved } : {};
+  if (question.multiSelect) {
+    const selectedOptionLabels = normalizeSelectedOptionLabels(draft?.selectedOptionLabels);
+    const nextSelectedOptionLabels = selectedOptionLabels.includes(optionLabel)
+      ? selectedOptionLabels.filter((label) => label !== optionLabel)
+      : [...selectedOptionLabels, optionLabel];
+
+    return {
+      customAnswer: "",
+      ...backup,
+      ...(nextSelectedOptionLabels.length > 0
+        ? { selectedOptionLabels: nextSelectedOptionLabels }
+        : {}),
+    };
+  }
+
+  // Clicking the current pick again clears it, so a single choice can always
+  // be taken back.
+  const alreadySelected = normalizeSelectedOptionLabels(draft?.selectedOptionLabels).includes(
+    optionLabel,
+  );
+  return {
+    customAnswer: "",
+    ...backup,
+    ...(alreadySelected ? {} : { selectedOptionLabels: [optionLabel] }),
+  };
+}
+
+export function buildPendingUserInputAnswers(
+  questions: ReadonlyArray<UserInputQuestion>,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+): Record<string, string | string[]> | null {
+  const answers: Record<string, string | string[]> = {};
+
+  for (const question of questions) {
+    const answer = resolvePendingUserInputAnswer(question, draftAnswers[question.id]);
+    if (!answer) {
+      return null;
+    }
+    answers[question.id] = answer;
+  }
+
+  return answers;
+}
+
+export function countAnsweredPendingUserInputQuestions(
+  questions: ReadonlyArray<UserInputQuestion>,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+): number {
+  return questions.reduce((count, question) => {
+    return resolvePendingUserInputAnswer(question, draftAnswers[question.id]) ? count + 1 : count;
+  }, 0);
+}
+
+export function findFirstUnansweredPendingUserInputQuestionIndex(
+  questions: ReadonlyArray<UserInputQuestion>,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+): number {
+  const unansweredIndex = questions.findIndex(
+    (question) =>
+      !draftAnswers[question.id] ||
+      !resolvePendingUserInputAnswer(question, draftAnswers[question.id]),
+  );
+
+  return unansweredIndex === -1 ? Math.max(questions.length - 1, 0) : unansweredIndex;
+}
+
+export function derivePendingUserInputProgress(
+  questions: ReadonlyArray<UserInputQuestion>,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+  questionIndex: number,
+): PendingUserInputProgress {
+  const normalizedQuestionIndex =
+    questions.length === 0 ? 0 : Math.max(0, Math.min(questionIndex, questions.length - 1));
+  const activeQuestion = questions[normalizedQuestionIndex] ?? null;
+  const activeDraft = activeQuestion ? draftAnswers[activeQuestion.id] : undefined;
+  const resolvedAnswer = activeQuestion
+    ? resolvePendingUserInputAnswer(activeQuestion, activeDraft)
+    : null;
+  const customAnswer = activeDraft?.customAnswer ?? "";
+  const answeredQuestionCount = countAnsweredPendingUserInputQuestions(questions, draftAnswers);
+  const isLastQuestion =
+    questions.length === 0 ? true : normalizedQuestionIndex >= questions.length - 1;
+
+  return {
+    questionIndex: normalizedQuestionIndex,
+    activeQuestion,
+    activeDraft,
+    // Nothing starts selected: only options the user clicked are shown ticked.
+    selectedOptionLabels: normalizeSelectedOptionLabels(activeDraft?.selectedOptionLabels),
+    customAnswer,
+    resolvedAnswer,
+    usingCustomAnswer: customAnswer.trim().length > 0,
+    answeredQuestionCount,
+    isLastQuestion,
+    isComplete: buildPendingUserInputAnswers(questions, draftAnswers) !== null,
+    canAdvance: Boolean(resolvedAnswer),
+  };
+}
+
+export function partialAnswers(
+  questions: ReadonlyArray<UserInputQuestion>,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+) {
+  if (!countAnsweredPendingUserInputQuestions(questions, drafts)) return null;
+  return Object.fromEntries(
+    questions.map((question) => [
+      question.id,
+      resolvePendingUserInputAnswer(question, drafts[question.id]) ??
+        "[Skipped by the user. No decision or permission given.]",
+    ]),
+  );
+}

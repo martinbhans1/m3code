@@ -1,4 +1,4 @@
-import { IsoDateTime, ThreadId } from "@t3tools/contracts";
+import { ApprovalRequestId, IsoDateTime, ThreadId } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/unstable/ai";
@@ -390,7 +390,33 @@ export const RequestSecretTool = Tool.make("request_secret", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
+const ListQuestions = Tool.make("list_pending_questions", {
+  description:
+    "List unanswered asynchronous questions in this conversation before asking again. Reuse a pending decision. If a new instruction or discovery makes it obsolete, withdraw it before asking a replacement.",
+  success: Schema.Struct({
+    requests: Schema.Array(
+      Schema.Struct({ requestId: Schema.String, questions: Schema.Array(Schema.String) }),
+    ),
+  }),
+  failure: FollowupToolError,
+  dependencies,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const WithdrawQuestion = Tool.make("withdraw_question", {
+  description:
+    "Withdraw one obsolete asynchronous request in this conversation by ID from list_pending_questions. This never supplies an answer or grants permission. Do not withdraw a still-needed decision.",
+  parameters: Schema.Struct({ requestId: ApprovalRequestId }),
+  success: Schema.Struct({ withdrawn: Schema.Boolean }),
+  failure: FollowupToolError,
+  dependencies,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
 export const FollowupToolkit = Toolkit.make(
+  ListQuestions,
+  WithdrawQuestion,
   SuggestFollowupTool,
   ListFollowupsTool,
   ResolveFollowupTool,

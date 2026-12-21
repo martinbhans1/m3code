@@ -38,6 +38,7 @@ import {
   type OrchestrationDispatchError,
   type OrchestrationProjectorDecodeError,
 } from "../Errors.ts";
+import { isAsyncQuestion, questionKinds } from "../asyncUserInput.ts";
 import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
 import { OrchestrationProjectionPipeline } from "../Services/ProjectionPipeline.ts";
@@ -194,12 +195,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
         const decideAndCommit = Effect.gen(function* () {
           // The command model omits historical activities after restart. Only
-          // load question records for the thread whose queue is being cleared.
+          // load question records for changes to this async queue.
           const questionActivities =
-            envelope.command.type === "thread.user-input.dismiss"
+            envelope.command.type === "thread.user-input.dismiss" ||
+            (envelope.command.type === "thread.activity.append" &&
+              envelope.command.activity.kind === "user-input.requested" &&
+              isAsyncQuestion(envelope.command.activity.payload))
               ? yield* projectionSnapshotQuery.listThreadActivitiesByKinds(
                   envelope.command.threadId,
-                  ["user-input.requested", "user-input.resolved"],
+                  questionKinds,
                 )
               : undefined;
           const eventBase = yield* decideOrchestrationCommand({

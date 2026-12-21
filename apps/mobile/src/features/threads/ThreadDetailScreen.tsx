@@ -53,7 +53,7 @@ import type {
   ThreadFeedEntry,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { PendingUserInputCard } from "./PendingUserInputCard";
+import { PendingUserInputCard, type PendingUserInputCardProps } from "./PendingUserInputCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import {
   COMPOSER_COLLAPSED_CHROME,
@@ -81,7 +81,8 @@ export interface ThreadDetailScreenProps {
   readonly respondingApprovalId: ApprovalRequestId | null;
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
-  readonly activePendingUserInputAnswers: Record<string, string> | null;
+  readonly questionQueue: PendingUserInputCardProps["queue"];
+  readonly activePendingUserInputAnswers: PendingUserInputCardProps["answers"];
   readonly respondingUserInputId: ApprovalRequestId | null;
   readonly pendingSecretRequests: ReadonlyArray<PendingSecretRequest>;
   readonly draftMessage: string;
@@ -130,7 +131,7 @@ export interface ThreadDetailScreenProps {
     questionId: string,
     customAnswer: string,
   ) => void;
-  readonly onSubmitUserInput: () => Promise<void>;
+  readonly onSubmitUserInput: PendingUserInputCardProps["onSubmit"];
   /** This conversation's side chats. Empty in a side chat: they do not nest. */
   readonly sideChats: ReadonlyArray<OrchestrationThreadShell>;
   /** Whether `/side` and "New side chat" are offered here. */
@@ -632,6 +633,9 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                   ) : null}
                   {props.activePendingUserInput ? (
                     <PendingUserInputCard
+                      onStop={props.activeThreadBusy ? props.onStopThread : undefined}
+                      queue={props.questionQueue}
+                      key={props.activePendingUserInput.requestId}
                       pendingUserInput={props.activePendingUserInput}
                       drafts={props.activePendingUserInputDrafts}
                       answers={props.activePendingUserInputAnswers}

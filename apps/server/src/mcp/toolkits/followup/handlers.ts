@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { openAsyncQuestions, questionKinds } from "../../../orchestration/asyncUserInput.ts";
 import { OrchestrationEngineService } from "../../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { SecretRequests } from "../../../secrets/SecretRequests.ts";
@@ -131,6 +132,40 @@ const countByStatus = (followups: ReadonlyArray<OrchestrationFollowup>) => ({
 });
 
 const handlers = {
+  list_pending_questions: () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* McpInvocationContext.McpInvocationContext;
+      const query = yield* ProjectionSnapshotQuery;
+      const records = yield* query
+        .listThreadActivitiesByKinds(threadId, questionKinds)
+        .pipe(Effect.mapError(snapshotError("read pending questions")));
+      return {
+        requests: [...openAsyncQuestions(records).values()].map(({ requestId, questions }) => ({
+          requestId,
+          questions: questions.map((q) => q.question),
+        })),
+      };
+    }),
+  withdraw_question: ({ requestId }) =>
+    Effect.gen(function* () {
+      const { threadId } = yield* McpInvocationContext.McpInvocationContext;
+      const engine = yield* OrchestrationEngineService;
+      const startup = yield* ServerRuntimeStartup;
+      const crypto = yield* Crypto.Crypto;
+      const commandId = CommandId.make(yield* crypto.randomUUIDv4.pipe(Effect.orDie));
+      yield* startup
+        .enqueueCommand(
+          engine.dispatch({
+            type: "thread.user-input.dismiss",
+            threadId,
+            commandId,
+            requestIds: [requestId],
+            withdrawn: true,
+          }),
+        )
+        .pipe(Effect.mapError(snapshotError("withdraw this question")));
+      return { withdrawn: true };
+    }),
   // The real work of recording a follow-up (surfacing it as a runtime event)
   // happens in the provider adapter's permission callback when it observes this
   // tool call. The handler only has to acknowledge so the agent sees a

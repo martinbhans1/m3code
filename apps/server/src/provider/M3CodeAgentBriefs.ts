@@ -134,6 +134,11 @@ export function composeM3CodeAgentBriefs(input: {
     ...(input.mcpMounted
       ? [input.orchestrator ? ORCHESTRATOR_SYSTEM_PROMPT_APPEND : FOLLOWUP_SYSTEM_PROMPT_APPEND]
       : []),
+    ...(input.mcpMounted
+      ? [
+          "Before repeating a question, use list_pending_questions to check your own conversation. When the user redirects the task or a decision becomes obsolete, use withdraw_question for each obsolete request. A chat message can change the task without answering a questionnaire. A skipped or withdrawn question never grants permission.",
+        ]
+      : []),
     RESPONSE_STYLE_SYSTEM_PROMPT_APPEND,
     FILE_LINK_INSTRUCTIONS,
   ].join("\n\n");
