@@ -193,7 +193,17 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
 
         const decideAndCommit = Effect.gen(function* () {
+          // The command model omits historical activities after restart. Only
+          // load question records for the thread whose queue is being cleared.
+          const questionActivities =
+            envelope.command.type === "thread.user-input.dismiss"
+              ? yield* projectionSnapshotQuery.listThreadActivitiesByKinds(
+                  envelope.command.threadId,
+                  ["user-input.requested", "user-input.resolved"],
+                )
+              : undefined;
           const eventBase = yield* decideOrchestrationCommand({
+            questionActivities,
             command: envelope.command,
             readModel: commandReadModel,
           }).pipe(

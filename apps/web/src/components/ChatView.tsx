@@ -4734,6 +4734,46 @@ function ChatViewContent(props: ChatViewProps) {
     [activeThreadId, environmentId, setThreadError],
   );
 
+  const onDismissPendingInputs = useCallback(
+    async (requests: typeof pendingUserInputs) => {
+      const api = readEnvironmentApi(environmentId);
+      const first = requests[0];
+      if (!api || !activeThreadId || !first) return;
+      const count = requests.reduce((sum, request) => sum + request.questions.length, 0);
+      if (
+        count > 1 &&
+        !(await readLocalApi()?.dialogs.confirm(
+          `Cancel ${count} questions in ${requests.length === 1 ? "this request" : "these " + requests.length + " requests"}? No answers will be sent. New requests and running work will continue.`,
+        ))
+      )
+        return;
+      const requestIds: [ApprovalRequestId, ...ApprovalRequestId[]] = [
+        first.requestId,
+        ...requests.slice(1).map((request) => request.requestId),
+      ];
+      setRespondingUserInputRequestIds((existing) => [...existing, ...requestIds]);
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.user-input.dismiss",
+          commandId: newCommandId(),
+          threadId: activeThreadId,
+          requestIds,
+        });
+        for (const id of requestIds) clearPendingUserInputDraft(id);
+      } catch (error) {
+        setThreadError(
+          activeThreadId,
+          error instanceof Error ? error.message : "Could not cancel questions.",
+        );
+      } finally {
+        setRespondingUserInputRequestIds((existing) =>
+          existing.filter((id) => !requestIds.includes(id)),
+        );
+      }
+    },
+    [activeThreadId, clearPendingUserInputDraft, environmentId, setThreadError],
+  );
+
   const onRespondToUserInput = useCallback(
     async (requestId: ApprovalRequestId, answers: Record<string, unknown>) => {
       const api = readEnvironmentApi(environmentId);
@@ -6516,6 +6556,7 @@ function ChatViewContent(props: ChatViewProps) {
                       activePendingApproval={activePendingApproval}
                       pendingApprovals={pendingApprovals}
                       pendingUserInputs={pendingUserInputs}
+                      onDismissPendingInputs={onDismissPendingInputs}
                       activePendingProgress={activePendingProgress}
                       activePendingResolvedAnswers={activePendingResolvedAnswers}
                       activePendingIsResponding={activePendingIsResponding}

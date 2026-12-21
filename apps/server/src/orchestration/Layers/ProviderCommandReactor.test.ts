@@ -2426,6 +2426,58 @@ describe("ProviderCommandReactor", () => {
     expect(resolvedActivity).toBeUndefined();
   });
 
+  it("dismisses only the selected async backlog without sending an answer", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    for (const id of ["first", "second", "live", "later"]) {
+      await runtime!.runPromise(
+        harness.engine.dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.make(id),
+          threadId: ThreadId.make("thread-1"),
+          createdAt: now,
+          activity: {
+            id: EventId.make(id),
+            tone: "info",
+            kind: "user-input.requested",
+            summary: "User input requested",
+            turnId: null,
+            createdAt: now,
+            payload: {
+              requestId: id,
+              responseMode: id === "live" ? "tool" : "message",
+              questions: [{ id: "q1", header: "Question", question: "Which fruit?", options: [] }],
+            },
+          },
+        }),
+      );
+    }
+    await runtime!.runPromise(
+      harness.engine.dispatch({
+        type: "thread.user-input.dismiss",
+        threadId: ThreadId.make("thread-1"),
+        commandId: CommandId.make("dismiss"),
+        requestIds: [
+          asApprovalRequestId("first"),
+          asApprovalRequestId("first"),
+          asApprovalRequestId("second"),
+          asApprovalRequestId("live"),
+        ],
+      }),
+    );
+    await runtime!.runPromise(
+      ProviderCommandReactor.pipe(Effect.flatMap((reactor) => reactor.drain)),
+    );
+    const thread = (await harness.readModel()).threads[0]!;
+    const resolved = thread.activities
+      .filter((a) => a.kind === "user-input.resolved")
+      .map((a) => a.payload);
+    expect(resolved).toHaveLength(2);
+    expect(resolved).toContainEqual({ requestId: "first", dismissed: true });
+    expect(resolved).toContainEqual({ requestId: "second", dismissed: true });
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("delivers persisted async answers as user messages and ignores duplicate submissions", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

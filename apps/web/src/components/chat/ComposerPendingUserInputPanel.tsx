@@ -10,6 +10,7 @@ import { ComposerPendingCollapseToggle } from "./ComposerPendingCollapseToggle";
 
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
+  onDismiss: (requests: PendingUserInput[]) => void;
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -18,6 +19,7 @@ interface PendingUserInputPanelProps {
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
   pendingUserInputs,
+  onDismiss,
   isResponding,
   answers,
   questionIndex,
@@ -31,6 +33,8 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
       prompt={activePrompt}
+      queue={pendingUserInputs}
+      onDismiss={onDismiss}
       isResponding={isResponding}
       answers={answers}
       questionIndex={questionIndex}
@@ -46,12 +50,16 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
  */
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   prompt,
+  queue,
+  onDismiss,
   isResponding,
   answers,
   questionIndex,
   onToggleOption,
 }: {
   prompt: PendingUserInput;
+  queue: PendingUserInput[];
+  onDismiss: PendingUserInputPanelProps["onDismiss"];
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -115,11 +123,41 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return null;
   }
 
+  const cancellable = queue.filter((request) => request.responseMode === "message");
+  const canCancel = prompt.responseMode === "message";
+  const total = queue.reduce((sum, request) => sum + request.questions.length, 0);
   const customAnswerActive = progress.customAnswer.trim().length > 0;
   const selectedCount = customAnswerActive ? 0 : progress.selectedOptionLabels.length;
 
   return (
     <div className={cn("px-4 sm:px-5", isCollapsed ? "py-2" : "py-3")}>
+      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span className="mr-auto tabular-nums" aria-live="polite">
+          {queue.length} {queue.length === 1 ? "request" : "requests"} &middot; {total}{" "}
+          {total === 1 ? "question" : "questions"} pending
+        </span>
+        {canCancel && (
+          <button
+            type="button"
+            className="py-1 hover:text-foreground disabled:opacity-50"
+            disabled={isResponding}
+            onClick={() => onDismiss([prompt])}
+          >
+            {prompt.questions.length > 1 ? "Cancel request" : "Cancel"}
+          </button>
+        )}
+        {cancellable.length > (canCancel ? 1 : 0) && (
+          <button
+            type="button"
+            className="py-1 hover:text-destructive disabled:opacity-50"
+            disabled={isResponding}
+            onClick={() => onDismiss(cancellable)}
+          >
+            {cancellable.length === queue.length ? "Cancel all" : "Cancel queued"} (
+            {cancellable.length})
+          </button>
+        )}
+      </div>
       <div className={cn("flex items-center gap-3", isCollapsed ? "gap-2" : "mb-2")}>
         <span className="text-[11px] font-semibold tracking-widest text-muted-foreground/55 uppercase">
           {activeQuestion.header}
@@ -144,7 +182,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           onToggle={handleCollapseToggle}
         />
       </div>
-      <div id={optionsId} ref={optionsRef} hidden={isCollapsed}>
+      <div
+        key={activeQuestion.id}
+        id={optionsId}
+        ref={optionsRef}
+        hidden={isCollapsed}
+        className="max-h-[42dvh] overflow-y-auto overscroll-contain sm:max-h-[50dvh]"
+      >
         <p className="text-sm text-foreground/90">{activeQuestion.question}</p>
         {activeQuestion.multiSelect ? (
           <p className="mt-1 text-xs text-muted-foreground/65">
@@ -155,16 +199,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               : "Select one or more options."}
           </p>
         ) : null}
-        {/* Cap the option list so a long set can never swallow the viewport on a
-            phone; the list gets its own scroller instead of stealing every pixel
-            from the timeline above. */}
-        {/* dvh, not vh: on iOS Safari `vh` resolves against the large viewport
-            and does not shrink when the keyboard opens — which is exactly the
-            case this cap exists for. */}
         <div
           role={activeQuestion.multiSelect ? "group" : "radiogroup"}
           aria-label={activeQuestion.question}
-          className="mt-3 max-h-[38dvh] space-y-1.5 overflow-y-auto overscroll-contain pr-0.5 sm:max-h-[46dvh]"
+          className="mt-3 space-y-1.5 pr-0.5"
         >
           {activeQuestion.options.map((option, index) => {
             const isSelected =

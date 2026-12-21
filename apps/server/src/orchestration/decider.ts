@@ -155,7 +155,9 @@ const decideCommandSequence = Effect.fn("decideCommandSequence")(function* ({
 export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   command,
   readModel,
+  questionActivities,
 }: {
+  readonly questionActivities?: OrchestrationThread["activities"] | undefined;
   readonly command: OrchestrationCommand;
   readonly readModel: OrchestrationReadModel;
 }): Effect.fn.Return<
@@ -896,6 +898,62 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           createdAt: command.createdAt,
         },
       };
+    }
+
+    case "thread.user-input.dismiss": {
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const open = new Set<string>();
+      for (const activity of questionActivities ?? thread.activities) {
+        const payload = activity.payload;
+        if (
+          !payload ||
+          typeof payload !== "object" ||
+          !("requestId" in payload) ||
+          typeof payload.requestId !== "string"
+        )
+          continue;
+        if (activity.kind === "user-input.resolved") open.delete(payload.requestId);
+        if (activity.kind === "user-input.requested") {
+          // Never close a live provider callback without answering it.
+          if ("responseMode" in payload && payload.responseMode === "message")
+            open.add(payload.requestId);
+          else open.delete(payload.requestId);
+        }
+      }
+      const createdAt = yield* nowIso;
+      const events: PlannedOrchestrationEvent[] = [];
+      for (const requestId of new Set(command.requestIds)) {
+        if (!open.has(requestId)) continue;
+        const base = yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: thread.id,
+          occurredAt: createdAt,
+          commandId: command.commandId,
+          metadata: { requestId },
+        });
+        events.push({
+          ...base,
+          type: "thread.activity-appended",
+          payload: {
+            threadId: thread.id,
+            activity: {
+              id: base.eventId,
+              kind: "user-input.resolved",
+              tone: "info",
+              summary: "Question cancelled",
+              payload: { requestId, dismissed: true },
+              turnId: null,
+              createdAt,
+            },
+          },
+        });
+      }
+      if (!events.length)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "These questions are no longer pending or require a live response.",
+        });
+      return events;
     }
 
     case "thread.user-input.respond": {

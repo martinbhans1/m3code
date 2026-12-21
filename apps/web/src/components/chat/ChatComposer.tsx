@@ -495,6 +495,7 @@ export interface ChatComposerProps {
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
   pendingUserInputs: PendingUserInput[];
+  onDismissPendingInputs: (requests: PendingUserInput[]) => void;
   activePendingProgress: {
     questionIndex: number;
     isLastQuestion: boolean;
@@ -617,6 +618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress,
     activePendingResolvedAnswers,
     activePendingIsResponding,
+    onDismissPendingInputs,
     activePendingDraftAnswers,
     activePendingQuestionIndex,
     respondingRequestIds,
@@ -2459,6 +2461,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ) : pendingUserInputs.length > 0 ? (
               <div className="rounded-t-[19px] border-b border-border/65 bg-muted/20">
                 <ComposerPendingUserInputPanel
+                  onDismiss={onDismissPendingInputs}
                   pendingUserInputs={pendingUserInputs}
                   isResponding={activePendingIsResponding}
                   answers={activePendingDraftAnswers}
@@ -2498,6 +2501,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               data-chat-composer-collapsed-controls="true"
             >
               <ComposerPendingUserInputPanel
+                onDismiss={onDismissPendingInputs}
                 pendingUserInputs={pendingUserInputs}
                 isResponding={activePendingIsResponding}
                 answers={activePendingDraftAnswers}

@@ -73,6 +73,7 @@ function Harness({
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[input]}
+      onDismiss={() => {}}
       isResponding={false}
       answers={answers}
       questionIndex={questionIndex}
@@ -106,6 +107,26 @@ describe("ComposerPendingUserInputPanel", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     latestAnswers = {};
+  });
+
+  it("counts requests separately and cancels only queued messages", async () => {
+    const first = buildPrompt({ multiSelect: false, questionCount: 2, responseMode: "message" });
+    const second = { ...first, requestId: "req-2" as ApprovalRequestId };
+    const calls: PendingUserInput[][] = [];
+    await render(
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[first, second]}
+        isResponding={false}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={() => {}}
+        onDismiss={(requests) => calls.push(requests)}
+      />,
+    );
+    await expect.element(page.getByText(/2 requests.*4 questions pending/)).toBeVisible();
+    await page.getByRole("button", { name: "Cancel request" }).click();
+    await page.getByRole("button", { name: "Cancel all (2)" }).click();
+    expect(calls).toEqual([[first], [first, second]]);
   });
 
   it("lets a multi-select question collect several options", async () => {
