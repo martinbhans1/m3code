@@ -32,7 +32,12 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
 import { checkCodexProviderStatus, type CodexAppServerProviderSnapshot } from "./CodexProvider.ts";
-import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
+import type { DiscoveredClaudeModel } from "../ClaudeModelDiscovery.ts";
+import {
+  checkClaudeProviderStatus,
+  getClaudeModelCapabilities,
+  normalizeClaudeCliEffort,
+} from "./ClaudeProvider.ts";
 import { OpenCodeRuntimeLive } from "../opencodeRuntime.ts";
 import { NoOpProviderEventLoggers, ProviderEventLoggers } from "./ProviderEventLoggers.ts";
 import { NoOpClaudeCredentialStoreRegistryLive } from "./ClaudeCredentialStoreRegistry.ts";
@@ -104,6 +109,7 @@ type TestClaudeCapabilities = {
   readonly subscriptionType: string | undefined;
   readonly tokenSource: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  readonly models?: ReadonlyArray<DiscoveredClaudeModel>;
 };
 
 function claudeCapabilities(overrides: Partial<TestClaudeCapabilities> = {}) {
@@ -1554,6 +1560,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
           ),
         );
       }
+
+      it.effect("offers a model Claude Code reports that this build does not know", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({
+              models: [
+                {
+                  slug: "claude-opus-9-1",
+                  name: "Claude Opus 9.1",
+                  effortLevels: ["low", "medium", "high", "xhigh", "max"],
+                  fastMode: true,
+                },
+              ],
+            }),
+          );
+          assert.strictEqual(status.models[0]?.slug, "claude-opus-9-1");
+          // Sessions look capabilities up by name, so they must know it too.
+          assert.deepStrictEqual(
+            getClaudeModelCapabilities("claude-opus-9-1"),
+            status.models[0]?.capabilities,
+          );
+          assert.strictEqual(normalizeClaudeCliEffort("xhigh", "claude-opus-9-1"), "xhigh");
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              if (args.join(" ") === "--version") {
+                return { stdout: "2.1.354\n", stderr: "", code: 0 };
+              }
+              throw new Error(`Unexpected args: ${args.join(" ")}`);
+            }),
+          ),
+        ),
+      );
 
       it.effect("returns ready when claude is installed and authenticated", () =>
         Effect.gen(function* () {

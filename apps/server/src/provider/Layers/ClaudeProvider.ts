@@ -39,6 +39,14 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
+import {
+  type DiscoveredClaudeModel,
+  mergeDiscoveredClaudeModels,
+  parseClaudeModelSlug,
+  parseDiscoveredClaudeModels,
+  supportsClaudeXhighEffort,
+  UNDESCRIBED_CLAUDE_CAPABILITIES,
+} from "../ClaudeModelDiscovery.ts";
 import { CLAUDE_USAGE_METHOD, normalizeClaudeUsage } from "../ClaudeUsage.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import { ProviderAuthenticationActionError } from "../Errors.ts";
@@ -104,10 +112,6 @@ const BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
             { value: "ultrathink", label: "Ultrathink" },
           ],
           promptInjectedValues: ["ultrathink"],
-        }),
-        buildBooleanOptionDescriptor({
-          id: "fastMode",
-          label: "Fast Mode",
         }),
       ],
     }),
@@ -547,11 +551,20 @@ function formatClaudeOpus47UpgradeMessage(version: string | null): string {
   return `Claude Code ${versionLabel} is too old for Claude Opus 4.7. Upgrade to v${MINIMUM_CLAUDE_OPUS_4_7_VERSION} or newer to access it.`;
 }
 
+/**
+ * Capabilities as last reported by Claude Code, by model. Sessions look a
+ * model up by name alone, so what discovery learns has to be readable here.
+ */
+const reportedCapabilities = new Map<string, ModelCapabilities>();
+
 export function getClaudeModelCapabilities(model: string | null | undefined): ModelCapabilities {
   const slug = model?.trim();
   return (
+    (slug ? reportedCapabilities.get(slug) : undefined) ??
     BUILT_IN_MODELS.find((candidate) => candidate.slug === slug)?.capabilities ??
-    DEFAULT_CLAUDE_MODEL_CAPABILITIES
+    (parseClaudeModelSlug(slug)
+      ? UNDESCRIBED_CLAUDE_CAPABILITIES
+      : DEFAULT_CLAUDE_MODEL_CAPABILITIES)
   );
 }
 
@@ -588,19 +601,7 @@ export function normalizeClaudeCliEffort(
   if (effort === "ultracode") {
     return "xhigh";
   }
-  if (
-    effort === "xhigh" &&
-    model !== "claude-fable-5-2" &&
-    model !== "claude-fable-5" &&
-    model !== "claude-opus-4-8" &&
-    model !== "claude-opus-5" &&
-    model !== "claude-opus-5-5" &&
-    model !== "claude-opus-5-6" &&
-    model !== "claude-sonnet-5" &&
-    model !== "claude-sonnet-5-5" &&
-    model !== "claude-sonnet-5-6" &&
-    model !== "claude-haiku-5-5"
-  ) {
+  if (effort === "xhigh" && !supportsClaudeXhighEffort(model)) {
     return "max";
   }
   if (effort === "max" && model === "claude-sonnet-4-6") {
@@ -736,6 +737,8 @@ type ClaudeCapabilitiesProbe = {
   readonly subscriptionType: string | undefined;
   readonly tokenSource: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+  /** Models this Claude Code offers the account. Absent on old versions. */
+  readonly models?: ReadonlyArray<DiscoveredClaudeModel> | undefined;
   /**
    * Plan rate-limit usage, when the SDK exposed it. Always optional — see
    * `readClaudeUsage` for why this can be absent on a fully successful probe.
@@ -1005,6 +1008,7 @@ const probeClaudeCapabilities = (
           subscriptionType: account?.subscriptionType,
           tokenSource: account?.tokenSource,
           slashCommands: parseClaudeInitializationCommands(init.commands),
+          models: parseDiscoveredClaudeModels(init.models),
         } satisfies ClaudeCapabilitiesProbe;
       }),
       CAPABILITIES_PROBE_TIMEOUT_MS,
@@ -1179,12 +1183,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  const models = providerModelsFromSettings(
-    getBuiltInClaudeModelsForVersion(parsedVersion),
-    PROVIDER,
-    claudeSettings.customModels,
-    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
-  );
   const versionUpgradeMessage = supportsClaudeSonnet55(parsedVersion)
     ? supportsClaudeHaiku55(parsedVersion)
       ? supportsClaudeFable52(parsedVersion)
@@ -1208,6 +1206,21 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const capabilities = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.orElseSucceed(() => undefined))
     : undefined;
+  const discoveredModels = capabilities?.models ?? [];
+  const offeredModels = mergeDiscoveredClaudeModels(
+    getBuiltInClaudeModelsForVersion(parsedVersion),
+    discoveredModels,
+  );
+  for (const { slug } of discoveredModels) {
+    const offered = offeredModels.find((model) => model.slug === slug);
+    if (offered?.capabilities) reportedCapabilities.set(slug, offered.capabilities);
+  }
+  const models = providerModelsFromSettings(
+    offeredModels,
+    PROVIDER,
+    claudeSettings.customModels,
+    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
+  );
   const slashCommands = capabilities?.slashCommands ?? [];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
